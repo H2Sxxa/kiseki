@@ -7,6 +7,7 @@
 pub mod bytecode;
 pub mod error;
 pub mod math;
+pub mod program;
 pub mod sdf;
 pub mod trajectory;
 pub mod version;
@@ -14,6 +15,7 @@ pub mod version;
 pub use bytecode::{KIR_MAGIC, validate_magic};
 pub use error::IrError;
 pub use math::{Aabb3, TimeInterval, Vec3};
+pub use program::{CurveTemplate, KIR_HEADER_BYTES, KirProgram, SpawnInstance};
 pub use sdf::{LipschitzBound, SdfNode, SdfPrimitive, ValidatedSdf};
 pub use trajectory::TrajectoryPrimitive;
 pub use version::{

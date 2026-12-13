@@ -78,4 +78,11 @@ pub enum IrError {
         /// Explanation of the invalid parameter.
         reason: &'static str,
     },
+
+    /// A `.kir` binary payload is truncated, malformed, or out of bounds.
+    #[error("invalid .kir bytecode: {reason}")]
+    InvalidBytecode {
+        /// Explanation of the binary decoding failure.
+        reason: &'static str,
+    },
 }

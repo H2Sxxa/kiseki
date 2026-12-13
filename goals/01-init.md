@@ -36,9 +36,9 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 - [x] **Exit Gate**: Zero-tunneling voxel bounce test, stale `t_wall` rejection test, and localized dirty-region invalidation test pass.
 
 ## Phase 4: `.kir` Binary Codec & Version Rejection
-- [ ] Implement deterministic binary `.kir` serialization/deserialization in `kiseki-ir`.
-- [ ] Implement atomic schema-version validation at the `kiseki-core` load boundary.
-- [ ] **Exit Gate**: `.kir` round-trip test passes; incompatible major schema versions are rejected atomically.
+- [x] Implement deterministic binary `.kir` serialization/deserialization in `kiseki-ir`.
+- [x] Implement atomic schema-version validation at the `kiseki-core` load boundary.
+- [x] **Exit Gate**: `.kir` round-trip test passes; incompatible major schema versions are rejected atomically.
 
 ## Phase 5: `kiseki-dsl` Minimal Compiler
 - [ ] Verify `crates/kiseki-dsl` depends only on `kiseki-ir`.

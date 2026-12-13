@@ -1,0 +1,478 @@
+//! Deterministic binary `.kir` program model and little-endian codec.
+
+use crate::bytecode::{KIR_MAGIC, validate_magic};
+use crate::error::IrError;
+use crate::math::Vec3;
+use crate::sdf::{LipschitzBound, SdfNode, SdfPrimitive, ValidatedSdf};
+use crate::trajectory::TrajectoryPrimitive;
+use crate::version::{CURRENT_SCHEMA_VERSION, ProgramHeader, SchemaVersion};
+
+/// Fixed byte size of the `.kir` prefix: 4B magic + 6B schema + 4B payload length.
+pub const KIR_HEADER_BYTES: usize = 14;
+
+/// Shared curve, SDF, and visual template referenced by one or more [`SpawnInstance`] entries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveTemplate {
+    /// Base closed-form trajectory evaluated from local segment time `tau`.
+    pub trajectory: TrajectoryPrimitive,
+    /// Validated 3D SDF hitbox with proven upper Lipschitz bound.
+    pub sdf: ValidatedSdf,
+    /// Conservative bounding radius for spatial hashing and broad-phase sweeps.
+    pub bounding_radius: f64,
+    /// Natural segment lifetime duration (`>= 0.0`, or `f64::INFINITY`).
+    pub lifetime: f64,
+    /// Base linear RGBA color.
+    pub color_rgba: [f32; 4],
+    /// Base emissive intensity.
+    pub emissive: f32,
+    /// Host texture atlas identifier.
+    pub atlas_id: u32,
+}
+
+/// Lightweight per-instance spawn referencing a shared [`CurveTemplate`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnInstance {
+    /// Index into [`KirProgram::templates`].
+    pub template_id: u32,
+    /// Inclusive birth timestamp in global simulation seconds.
+    pub t_birth: f64,
+    /// World-space translation offset applied to the template trajectory origin.
+    pub position_offset: Vec3,
+    /// Yaw rotation in radians around the +Y axis applied to trajectory velocity/acceleration.
+    pub yaw_rad: f64,
+    /// Collision group bitmask.
+    pub collision_group: u32,
+    /// Collision filter bitmask.
+    pub collision_mask: u32,
+}
+
+/// Versioned, self-contained `.kir` simulation program.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KirProgram {
+    /// Schema version written into the `.kir` header.
+    pub schema: SchemaVersion,
+    /// Deduplicated curve/SDF templates (enabling isomorphic `Repeat` branch folding).
+    pub templates: Vec<CurveTemplate>,
+    /// Lightweight spawn instances referencing `templates`.
+    pub spawns: Vec<SpawnInstance>,
+}
+
+impl KirProgram {
+    /// Creates a new program tagged with [`CURRENT_SCHEMA_VERSION`].
+    pub fn new(templates: Vec<CurveTemplate>, spawns: Vec<SpawnInstance>) -> Self {
+        Self {
+            schema: CURRENT_SCHEMA_VERSION,
+            templates,
+            spawns,
+        }
+    }
+
+    /// Encodes this program into deterministic little-endian `.kir` binary bytes.
+    pub fn encode(&self) -> Result<Vec<u8>, IrError> {
+        let mut payload = Vec::new();
+        write_u32(&mut payload, self.templates.len())?;
+        for tpl in &self.templates {
+            encode_trajectory(&mut payload, &tpl.trajectory);
+            encode_sdf_node(&mut payload, tpl.sdf.node());
+            write_f64(&mut payload, tpl.bounding_radius);
+            write_f64(&mut payload, tpl.lifetime);
+            for c in tpl.color_rgba {
+                write_f32(&mut payload, c);
+            }
+            write_f32(&mut payload, tpl.emissive);
+            payload.extend_from_slice(&tpl.atlas_id.to_le_bytes());
+        }
+
+        write_u32(&mut payload, self.spawns.len())?;
+        for spawn in &self.spawns {
+            if (spawn.template_id as usize) >= self.templates.len() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "spawn template_id out of range",
+                });
+            }
+            payload.extend_from_slice(&spawn.template_id.to_le_bytes());
+            write_f64(&mut payload, spawn.t_birth);
+            write_vec3(&mut payload, spawn.position_offset);
+            write_f64(&mut payload, spawn.yaw_rad);
+            payload.extend_from_slice(&spawn.collision_group.to_le_bytes());
+            payload.extend_from_slice(&spawn.collision_mask.to_le_bytes());
+        }
+
+        let payload_len = u32::try_from(payload.len()).map_err(|_| IrError::InvalidBytecode {
+            reason: "encoded .kir payload exceeds u32::MAX bytes",
+        })?;
+
+        let mut out = Vec::with_capacity(KIR_HEADER_BYTES + payload.len());
+        out.extend_from_slice(&KIR_MAGIC);
+        out.extend_from_slice(&self.schema.major.to_le_bytes());
+        out.extend_from_slice(&self.schema.minor.to_le_bytes());
+        out.extend_from_slice(&self.schema.patch.to_le_bytes());
+        out.extend_from_slice(&payload_len.to_le_bytes());
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    /// Parses and validates only the fixed `.kir` header and payload length framing.
+    pub fn decode_header(bytes: &[u8]) -> Result<ProgramHeader, IrError> {
+        if bytes.len() < KIR_HEADER_BYTES {
+            return Err(IrError::InvalidBytecode {
+                reason: "input shorter than 14-byte .kir header",
+            });
+        }
+        let magic = [bytes[0], bytes[1], bytes[2], bytes[3]];
+        validate_magic(magic)?;
+
+        let major = u16::from_le_bytes([bytes[4], bytes[5]]);
+        let minor = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let patch = u16::from_le_bytes([bytes[8], bytes[9]]);
+        let bytecode_len = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]);
+
+        let expected_total = KIR_HEADER_BYTES
+            .checked_add(bytecode_len as usize)
+            .ok_or(IrError::InvalidBytecode {
+                reason: "bytecode_len overflow",
+            })?;
+        if bytes.len() != expected_total {
+            return Err(IrError::InvalidBytecode {
+                reason: "input byte length does not match header bytecode_len",
+            });
+        }
+
+        Ok(ProgramHeader::new(
+            SchemaVersion::new(major, minor, patch),
+            bytecode_len,
+        ))
+    }
+
+    /// Atomically validates header schema compatibility and decodes a `.kir` binary payload.
+    ///
+    /// Incompatible major schema versions are rejected before reading any payload bytes.
+    pub fn decode(bytes: &[u8], supported: SchemaVersion) -> Result<Self, IrError> {
+        let header = Self::decode_header(bytes)?;
+        header.validate_against(supported)?;
+
+        let mut cursor = ByteCursor::new(&bytes[KIR_HEADER_BYTES..]);
+        let template_count = cursor.read_u32()? as usize;
+        let mut templates = Vec::with_capacity(template_count);
+        for _ in 0..template_count {
+            let trajectory = decode_trajectory(&mut cursor)?;
+            let sdf_node = decode_sdf_node(&mut cursor)?;
+            let sdf = sdf_node.validate()?;
+            let bounding_radius = cursor.read_f64()?;
+            if !bounding_radius.is_finite() || bounding_radius < 0.0 {
+                return Err(IrError::InvalidGeometry {
+                    primitive: "CurveTemplate",
+                    reason: "bounding_radius must be finite and >= 0",
+                });
+            }
+            let lifetime = cursor.read_f64()?;
+            if lifetime.is_nan() || lifetime < 0.0 {
+                return Err(IrError::InvalidBytecode {
+                    reason: "template lifetime must be non-NaN and >= 0",
+                });
+            }
+            let color_rgba = [
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+                cursor.read_f32()?,
+            ];
+            let emissive = cursor.read_f32()?;
+            let atlas_id = cursor.read_u32()?;
+            templates.push(CurveTemplate {
+                trajectory,
+                sdf,
+                bounding_radius,
+                lifetime,
+                color_rgba,
+                emissive,
+                atlas_id,
+            });
+        }
+
+        let spawn_count = cursor.read_u32()? as usize;
+        let mut spawns = Vec::with_capacity(spawn_count);
+        for _ in 0..spawn_count {
+            let template_id = cursor.read_u32()?;
+            if (template_id as usize) >= templates.len() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded spawn template_id out of range",
+                });
+            }
+            let t_birth = cursor.read_f64()?;
+            let position_offset = cursor.read_vec3()?;
+            let yaw_rad = cursor.read_f64()?;
+            if !t_birth.is_finite() || !position_offset.is_finite() || !yaw_rad.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "spawn transform or birth time is non-finite",
+                });
+            }
+            let collision_group = cursor.read_u32()?;
+            let collision_mask = cursor.read_u32()?;
+            spawns.push(SpawnInstance {
+                template_id,
+                t_birth,
+                position_offset,
+                yaw_rad,
+                collision_group,
+                collision_mask,
+            });
+        }
+
+        if cursor.remaining() != 0 {
+            return Err(IrError::InvalidBytecode {
+                reason: "unexpected trailing bytes in .kir payload",
+            });
+        }
+
+        Ok(Self {
+            schema: header.schema,
+            templates,
+            spawns,
+        })
+    }
+}
+
+fn write_u32(out: &mut Vec<u8>, value: usize) -> Result<(), IrError> {
+    let raw = u32::try_from(value).map_err(|_| IrError::InvalidBytecode {
+        reason: "collection count exceeds u32::MAX",
+    })?;
+    out.extend_from_slice(&raw.to_le_bytes());
+    Ok(())
+}
+
+fn write_f64(out: &mut Vec<u8>, value: f64) {
+    out.extend_from_slice(&value.to_bits().to_le_bytes());
+}
+
+fn write_f32(out: &mut Vec<u8>, value: f32) {
+    out.extend_from_slice(&value.to_bits().to_le_bytes());
+}
+
+fn write_vec3(out: &mut Vec<u8>, v: Vec3) {
+    write_f64(out, v.x);
+    write_f64(out, v.y);
+    write_f64(out, v.z);
+}
+
+fn encode_trajectory(out: &mut Vec<u8>, traj: &TrajectoryPrimitive) {
+    match *traj {
+        TrajectoryPrimitive::Static { origin } => {
+            out.push(0);
+            write_vec3(out, origin);
+        }
+        TrajectoryPrimitive::Linear { origin, velocity } => {
+            out.push(1);
+            write_vec3(out, origin);
+            write_vec3(out, velocity);
+        }
+        TrajectoryPrimitive::ConstantAcceleration {
+            origin,
+            velocity,
+            acceleration,
+        } => {
+            out.push(2);
+            write_vec3(out, origin);
+            write_vec3(out, velocity);
+            write_vec3(out, acceleration);
+        }
+    }
+}
+
+fn encode_sdf_node(out: &mut Vec<u8>, node: &SdfNode) {
+    match node {
+        SdfNode::Primitive(SdfPrimitive::Sphere { center, radius }) => {
+            out.push(0);
+            write_vec3(out, *center);
+            write_f64(out, *radius);
+        }
+        SdfNode::Primitive(SdfPrimitive::Capsule { start, end, radius }) => {
+            out.push(1);
+            write_vec3(out, *start);
+            write_vec3(out, *end);
+            write_f64(out, *radius);
+        }
+        SdfNode::Union { a, b } => {
+            out.push(2);
+            encode_sdf_node(out, a);
+            encode_sdf_node(out, b);
+        }
+        SdfNode::Intersection { a, b } => {
+            out.push(3);
+            encode_sdf_node(out, a);
+            encode_sdf_node(out, b);
+        }
+        SdfNode::SmoothUnion { a, b, k } => {
+            out.push(4);
+            encode_sdf_node(out, a);
+            encode_sdf_node(out, b);
+            write_f64(out, *k);
+        }
+        SdfNode::Translate { child, offset } => {
+            out.push(5);
+            encode_sdf_node(out, child);
+            write_vec3(out, *offset);
+        }
+        SdfNode::UniformScale { child, factor } => {
+            out.push(6);
+            encode_sdf_node(out, child);
+            write_f64(out, *factor);
+        }
+        SdfNode::DomainScale { child, factor } => {
+            out.push(7);
+            encode_sdf_node(out, child);
+            write_f64(out, *factor);
+        }
+        SdfNode::OutputScale { child, factor } => {
+            out.push(8);
+            encode_sdf_node(out, child);
+            write_f64(out, *factor);
+        }
+        SdfNode::OpaqueWarp {
+            child,
+            explicit_bound,
+        } => {
+            out.push(9);
+            encode_sdf_node(out, child);
+            match explicit_bound {
+                None => out.push(0),
+                Some(bound) => {
+                    out.push(1);
+                    write_f64(out, bound.value());
+                }
+            }
+        }
+    }
+}
+
+struct ByteCursor<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> ByteCursor<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+
+    fn remaining(&self) -> usize {
+        self.data.len().saturating_sub(self.pos)
+    }
+
+    fn read_bytes<const N: usize>(&mut self) -> Result<[u8; N], IrError> {
+        let end = self.pos.checked_add(N).ok_or(IrError::InvalidBytecode {
+            reason: "cursor overflow",
+        })?;
+        if end > self.data.len() {
+            return Err(IrError::InvalidBytecode {
+                reason: "unexpected end of .kir payload",
+            });
+        }
+        let mut buf = [0u8; N];
+        buf.copy_from_slice(&self.data[self.pos..end]);
+        self.pos = end;
+        Ok(buf)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, IrError> {
+        Ok(self.read_bytes::<1>()?[0])
+    }
+
+    fn read_u32(&mut self) -> Result<u32, IrError> {
+        Ok(u32::from_le_bytes(self.read_bytes::<4>()?))
+    }
+
+    fn read_f32(&mut self) -> Result<f32, IrError> {
+        Ok(f32::from_bits(u32::from_le_bytes(self.read_bytes::<4>()?)))
+    }
+
+    fn read_f64(&mut self) -> Result<f64, IrError> {
+        Ok(f64::from_bits(u64::from_le_bytes(self.read_bytes::<8>()?)))
+    }
+
+    fn read_vec3(&mut self) -> Result<Vec3, IrError> {
+        Ok(Vec3::new(
+            self.read_f64()?,
+            self.read_f64()?,
+            self.read_f64()?,
+        ))
+    }
+}
+
+fn decode_trajectory(cursor: &mut ByteCursor<'_>) -> Result<TrajectoryPrimitive, IrError> {
+    match cursor.read_u8()? {
+        0 => TrajectoryPrimitive::static_at(cursor.read_vec3()?),
+        1 => TrajectoryPrimitive::linear(cursor.read_vec3()?, cursor.read_vec3()?),
+        2 => TrajectoryPrimitive::constant_acceleration(
+            cursor.read_vec3()?,
+            cursor.read_vec3()?,
+            cursor.read_vec3()?,
+        ),
+        _ => Err(IrError::InvalidBytecode {
+            reason: "unknown TrajectoryPrimitive opcode",
+        }),
+    }
+}
+
+fn decode_sdf_node(cursor: &mut ByteCursor<'_>) -> Result<SdfNode, IrError> {
+    match cursor.read_u8()? {
+        0 => Ok(SdfNode::Primitive(SdfPrimitive::sphere(
+            cursor.read_vec3()?,
+            cursor.read_f64()?,
+        )?)),
+        1 => Ok(SdfNode::Primitive(SdfPrimitive::capsule(
+            cursor.read_vec3()?,
+            cursor.read_vec3()?,
+            cursor.read_f64()?,
+        )?)),
+        2 => Ok(SdfNode::Union {
+            a: Box::new(decode_sdf_node(cursor)?),
+            b: Box::new(decode_sdf_node(cursor)?),
+        }),
+        3 => Ok(SdfNode::Intersection {
+            a: Box::new(decode_sdf_node(cursor)?),
+            b: Box::new(decode_sdf_node(cursor)?),
+        }),
+        4 => Ok(SdfNode::SmoothUnion {
+            a: Box::new(decode_sdf_node(cursor)?),
+            b: Box::new(decode_sdf_node(cursor)?),
+            k: cursor.read_f64()?,
+        }),
+        5 => Ok(SdfNode::Translate {
+            child: Box::new(decode_sdf_node(cursor)?),
+            offset: cursor.read_vec3()?,
+        }),
+        6 => Ok(SdfNode::UniformScale {
+            child: Box::new(decode_sdf_node(cursor)?),
+            factor: cursor.read_f64()?,
+        }),
+        7 => Ok(SdfNode::DomainScale {
+            child: Box::new(decode_sdf_node(cursor)?),
+            factor: cursor.read_f64()?,
+        }),
+        8 => Ok(SdfNode::OutputScale {
+            child: Box::new(decode_sdf_node(cursor)?),
+            factor: cursor.read_f64()?,
+        }),
+        9 => {
+            let child = Box::new(decode_sdf_node(cursor)?);
+            let has_bound = cursor.read_u8()?;
+            let explicit_bound = match has_bound {
+                0 => None,
+                1 => Some(LipschitzBound::new(cursor.read_f64()?)?),
+                _ => {
+                    return Err(IrError::InvalidBytecode {
+                        reason: "invalid OpaqueWarp explicit_bound tag",
+                    });
+                }
+            };
+            Ok(SdfNode::OpaqueWarp {
+                child,
+                explicit_bound,
+            })
+        }
+        _ => Err(IrError::InvalidBytecode {
+            reason: "unknown SdfNode opcode",
+        }),
+    }
+}

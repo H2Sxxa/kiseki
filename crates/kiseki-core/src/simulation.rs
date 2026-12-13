@@ -1,11 +1,11 @@
 //! Append-only piecewise analytic evaluation, Copy-on-Time-Split, and lifecycle queries.
 
-use kiseki_ir::{TrajectoryPrimitive, Vec3};
+use kiseki_ir::{CURRENT_SCHEMA_VERSION, KirProgram, TrajectoryPrimitive, Vec3};
 
 /// Versioned header of a compiled simulation program.
 pub use kiseki_ir::ProgramHeader;
 
-use crate::appearance::{AppearanceState, eval_appearance};
+use crate::appearance::{AppearanceProgram, AppearanceState, eval_appearance};
 use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::storage::{
@@ -350,5 +350,84 @@ impl SimulationWorld {
             .get(segment_id)
             .ok_or(CoreError::EmptySegmentSlice(unit))?;
         Ok(eval_appearance(seg, t - seg.t_start))
+    }
+
+    /// Atomically validates and loads a compiled `.kir` binary program into this world.
+    ///
+    /// Incompatible schema versions or malformed payloads are rejected at the boundary
+    /// before mutating any world state.
+    pub fn load_kir_program(&mut self, bytes: &[u8]) -> Result<Vec<UnitId>, CoreError> {
+        let program = KirProgram::decode(bytes, CURRENT_SCHEMA_VERSION)?;
+
+        // Prepare all spawn specs up front so any validation error leaves `self` untouched.
+        let mut specs = Vec::with_capacity(program.spawns.len());
+        for spawn in &program.spawns {
+            let tpl = &program.templates[spawn.template_id as usize];
+            let trajectory =
+                transform_trajectory(&tpl.trajectory, spawn.position_offset, spawn.yaw_rad)?;
+            let t_raw_death = if tpl.lifetime.is_infinite() {
+                f64::INFINITY
+            } else {
+                spawn.t_birth + tpl.lifetime
+            };
+            specs.push(SpawnUnitSpec {
+                t_birth: spawn.t_birth,
+                t_raw_death,
+                trajectory,
+                header: SegmentHeader {
+                    bounce_count: 0,
+                    trigger_generation: 0,
+                    bounding_radius: tpl.bounding_radius,
+                    appearance: AppearanceProgram::solid(
+                        tpl.color_rgba,
+                        tpl.emissive,
+                        tpl.atlas_id,
+                    ),
+                },
+                anchor: None,
+                collision_group: spawn.collision_group,
+                collision_mask: spawn.collision_mask,
+                cold_payload: ColdPayload::default(),
+            });
+        }
+
+        let mut spawned = Vec::with_capacity(specs.len());
+        for spec in specs {
+            spawned.push(self.spawn_unit(spec)?);
+        }
+        Ok(spawned)
+    }
+}
+
+fn rotate_yaw(v: Vec3, yaw_rad: f64) -> Vec3 {
+    if yaw_rad == 0.0 {
+        return v;
+    }
+    let (sin_y, cos_y) = yaw_rad.sin_cos();
+    Vec3::new(v.x * cos_y + v.z * sin_y, v.y, -v.x * sin_y + v.z * cos_y)
+}
+
+fn transform_trajectory(
+    base: &TrajectoryPrimitive,
+    offset: Vec3,
+    yaw_rad: f64,
+) -> Result<TrajectoryPrimitive, CoreError> {
+    match *base {
+        TrajectoryPrimitive::Static { origin } => {
+            Ok(TrajectoryPrimitive::static_at(rotate_yaw(origin, yaw_rad) + offset)?)
+        }
+        TrajectoryPrimitive::Linear { origin, velocity } => Ok(TrajectoryPrimitive::linear(
+            rotate_yaw(origin, yaw_rad) + offset,
+            rotate_yaw(velocity, yaw_rad),
+        )?),
+        TrajectoryPrimitive::ConstantAcceleration {
+            origin,
+            velocity,
+            acceleration,
+        } => Ok(TrajectoryPrimitive::constant_acceleration(
+            rotate_yaw(origin, yaw_rad) + offset,
+            rotate_yaw(velocity, yaw_rad),
+            rotate_yaw(acceleration, yaw_rad),
+        )?),
     }
 }
