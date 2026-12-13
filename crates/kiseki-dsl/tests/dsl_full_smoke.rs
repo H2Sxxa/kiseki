@@ -168,9 +168,12 @@ fn bindings_and_requires_manifest_emits_and_rejects_implicit_optional_default() 
 
 #[test]
 fn spell_demo_asset_compiles_cleanly() {
-    let demo_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spell_demo.dmk");
-    let source = std::fs::read_to_string(demo_path).expect("read assets/spell_demo.dmk");
-    let program = compile_dmk_to_program(&source).expect("compile assets/spell_demo.dmk");
+    let demo_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/spells/spell_demo.dmk"
+    );
+    let source = std::fs::read_to_string(demo_path).expect("read assets/spells/spell_demo.dmk");
+    let program = compile_dmk_to_program(&source).expect("compile assets/spells/spell_demo.dmk");
     assert!(!program.templates.is_empty());
     assert!(!program.spawns.is_empty());
 }

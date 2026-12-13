@@ -89,6 +89,16 @@ shot spark_taper_thin {
     asset: orb_glow
 }
 
+// True 3D perspective shockwave rings wrapping perpendicular to the +X cannon axis
+shot spark_shock_ring {
+    trajectory: linear(0.0, 0.0, 0.0; 18.0, 0.0, 0.0)
+    sdf: capsule(0.0, 0.0, 0.0; 0.04, 0.0, 0.0; 2.25)
+    lifetime: 1.65
+    color: 0.52, 0.92, 1.0, 0.82
+    emissive: 2.2
+    asset: energy_ring
+}
+
 // Traditional STG flying loose lasers flanking the main cannon (`asset: beam_laser`)
 shot loose_laser_cyan {
     trajectory: linear(0.0, 0.0, 0.0; 18.0, 0.0, 0.0)
@@ -106,16 +116,6 @@ shot loose_laser_magenta {
     color: 1.0, 0.28, 0.76, 0.96
     emissive: 2.8
     asset: beam_laser
-}
-
-// Muzzle energy shockwave rings surging down the beam
-shot spark_shock_ring {
-    trajectory: linear(0.0, 0.0, 0.0; 14.5, 0.0, 0.0)
-    sdf: sphere(1.45)
-    lifetime: 1.32
-    color: 0.86, 0.97, 1.0, 0.92
-    emissive: 2.8
-    asset: energy_ring
 }
 
 // =============================================================================
@@ -275,13 +275,13 @@ emitter cannon_shockwave {
 }
 
 emitter star_cone_fast {
-    repeat 9 fan(spread: 50.0, radius: 0.9, phase: -25.0) {
+    repeat 9 fan(spread: 54.0, radius: 1.55, phase: -27.0) {
         alt(star_gold, star_magenta, star_cyan)
     }
 }
 
 emitter star_cascade_wide {
-    repeat 11 fan(spread: 112.0, radius: 1.2, phase: -56.0) {
+    repeat 11 fan(spread: 116.0, radius: 1.75, phase: -58.0) {
         alt(star_lime, star_violet, star_coral, sparkle_dust)
     }
 }
@@ -322,7 +322,7 @@ spell master_spark {
     phase spark_blast {
         emit cannon_ramp_in(at: 1.46, repeat: 1, every: 0.0, phase_step: 0.0)
         emit cannon_main(at: 1.60, repeat: 1, every: 0.0, phase_step: 0.0)
-        emit cannon_shockwave(at: 1.62, repeat: 16, every: 0.32, phase_step: 0.0)
+        emit cannon_shockwave(at: 1.64, repeat: 14, every: 0.36, phase_step: 0.0)
     }
 
     phase star_storm {

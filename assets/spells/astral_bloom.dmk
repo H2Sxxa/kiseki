@@ -1,16 +1,11 @@
 // Kiseki Showcase Spell Card: "Astral Bloom — Celestial Cathedral"
-// Designed for 3D orbiting preview & deterministic time-scrubbing showcase.
-//
-// Run live preview:
-//   cargo run -p kiseki-wgpu --release -- assets/astral_bloom.dmk
-// Controls in kiseki-wgpu:
-//   Space       : Pause / resume clock
-//   Left / Right: Scrub time backward / forward (deterministic time-reversibility)
-//   R           : Hot-reload .dmk -> .kir live
+// Designed for 3D orbiting preview & deterministic time-scrubbing in Kiseki Studio.
+// @world arena_demo
 
 // -----------------------------------------------------------------------------
 // 1. Shot Templates (all 4 analytical trajectories + multi-primitive SDFs)
 // -----------------------------------------------------------------------------
+
 
 // Act I: Counter-rotating astrolabe core rings (cyan & magenta orbital arcs)
 shot astrolabe_cyan {

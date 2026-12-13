@@ -7,7 +7,10 @@ use kiseki_cli::{CliError, check_file, compile_file, inspect_file, run_cli};
 #[test]
 fn cli_compile_check_and_inspect_roundtrip_on_spell_demo() {
     let demo_path =
-        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spell_demo.dmk"));
+        std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/spells/spell_demo.dmk"
+        ));
 
     let check_out = check_file(&demo_path).expect("check spell_demo.dmk");
     assert!(check_out.starts_with("ok "));

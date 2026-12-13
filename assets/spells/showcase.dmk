@@ -1,5 +1,5 @@
 // Kiseki showcase spell card (.dmk)
-// Edit this file and press `R` inside `kiseki-wgpu` to hot-reload live!
+// Open in Kiseki Studio for live editing and 3D deterministic playback.
 
 // Wave 1: fast crimson orb ring
 shot crimson_orb {
