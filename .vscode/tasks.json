@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build kiseki-lsp",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["build", "-p", "kiseki-lsp"],
+      "group": "build",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Run kiseki-wgpu Preview",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["run", "-p", "kiseki-wgpu"],
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Install VS Code Extension Deps",
+      "type": "shell",
+      "command": "npm",
+      "args": ["install"],
+      "options": {
+        "cwd": "${workspaceFolder}/extensions/vscode"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Check Workspace (clippy)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": ["$rustc"]
+    }
+  ]
+}

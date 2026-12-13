@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Kiseki DMK Extension (with kiseki-lsp)",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/extensions/vscode",
+        "${workspaceFolder}"
+      ],
+      "preLaunchTask": "Build kiseki-lsp"
+    }
+  ]
+}
