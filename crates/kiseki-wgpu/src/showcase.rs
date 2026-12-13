@@ -1,58 +1,32 @@
 //! End-to-end host showcase driving `.dmk -> .kir -> kiseki-core -> kiseki-render`.
 
+use std::fs;
+use std::path::Path;
+
 use kiseki_core::{CoreError, SimTime, SimulationWorld, Vec3, VoxelDelta, VoxelEnvironmentSnapshot};
 use kiseki_dsl::{DslError, compile_dmk_to_kir};
 use kiseki_render::{CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds};
 use thiserror::Error;
 
-/// Built-in declarative `.dmk` spell card demonstrating alternating folded `Repeat` rings.
-pub const SHOWCASE_DMK: &str = r#"
-    // Wave 1: fast crimson orb ring
-    shot crimson_orb {
-        trajectory: linear(0, 0, 0; 6.0, 0.3, 0.0)
-        sdf: sphere(0.32)
-        lifetime: 6.0
-        color: 1.0, 0.22, 0.32, 1.0
-        emissive: 1.8
-        atlas: 1
-    }
+/// Default relative path to the standalone showcase `.dmk` file.
+pub const DEFAULT_SHOWCASE_DMK_PATH: &str = "assets/showcase.dmk";
 
-    // Wave 1 alt: arching cyan lance with smooth-union SDF
-    shot cyan_arc {
-        trajectory: accel(0, 0, 0; 4.8, 3.2, 0.0; 0.0, -2.4, 0.0)
-        sdf: smooth_union(sphere(0.24), capsule(0, 0, 0; 0, 0.6, 0; 0.16), 0.12)
-        lifetime: 6.0
-        color: 0.18, 0.78, 1.0, 1.0
-        emissive: 2.1
-        atlas: 2
-    }
+/// Built-in declarative `.dmk` spell card loaded from `assets/showcase.dmk`.
+pub const SHOWCASE_DMK: &str = include_str!("../../../assets/showcase.dmk");
 
-    // Wave 2: golden rising fountain
-    shot gold_spark {
-        trajectory: accel(0, 0.5, 0; 3.4, 5.2, 0.0; 0.0, -3.6, 0.0)
-        sdf: sphere(0.26)
-        lifetime: 5.5
-        color: 1.0, 0.82, 0.25, 1.0
-        emissive: 2.3
-        atlas: 3
-    }
-
-    repeat 32 ring(radius: 1.2, t_birth: 0.0, group: 1, mask: 2) {
-        alt(crimson_orb, cyan_arc)
-    }
-
-    repeat 24 ring(radius: 0.8, t_birth: 1.0, group: 1, mask: 2) {
-        alt(gold_spark, crimson_orb)
-    }
-
-    repeat 36 ring(radius: 1.6, t_birth: 2.2, group: 1, mask: 2) {
-        alt(cyan_arc, gold_spark)
-    }
-"#;
-
-/// Errors produced while compiling or running the host showcase.
+/// Errors produced while loading, compiling, or running the host showcase.
 #[derive(Debug, Error)]
 pub enum ShowcaseError {
+    /// Reading a `.dmk` file from disk failed.
+    #[error("failed to read .dmk file '{path}': {source}")]
+    Io {
+        /// Path that failed to read.
+        path: String,
+        /// Underlying filesystem error.
+        #[source]
+        source: std::io::Error,
+    },
+
     /// `.dmk` compilation failed.
     #[error("DSL compilation failed: {0}")]
     Dsl(#[from] DslError),
@@ -108,6 +82,15 @@ impl ShowcaseHost {
         })
     }
 
+    /// Reads a standalone `.dmk` file from `path`, compiles it to `.kir`, and loads it.
+    pub fn from_dmk_file(path: &Path) -> Result<Self, ShowcaseError> {
+        let source = fs::read_to_string(path).map_err(|source| ShowcaseError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        Self::from_dmk(&source)
+    }
+
     /// Hot-reloads the simulation world from new `.dmk` source via `.kir` bytecode.
     pub fn reload_dmk(&mut self, dmk_source: &str) -> Result<(), ShowcaseError> {
         let kir_bytes = compile_dmk_to_kir(dmk_source)?;
@@ -116,6 +99,15 @@ impl ShowcaseHost {
         self.world = fresh_world;
         self.kir_bytes = kir_bytes;
         Ok(())
+    }
+
+    /// Hot-reloads the simulation world by re-reading a standalone `.dmk` file from disk.
+    pub fn reload_dmk_file(&mut self, path: &Path) -> Result<(), ShowcaseError> {
+        let source = fs::read_to_string(path).map_err(|source| ShowcaseError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        self.reload_dmk(&source)
     }
 
     /// Returns the compiled `.kir` bytes currently loaded.

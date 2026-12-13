@@ -8,5 +8,6 @@ pub mod showcase;
 
 pub use renderer::{BILLBOARD_WGSL, WgpuError, WgpuRenderer};
 pub use showcase::{
-    SHOWCASE_DMK, ShowcaseError, ShowcaseHost, orbit_camera, pack_camera_uniform,
+    DEFAULT_SHOWCASE_DMK_PATH, SHOWCASE_DMK, ShowcaseError, ShowcaseHost, orbit_camera,
+    pack_camera_uniform,
 };

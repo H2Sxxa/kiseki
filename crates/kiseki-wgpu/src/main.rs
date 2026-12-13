@@ -6,10 +6,13 @@
 //! - `R`: hot-reload `.dmk -> .kir`
 //! - `Esc`: exit
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kiseki_wgpu::{SHOWCASE_DMK, ShowcaseHost, WgpuRenderer, orbit_camera};
+use kiseki_wgpu::{
+    DEFAULT_SHOWCASE_DMK_PATH, SHOWCASE_DMK, ShowcaseHost, WgpuRenderer, orbit_camera,
+};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -20,6 +23,7 @@ const LOOP_DURATION_SECS: f64 = 7.5;
 
 struct PreviewApp {
     host: ShowcaseHost,
+    dmk_path: Option<PathBuf>,
     window: Option<Arc<Window>>,
     renderer: Option<WgpuRenderer>,
     sim_time: f64,
@@ -29,9 +33,10 @@ struct PreviewApp {
 }
 
 impl PreviewApp {
-    fn new(host: ShowcaseHost) -> Self {
+    fn new(host: ShowcaseHost, dmk_path: Option<PathBuf>) -> Self {
         Self {
             host,
+            dmk_path,
             window: None,
             renderer: None,
             sim_time: 0.0,
@@ -87,7 +92,11 @@ impl ApplicationHandler for PreviewApp {
                             self.sim_time = (self.sim_time + 0.15).rem_euclid(LOOP_DURATION_SECS);
                         }
                         KeyCode::KeyR => {
-                            if let Err(err) = self.host.reload_dmk(SHOWCASE_DMK) {
+                            let res = match &self.dmk_path {
+                                Some(path) => self.host.reload_dmk_file(path),
+                                None => self.host.reload_dmk(SHOWCASE_DMK),
+                            };
+                            if let Err(err) = res {
                                 eprintln!("hot-reload failed: {err}");
                             } else {
                                 self.sim_time = 0.0;
@@ -133,11 +142,32 @@ impl ApplicationHandler for PreviewApp {
 }
 
 fn main() {
-    let host = match ShowcaseHost::from_dmk(SHOWCASE_DMK) {
-        Ok(host) => host,
-        Err(err) => {
-            eprintln!("failed to compile showcase .dmk: {err}");
-            std::process::exit(1);
+    let explicit_arg = std::env::args().nth(1).map(PathBuf::from);
+    let default_path = PathBuf::from(DEFAULT_SHOWCASE_DMK_PATH);
+
+    let (host, dmk_path) = if let Some(path) = explicit_arg {
+        match ShowcaseHost::from_dmk_file(&path) {
+            Ok(host) => (host, Some(path)),
+            Err(err) => {
+                eprintln!("failed to load '{}': {err}", path.display());
+                std::process::exit(1);
+            }
+        }
+    } else if default_path.exists() {
+        match ShowcaseHost::from_dmk_file(&default_path) {
+            Ok(host) => (host, Some(default_path)),
+            Err(err) => {
+                eprintln!("failed to load '{}': {err}", default_path.display());
+                std::process::exit(1);
+            }
+        }
+    } else {
+        match ShowcaseHost::from_dmk(SHOWCASE_DMK) {
+            Ok(host) => (host, None),
+            Err(err) => {
+                eprintln!("failed to compile bundled showcase .dmk: {err}");
+                std::process::exit(1);
+            }
         }
     };
 
@@ -146,7 +176,7 @@ fn main() {
         std::process::exit(1);
     };
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = PreviewApp::new(host);
+    let mut app = PreviewApp::new(host, dmk_path);
     if let Err(err) = event_loop.run_app(&mut app) {
         eprintln!("event loop exited with error: {err}");
         std::process::exit(1);
