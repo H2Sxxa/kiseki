@@ -1,0 +1,17 @@
+[package]
+name = "kiseki-world"
+description = "Declarative .world scenario parser and deterministic ReplayLog/terrain compiler for kiseki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kiseki-core = { path = "../kiseki-core" }
+kiseki-ir = { path = "../kiseki-ir" }
+thiserror = "2"
+
+[dev-dependencies]
+kiseki-dsl = { path = "../kiseki-dsl" }
