@@ -11,7 +11,6 @@ import {
   Moon,
   Orbit,
   Play,
-  Save,
   Settings,
   Sun,
 } from "nsh-icon-lucide";
@@ -25,7 +24,6 @@ import {
   isSandboxWidgetVisible,
   isTimelineVisible,
   navigateTo,
-  saveActiveDmkFile,
   toggleEditorPanel,
   toggleExecWidget,
   toggleFileTreePanel,
@@ -177,13 +175,6 @@ export function NavRail() {
         variant="rail"
         selected={activeRoute() === "settings"}
         onPress={() => navigateTo("settings")}
-      />
-
-      <IconButton
-        icon={Save}
-        label={t("nav.save")}
-        variant="rail"
-        onPress={saveActiveDmkFile}
       />
     </Surface>
   );

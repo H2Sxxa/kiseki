@@ -4,17 +4,23 @@ import { Icon } from "nsh-icon";
 import {
   Activity,
   Boxes,
+  FileCode,
   Globe,
   Monitor,
   Moon,
   Orbit,
-  Play,
-  RotateCcw,
   Settings,
   SlidersHorizontal,
   Sun,
 } from "nsh-icon-lucide";
 import {
+  editorAutoSave,
+  editorFontSize,
+  editorIndentGuides,
+  editorLineNumbers,
+  editorLiveExecHighlight,
+  editorParamHints,
+  editorSoftWrap,
   isEditorOpen,
   isExecWidgetVisible,
   isFileTreeOpen,
@@ -22,11 +28,14 @@ import {
   isSandboxWidgetVisible,
   isTimelineVisible,
   navigateTo,
-  resetStudioCamera,
   setAutoOrbit,
-  setOrbitDistance,
-  setPlaybackSpeed,
-  setShowGrid,
+  setEditorAutoSave,
+  setEditorFontSize,
+  setEditorIndentGuides,
+  setEditorLineNumbers,
+  setEditorLiveExecHighlight,
+  setEditorParamHints,
+  setEditorSoftWrap,
   setThemePreference,
   studioSnap,
   themePreference,
@@ -44,14 +53,13 @@ import {
   StudioButton,
   StudioSwitch,
   Surface,
-  TimeSlider,
 } from "../ui";
 
-type SettingsSection = "general" | "viewport" | "playback" | "widgets" | "kernel";
+type SettingsSection = "general" | "editor" | "widgets" | "kernel";
 
-const SPEED_OPTIONS = [0.25, 0.5, 1.0, 2.0];
+const FONT_SIZE_OPTIONS = [11, 12, 13, 14, 16];
 
-/** Two-column Studio Settings page with live Light/Dark theme & `zh-CN`/`en-US` i18n switchers. */
+/** Two-column Studio Settings page with live Light/Dark theme, Editor preferences & `zh-CN`/`en-US` i18n. */
 export function SettingsPage() {
   const section = signal<SettingsSection>("general");
 
@@ -61,8 +69,7 @@ export function SettingsPage() {
     icon: string;
   }[] = [
     { id: "general", label: () => t("settings.sec.general"), icon: Globe },
-    { id: "viewport", label: () => t("settings.sec.viewport"), icon: Orbit },
-    { id: "playback", label: () => t("settings.sec.playback"), icon: Play },
+    { id: "editor", label: () => t("settings.sec.editor"), icon: FileCode },
     { id: "widgets", label: () => t("settings.sec.widgets"), icon: Boxes },
     { id: "kernel", label: () => t("settings.sec.kernel"), icon: Activity },
   ];
@@ -293,102 +300,19 @@ export function SettingsPage() {
                         />
                       </View>
                     </View>
-                  </Surface>
-                </View>
-              );
-            }
 
-            if (active === "viewport") {
-              return (
-                <View style={{ gap: 14 }}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                    }}
-                  >
-                    <View style={{ gap: 3 }}>
-                      <Text
-                        style={{
-                          fontSize: 16,
-                          fontWeight: "600",
-                          color: studioTokens().text.primary,
-                        }}
-                      >
-                        {() => t("settings.viewport.heading")}
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          color: studioTokens().text.secondary,
-                        }}
-                      >
-                        {() => t("settings.viewport.desc")}
-                      </Text>
-                    </View>
-                    <StudioButton
-                      icon={RotateCcw}
-                      label={t("settings.viewport.reset")}
-                      variant="chip"
-                      onPress={resetStudioCamera}
-                    />
-                  </View>
-
-                  <Surface variant="inset" style={{ padding: 16, gap: 16 }}>
                     <StudioSwitch
                       label={t("settings.viewport.autoOrbit")}
                       description={t("settings.viewport.autoOrbitDesc")}
                       checked={studioSnap().autoOrbit}
                       onChange={setAutoOrbit}
                     />
-
-                    <StudioSwitch
-                      label={t("settings.viewport.grid")}
-                      description={t("settings.viewport.gridDesc")}
-                      checked={studioSnap().showGrid}
-                      onChange={setShowGrid}
-                    />
-
-                    <View style={{ gap: 6 }}>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 12.5,
-                            color: studioTokens().text.primary,
-                          }}
-                        >
-                          {() => t("settings.viewport.distance")}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            color: studioTokens().accent.primary,
-                          }}
-                        >
-                          {() => `${studioSnap().orbitDistance.toFixed(1)} m`}
-                        </Text>
-                      </View>
-                      <TimeSlider
-                        value={studioSnap().orbitDistance}
-                        min={8}
-                        max={30}
-                        step={0.5}
-                        onChange={setOrbitDistance}
-                      />
-                    </View>
                   </Surface>
                 </View>
               );
             }
 
-            if (active === "playback") {
+            if (active === "editor") {
               return (
                 <View style={{ gap: 14 }}>
                   <View style={{ gap: 3 }}>
@@ -399,7 +323,7 @@ export function SettingsPage() {
                         color: studioTokens().text.primary,
                       }}
                     >
-                      {() => t("settings.playback.heading")}
+                      {() => t("settings.editor.heading")}
                     </Text>
                     <Text
                       style={{
@@ -407,11 +331,18 @@ export function SettingsPage() {
                         color: studioTokens().text.secondary,
                       }}
                     >
-                      {() => t("settings.playback.desc")}
+                      {() => t("settings.editor.desc")}
                     </Text>
                   </View>
 
-                  <Surface variant="inset" style={{ padding: 16, gap: 12 }}>
+                  <Surface variant="inset" style={{ padding: 16, gap: 16 }}>
+                    <StudioSwitch
+                      label={t("settings.editor.autoSave")}
+                      description={t("settings.editor.autoSaveDesc")}
+                      checked={editorAutoSave()}
+                      onChange={setEditorAutoSave}
+                    />
+
                     <View
                       style={{
                         flexDirection: "row",
@@ -426,7 +357,7 @@ export function SettingsPage() {
                             color: studioTokens().text.primary,
                           }}
                         >
-                          {() => t("settings.playback.speed")}
+                          {() => t("settings.editor.fontSize")}
                         </Text>
                         <Text
                           style={{
@@ -434,23 +365,56 @@ export function SettingsPage() {
                             color: studioTokens().text.muted,
                           }}
                         >
-                          {() => t("settings.playback.speedDesc")}
+                          {() => t("settings.editor.fontSizeDesc")}
                         </Text>
                       </View>
                       <View style={{ flexDirection: "row", gap: 6 }}>
-                        {SPEED_OPTIONS.map((spd) => (
+                        {FONT_SIZE_OPTIONS.map((sz) => (
                           <StudioButton
-                            label={`${spd}×`}
+                            label={`${sz}px`}
                             variant="chip"
                             size="xs"
-                            selected={
-                              Math.abs(studioSnap().playbackSpeed - spd) < 0.01
-                            }
-                            onPress={() => setPlaybackSpeed(spd)}
+                            selected={editorFontSize() === sz}
+                            onPress={() => setEditorFontSize(sz)}
                           />
                         ))}
                       </View>
                     </View>
+
+                    <StudioSwitch
+                      label={t("settings.editor.softWrap")}
+                      description={t("settings.editor.softWrapDesc")}
+                      checked={editorSoftWrap()}
+                      onChange={setEditorSoftWrap}
+                    />
+
+                    <StudioSwitch
+                      label={t("settings.editor.lineNumbers")}
+                      description={t("settings.editor.lineNumbersDesc")}
+                      checked={editorLineNumbers()}
+                      onChange={setEditorLineNumbers}
+                    />
+
+                    <StudioSwitch
+                      label={t("settings.editor.indentGuides")}
+                      description={t("settings.editor.indentGuidesDesc")}
+                      checked={editorIndentGuides()}
+                      onChange={setEditorIndentGuides}
+                    />
+
+                    <StudioSwitch
+                      label={t("settings.editor.liveHighlight")}
+                      description={t("settings.editor.liveHighlightDesc")}
+                      checked={editorLiveExecHighlight()}
+                      onChange={setEditorLiveExecHighlight}
+                    />
+
+                    <StudioSwitch
+                      label={t("settings.editor.paramHints")}
+                      description={t("settings.editor.paramHintsDesc")}
+                      checked={editorParamHints()}
+                      onChange={setEditorParamHints}
+                    />
                   </Surface>
                 </View>
               );

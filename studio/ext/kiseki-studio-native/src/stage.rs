@@ -111,7 +111,18 @@ fn paint_kiseki_stage(session: &SharedSession, w: f32, h: f32) -> Painter {
         .fill_rect(px(0.0), px(0.0), px(w), px(h));
 
     let aspect = (w as f64 / h.max(1.0) as f64).max(0.1);
-    let (cam, batch, show_grid, show_target, entities, show_terrain, blocks, solids, emitter_origin) = {
+    let (
+        cam,
+        sim_time,
+        batch,
+        show_grid,
+        show_target,
+        entities,
+        show_terrain,
+        blocks,
+        solids,
+        emitter_origin,
+    ) = {
         let Ok(mut guard) = session.lock() else {
             return p;
         };
@@ -119,6 +130,7 @@ fn paint_kiseki_stage(session: &SharedSession, w: f32, h: f32) -> Painter {
         let batch = guard.extract_batch(&cam);
         (
             cam,
+            guard.sim_time as f32,
             batch,
             guard.show_grid,
             guard.show_target,
@@ -251,8 +263,7 @@ fn paint_kiseki_stage(session: &SharedSession, w: f32, h: f32) -> Painter {
     }
 
     // 5. Real `kiseki-render` ExportBatch 3D danmaku billboards (depth-sorted back-to-front)
-    let mut sprites: Vec<(f32, f32, f32, f32, [f32; 4])> =
-        Vec::with_capacity(batch.instances.len().min(4096));
+    let mut sprites: Vec<StageSprite> = Vec::with_capacity(batch.instances.len().min(4096));
     for inst in batch.instances.iter().take(4096) {
         let rel = [
             inst.pos_radius[0] as f64,
@@ -261,34 +272,190 @@ fn paint_kiseki_stage(session: &SharedSession, w: f32, h: f32) -> Painter {
         ];
         if let Some(pr) = project_rel(&cam, rel, w, h) {
             let world_r = inst.pos_radius[3].max(0.14);
-            let px_r = (world_r * pr.scale).clamp(2.0, 22.0);
-            sprites.push((pr.depth, pr.sx, pr.sy, px_r, inst.color_rgba));
+            let px_r = (world_r * pr.scale).clamp(2.0, 26.0);
+            let atlas_id = (inst.material_meta[2] + 0.5).max(0.0) as u32;
+            let fade = (1.0 - inst.material_meta[1]).clamp(0.0, 1.0);
+            sprites.push(StageSprite {
+                depth: pr.depth,
+                sx: pr.sx,
+                sy: pr.sy,
+                r: px_r,
+                color: inst.color_rgba,
+                atlas_id,
+                fade,
+            });
         }
     }
-    sprites.sort_by(|a, b| b.0.total_cmp(&a.0));
+    sprites.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
-    for &(_, sx, sy, r, c) in &sprites {
-        // Soft emissive halo
-        p = p
-            .fill_color(rgba_color(c[0], c[1], c[2], c[3] * 0.24))
-            .begin_path()
-            .arc(px(sx), px(sy), px(r * 2.15), radians(0.0), radians(TAU))
-            .fill();
-        // Saturated orb core
-        p = p
-            .fill_color(rgba_color(c[0], c[1], c[2], c[3] * 0.94))
-            .begin_path()
-            .arc(px(sx), px(sy), px(r), radians(0.0), radians(TAU))
-            .fill();
-        // White-hot center
-        p = p
-            .fill_color(rgba_color(1.0, 1.0, 1.0, c[3] * 0.78))
-            .begin_path()
-            .arc(px(sx), px(sy), px((r * 0.42).max(1.0)), radians(0.0), radians(TAU))
-            .fill();
+    for sp in &sprites {
+        let (sx, sy, r, c) = (sp.sx, sp.sy, sp.r, sp.color);
+        let a = c[3] * sp.fade;
+        if a <= 0.004 {
+            continue;
+        }
+        match sp.atlas_id {
+            2 => {
+                // Spinning 5-point star bullet (matches `billboard.wgsl` atlas 2)
+                let rot = sim_time * 2.4;
+                p = p
+                    .fill_color(rgba_color(c[0], c[1], c[2], a * 0.22))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px(r * 2.0), radians(0.0), radians(TAU))
+                    .fill();
+                p = fill_star_poly(
+                    p,
+                    [sx, sy],
+                    [r * 1.45, r * 0.62],
+                    5,
+                    rot,
+                    rgba_color(c[0], c[1], c[2], a * 0.95),
+                );
+                p = fill_star_poly(
+                    p,
+                    [sx, sy],
+                    [r * 0.72, r * 0.30],
+                    5,
+                    rot,
+                    rgba_color(1.0, 1.0, 1.0, a * 0.85),
+                );
+            }
+            3 => {
+                // Spinning diamond / ofuda crystal (matches `billboard.wgsl` atlas 3)
+                let rot = sim_time * 1.1;
+                p = p
+                    .fill_color(rgba_color(c[0], c[1], c[2], a * 0.22))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px(r * 1.85), radians(0.0), radians(TAU))
+                    .fill();
+                p = fill_diamond_poly(p, [sx, sy], [r * 0.95, r * 1.55], rot, rgba_color(c[0], c[1], c[2], a * 0.95));
+                p = fill_diamond_poly(p, [sx, sy], [r * 0.42, r * 0.78], rot, rgba_color(1.0, 1.0, 1.0, a * 0.82));
+            }
+            4 => {
+                // Energy ring / hollow halo (matches `billboard.wgsl` atlas 4)
+                p = p
+                    .stroke_color(rgba_color(c[0], c[1], c[2], a * 0.34))
+                    .line_width(px((r * 0.65).max(2.0)))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px(r * 1.15), radians(0.0), radians(TAU))
+                    .stroke()
+                    .stroke_color(rgba_color(1.0, 1.0, 1.0, a * 0.85))
+                    .line_width(px((r * 0.24).max(1.0)))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px(r * 1.15), radians(0.0), radians(TAU))
+                    .stroke()
+                    .line_width(px(1.0));
+            }
+            5 => {
+                // Spinning 4-point sparkle (matches `billboard.wgsl` atlas 5)
+                let rot = sim_time * 1.8;
+                p = p
+                    .fill_color(rgba_color(c[0], c[1], c[2], a * 0.24))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px(r * 1.9), radians(0.0), radians(TAU))
+                    .fill();
+                p = fill_star_poly(
+                    p,
+                    [sx, sy],
+                    [r * 1.55, r * 0.38],
+                    4,
+                    rot,
+                    rgba_color(c[0], c[1], c[2], a * 0.95),
+                );
+                p = fill_star_poly(
+                    p,
+                    [sx, sy],
+                    [r * 0.80, r * 0.20],
+                    4,
+                    rot,
+                    rgba_color(1.0, 1.0, 1.0, a * 0.88),
+                );
+            }
+            _ => {
+                // Soft emissive halo
+                p = p
+                    .fill_color(rgba_color(c[0], c[1], c[2], a * 0.24))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px(r * 2.15), radians(0.0), radians(TAU))
+                    .fill();
+                // Saturated orb core
+                p = p
+                    .fill_color(rgba_color(c[0], c[1], c[2], a * 0.94))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px(r), radians(0.0), radians(TAU))
+                    .fill();
+                // White-hot center
+                p = p
+                    .fill_color(rgba_color(1.0, 1.0, 1.0, a * 0.78))
+                    .begin_path()
+                    .arc(px(sx), px(sy), px((r * 0.42).max(1.0)), radians(0.0), radians(TAU))
+                    .fill();
+            }
+        }
     }
 
     p
+}
+
+#[derive(Clone, Copy)]
+struct StageSprite {
+    depth: f32,
+    sx: f32,
+    sy: f32,
+    r: f32,
+    color: [f32; 4],
+    atlas_id: u32,
+    fade: f32,
+}
+
+fn fill_star_poly(
+    mut p: Painter,
+    center: [f32; 2],
+    radii: [f32; 2],
+    points: usize,
+    rot: f32,
+    color: Rgba,
+) -> Painter {
+    let [cx, cy] = center;
+    let [outer_r, inner_r] = radii;
+    let verts = points * 2;
+    p = p.fill_color(color).begin_path();
+    for i in 0..verts {
+        let angle = rot + (i as f32 / verts as f32) * TAU - std::f32::consts::FRAC_PI_2;
+        let rad = if i % 2 == 0 { outer_r } else { inner_r };
+        let x = cx + angle.cos() * rad;
+        let y = cy + angle.sin() * rad;
+        if i == 0 {
+            p = p.move_to(px(x), px(y));
+        } else {
+            p = p.line_to(px(x), px(y));
+        }
+    }
+    p.close_path().fill()
+}
+
+fn fill_diamond_poly(
+    mut p: Painter,
+    center: [f32; 2],
+    radii: [f32; 2],
+    rot: f32,
+    color: Rgba,
+) -> Painter {
+    let [cx, cy] = center;
+    let [rx, ry] = radii;
+    let (sin_r, cos_r) = rot.sin_cos();
+    let local = [(0.0, -ry), (rx, 0.0), (0.0, ry), (-rx, 0.0)];
+    p = p.fill_color(color).begin_path();
+    for (idx, &(lx, ly)) in local.iter().enumerate() {
+        let x = cx + lx * cos_r - ly * sin_r;
+        let y = cy + lx * sin_r + ly * cos_r;
+        if idx == 0 {
+            p = p.move_to(px(x), px(y));
+        } else {
+            p = p.line_to(px(x), px(y));
+        }
+    }
+    p.close_path().fill()
 }
 
 fn stroke_segment(
@@ -342,8 +509,7 @@ fn stroke_ring(
     u: [f64; 3],
     v: [f64; 3],
     radius: f64,
-    w: f32,
-    h: f32,
+    size: [f32; 2],
 ) -> Painter {
     const SEGS: usize = 20;
     for i in 0..SEGS {
@@ -359,7 +525,7 @@ fn stroke_ring(
             center[1] + radius * (a1.cos() * u[1] + a1.sin() * v[1]),
             center[2] + radius * (a1.cos() * u[2] + a1.sin() * v[2]),
         ];
-        p = stroke_segment(p, cam, p0, p1, w, h);
+        p = stroke_segment(p, cam, p0, p1, size[0], size[1]);
     }
     p
 }
@@ -372,9 +538,9 @@ fn stroke_sphere_wireframe(
     w: f32,
     h: f32,
 ) -> Painter {
-    p = stroke_ring(p, cam, c, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], r, w, h);
-    p = stroke_ring(p, cam, c, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], r, w, h);
-    p = stroke_ring(p, cam, c, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], r, w, h);
+    p = stroke_ring(p, cam, c, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], r, [w, h]);
+    p = stroke_ring(p, cam, c, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], r, [w, h]);
+    p = stroke_ring(p, cam, c, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], r, [w, h]);
     p
 }
 
@@ -410,8 +576,8 @@ fn stroke_capsule_wireframe(
         axis[2] * u[0] - axis[0] * u[2],
         axis[0] * u[1] - axis[1] * u[0],
     ];
-    p = stroke_ring(p, cam, a, u, v, r, w, h);
-    p = stroke_ring(p, cam, b, u, v, r, w, h);
+    p = stroke_ring(p, cam, a, u, v, r, [w, h]);
+    p = stroke_ring(p, cam, b, u, v, r, [w, h]);
     for dir in [u, [-u[0], -u[1], -u[2]], v, [-v[0], -v[1], -v[2]]] {
         let p0 = [a[0] + r * dir[0], a[1] + r * dir[1], a[2] + r * dir[2]];
         let p1 = [b[0] + r * dir[0], b[1] + r * dir[1], b[2] + r * dir[2]];

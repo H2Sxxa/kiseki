@@ -2,18 +2,28 @@ import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import type {
-  EditorBlock,
   EditorDecoration,
   EditorDiagnostic,
 } from "nsh/base";
 import { Icon } from "nsh-icon";
-import { CircleAlert, FileCode, Globe } from "nsh-icon-lucide";
+import { FileCode, Globe, Sparkles } from "nsh-icon-lucide";
 import {
   activeDiagnostics,
   activeDmkIndex,
   activeDmkSource,
+  activeExecLines,
   activeFileIndex,
   activeWorldIndex,
+  editorFontSize,
+  editorIndentGuides,
+  editorLineNumbers,
+  editorLiveExecHighlight,
+  editorParamHints,
+  editorSoftWrap,
+  getLspCompletions,
+  getLspHoverDoc,
+  getLspParamHints,
+  getLspSemanticTokens,
   saveNoticeText,
   selectDmkFile,
   studioSnap,
@@ -21,10 +31,57 @@ import {
   worldBindingSource,
   workspaceFiles,
 } from "../store/studioStore";
-import { CodeEditor, iconClass, STUDIO_RADIUS, studioTokens, Surface } from "../ui";
+import {
+  CodeEditor,
+  iconClass,
+  STUDIO_RADIUS,
+  studioTokens,
+  Surface,
+} from "../ui";
 
-/** Focused `.dmk` code editor panel with live execution highlights and line-level inline diagnostics. */
+/** Focused `.dmk` / `.world` code editor panel powered directly by `kiseki-lsp` (semantic tokens, completions, multi-line diagnostics). */
 export function DmkWorkspacePanel() {
+  let cachedTokensSrc = "";
+  let cachedTokensFile = -1;
+  let cachedShowHints = true;
+  let cachedTokens: EditorDecoration[] = [];
+
+  const syntaxDecorations = (): EditorDecoration[] => {
+    const src = activeDmkSource();
+    const fileIdx = activeFileIndex();
+    const showHints = editorParamHints();
+    if (
+      src !== cachedTokensSrc ||
+      fileIdx !== cachedTokensFile ||
+      showHints !== cachedShowHints
+    ) {
+      cachedTokensSrc = src;
+      cachedTokensFile = fileIdx;
+      cachedShowHints = showHints;
+      const semanticDecos: EditorDecoration[] = getLspSemanticTokens().map(
+        (tok) => ({
+          range: {
+            start: { line: tok.line, column: tok.startCol },
+            end: { line: tok.line, column: tok.endCol },
+          },
+          token: tok.token,
+        }),
+      );
+      const hintDecos: EditorDecoration[] = showHints
+        ? getLspParamHints().map((h) => ({
+            range: {
+              start: { line: h.line, column: h.startCol },
+              end: { line: h.line, column: h.endCol },
+            },
+            label: h.label,
+            labelClass: "text-[#8b95a5]",
+          }))
+        : [];
+      cachedTokens = [...semanticDecos, ...hintDecos];
+    }
+    return cachedTokens;
+  };
+
   const lineBounds = (source: string, line0: number): [number, number] => {
     const lines = source.split("\n");
     const text = lines[line0] ?? "";
@@ -35,25 +92,26 @@ export function DmkWorkspacePanel() {
   };
 
   const decorations = (): EditorDecoration[] => {
-    const s = studioSnap();
-    const execDecos: EditorDecoration[] = s.activeLines.map((item, idx) => {
-      const line0 = Math.max(0, item.line - 1);
-      return {
-        range: {
-          start: { line: line0, column: 0 },
-          end: { line: line0, column: 0 },
-        },
-        lineStyle: {
-          backgroundColor:
-            idx === 0
-              ? studioTokens().status.execPrimaryLine
-              : studioTokens().status.execSecondaryLine,
-        },
-        gutter: {
-          style: { backgroundColor: item.dotColor },
-        },
-      };
-    });
+    const execDecos: EditorDecoration[] = editorLiveExecHighlight()
+      ? activeExecLines().map((item, idx) => {
+          const line0 = Math.max(0, item.line - 1);
+          return {
+            range: {
+              start: { line: line0, column: 0 },
+              end: { line: line0, column: 0 },
+            },
+            lineStyle: {
+              backgroundColor:
+                idx === 0
+                  ? studioTokens().status.execPrimaryLine
+                  : studioTokens().status.execSecondaryLine,
+            },
+            gutter: {
+              style: { backgroundColor: item.dotColor },
+            },
+          };
+        })
+      : [];
 
     const errDecos: EditorDecoration[] = activeDiagnostics().map((d) => ({
       range: {
@@ -78,13 +136,18 @@ export function DmkWorkspacePanel() {
       },
     };
 
-    return [gutterAnchor, ...execDecos, ...errDecos];
+    return [gutterAnchor, ...syntaxDecorations(), ...execDecos, ...errDecos];
   };
 
   const diagnostics = (): EditorDiagnostic[] => {
     const src = activeDmkSource();
     const active = workspaceFiles()[activeFileIndex()];
-    const diagSource = active?.kind === "world" ? "kiseki-world" : "kiseki-dsl";
+    const diagSource =
+      active?.kind === "world"
+        ? "kiseki-world"
+        : active?.kind === "wgsl"
+          ? "wgpu-wgsl"
+          : "kiseki-dsl";
     return activeDiagnostics().map((d) => {
       const [startCol, endCol] = lineBounds(src, d.line);
       return {
@@ -97,41 +160,6 @@ export function DmkWorkspacePanel() {
         source: diagSource,
       };
     });
-  };
-
-  const errorBlocks = (): EditorBlock[] =>
-    activeDiagnostics().map((d, idx) => ({
-      id: `diag-${d.line}-${idx}`,
-      line: d.line,
-      placement: "below",
-      height: 26,
-    }));
-
-  const renderErrorBlock = (block: EditorBlock) => {
-    const diag = activeDiagnostics().find((d) => d.line === block.line);
-    return (
-      <View
-        style={{
-          flex: 1,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          paddingLeft: 12,
-          paddingRight: 10,
-          backgroundColor: studioTokens().status.dangerContainer,
-        }}
-      >
-        <Icon
-          icon={CircleAlert}
-          size={12}
-          strokeWidth={2}
-          class={iconClass("danger")}
-        />
-        <Text style={{ fontSize: 11, color: studioTokens().status.danger }}>
-          {diag ? diag.message : ""}
-        </Text>
-      </View>
-    );
   };
 
   return (
@@ -168,7 +196,9 @@ export function DmkWorkspacePanel() {
               icon={
                 workspaceFiles()[activeFileIndex()]?.kind === "world"
                   ? Globe
-                  : FileCode
+                  : workspaceFiles()[activeFileIndex()]?.kind === "wgsl"
+                    ? Sparkles
+                    : FileCode
               }
               size={14}
               strokeWidth={1.8}
@@ -270,13 +300,19 @@ export function DmkWorkspacePanel() {
         </Text>
       </View>
 
-      {/* Native Ropey Code Editor with Line-Level Inline Error Blocks */}
+      {/* Native Ropey Code Editor with Custom Semantic Tokens, Completion & Same-Line Error Lens */}
       <CodeEditor
         value={activeDmkSource()}
+        fontSize={editorFontSize()}
+        softWrap={editorSoftWrap()}
+        lineNumbers={editorLineNumbers()}
+        indentGuides={editorIndentGuides()}
         decorations={decorations()}
         diagnostics={diagnostics()}
-        blocks={errorBlocks()}
-        renderBlock={renderErrorBlock}
+        getCompletions={(req) =>
+          getLspCompletions(req.position.line, req.position.column)
+        }
+        getHover={(line, col) => getLspHoverDoc(line, col)}
         onChange={updateDmkSource}
       />
     </Surface>

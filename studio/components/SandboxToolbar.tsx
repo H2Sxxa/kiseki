@@ -1,15 +1,8 @@
-import {
-  Box,
-  Crosshair,
-  Layers,
-  Orbit,
-  RotateCcw,
-  RotateCw,
-} from "nsh-icon-lucide";
+import { Box, Crosshair, Layers, Orbit } from "nsh-icon-lucide";
 import { t } from "nsh/i18n";
 import {
-  orbitCamera,
-  resetStudioCamera,
+  focusCameraOnEmitter,
+  setCameraPreset,
   studioSnap,
   toggleHomingTarget,
   toggleVoxelTerrain,
@@ -22,7 +15,7 @@ export interface SandboxToolbarProps {
   compact?: () => boolean;
 }
 
-/** Top-left floating pure viewport controls over the 3D stage. */
+/** Top-left floating viewport controls & camera view presets over the 3D stage. */
 export function SandboxToolbar(props: SandboxToolbarProps) {
   const isCompact = () => props.compact?.() ?? false;
 
@@ -83,20 +76,28 @@ export function SandboxToolbar(props: SandboxToolbarProps) {
           </>
         )
       }
-      <IconButton
-        icon={RotateCcw}
-        label={t("toolbar.orbitLeft")}
-        onPress={() => orbitCamera(-0.25, 0)}
+      <StudioButton
+        label={t("toolbar.camPersp")}
+        variant="chip"
+        size="xs"
+        onPress={() => setCameraPreset("persp")}
       />
-      <IconButton
-        icon={RotateCw}
-        label={t("toolbar.orbitRight")}
-        onPress={() => orbitCamera(0.25, 0)}
+      <StudioButton
+        label={t("toolbar.camTop")}
+        variant="chip"
+        size="xs"
+        onPress={() => setCameraPreset("top")}
+      />
+      <StudioButton
+        label={t("toolbar.camSide")}
+        variant="chip"
+        size="xs"
+        onPress={() => setCameraPreset("side")}
       />
       <IconButton
         icon={Orbit}
-        label={t("settings.viewport.reset")}
-        onPress={resetStudioCamera}
+        label={t("toolbar.camFocus")}
+        onPress={focusCameraOnEmitter}
       />
     </Surface>
   );

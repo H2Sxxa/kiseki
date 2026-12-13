@@ -10,6 +10,7 @@ import {
 import {
   jumpToTime,
   scrubToTime,
+  setPlaybackSpeed,
   stepSimTime,
   studioSnap,
   togglePlaying,
@@ -29,9 +30,17 @@ export interface TimelineDockProps {
   compact?: () => boolean;
 }
 
+const SPEED_STEPS = [0.25, 0.5, 1.0, 2.0];
+
 /** Center-bottom floating deterministic `f64` timeline transport & ReplayLog event jumper. */
 export function TimelineDock(props: TimelineDockProps) {
   const isCompact = () => props.compact?.() ?? false;
+  const cycleSpeed = () => {
+    const cur = studioSnap().playbackSpeed;
+    const idx = SPEED_STEPS.findIndex((s) => Math.abs(s - cur) < 0.05);
+    const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+    setPlaybackSpeed(next);
+  };
 
   return (
     <Surface
@@ -86,6 +95,13 @@ export function TimelineDock(props: TimelineDockProps) {
               `t = ${studioSnap().simTime.toFixed(3)}s / ${studioSnap().duration.toFixed(1)}s`
             }
           </Text>
+          <StudioButton
+            label={`${studioSnap().playbackSpeed}×`}
+            variant="chip"
+            size="xs"
+            selected={Math.abs(studioSnap().playbackSpeed - 1.0) > 0.01}
+            onPress={cycleSpeed}
+          />
         </View>
 
         <View

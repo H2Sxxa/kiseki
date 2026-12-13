@@ -3,7 +3,7 @@ import { KisekiStudio } from "kiseki-studio-native";
 
 export interface FileSummary {
   name: string;
-  kind: "dmk" | "world";
+  kind: "dmk" | "world" | "wgsl";
   dirty: boolean;
   lines: number;
 }
@@ -39,6 +39,7 @@ export interface StudioSnapshot {
   activeFile: number;
   activeDmk: number;
   activeWorld: number;
+  activeShader: number;
   worldBinding: WorldBindingKind;
   source: string;
   simTime: number;
@@ -72,6 +73,7 @@ const DEFAULT_SNAPSHOT: StudioSnapshot = {
   activeFile: 0,
   activeDmk: 0,
   activeWorld: -1,
+  activeShader: -1,
   worldBinding: "empty",
   source: "",
   simTime: 0,
@@ -118,9 +120,11 @@ const _files = signal<FileSummary[]>(_initial.files);
 const _activeFile = signal<number>(_initial.activeFile);
 const _activeDmk = signal<number>(_initial.activeDmk);
 const _activeWorld = signal<number>(_initial.activeWorld);
+const _activeShader = signal<number>(_initial.activeShader);
 const _worldBinding = signal<WorldBindingKind>(_initial.worldBinding);
 const _source = signal<string>(_initial.source);
 const _diagnostics = signal<CompileDiag[]>(_initial.diagnostics);
+const _activeLines = signal<ActiveLine[]>(_initial.activeLines);
 const _frameTick = signal(0);
 const _route = signal<StudioRoute>("studio");
 const _themePref = signal<ThemePreference>("dark");
@@ -133,6 +137,14 @@ const _showExecWidget = signal(true);
 const _showSandboxWidget = signal(true);
 const _showTimeline = signal(true);
 const _saveNotice = signal("");
+const _editorAutoSave = signal(true);
+const _editorFontSize = signal(12);
+const _editorSoftWrap = signal(false);
+const _editorLineNumbers = signal(true);
+const _editorIndentGuides = signal(false);
+const _editorLiveExecHighlight = signal(true);
+const _editorParamHints = signal(true);
+let _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let _tickerStarted = false;
 
 function syncWorkspaceSignals(next: StudioSnapshot) {
@@ -150,6 +162,8 @@ function syncWorkspaceSignals(next: StudioSnapshot) {
   if (_activeFile() !== next.activeFile) _activeFile.set(next.activeFile);
   if (_activeDmk() !== next.activeDmk) _activeDmk.set(next.activeDmk);
   if (_activeWorld() !== next.activeWorld) _activeWorld.set(next.activeWorld);
+  if (_activeShader() !== next.activeShader)
+    _activeShader.set(next.activeShader);
   if (_worldBinding() !== next.worldBinding)
     _worldBinding.set(next.worldBinding);
   if (_source() !== next.source) _source.set(next.source);
@@ -163,6 +177,18 @@ function syncWorkspaceSignals(next: StudioSnapshot) {
         d.message !== next.diagnostics[i].message,
     );
   if (diagsChanged) _diagnostics.set(next.diagnostics);
+  syncActiveLinesSignal(next.activeLines);
+}
+
+function syncActiveLinesSignal(nextLines: ActiveLine[]) {
+  const prev = _activeLines();
+  const changed =
+    prev.length !== nextLines.length ||
+    prev.some(
+      (a, i) =>
+        a.line !== nextLines[i].line || a.dotColor !== nextLines[i].dotColor,
+    );
+  if (changed) _activeLines.set(nextLines);
 }
 
 /** Starts the single 30 FPS deterministic simulation ticker once. */
@@ -171,8 +197,10 @@ export function startStudioTicker() {
   _tickerStarted = true;
   setInterval(() => {
     KisekiStudio.tick(0.033);
+    const next = readSnapshot();
     _frameTick.set(_frameTick() + 1);
-    _snap.set(readSnapshot());
+    _snap.set(next);
+    syncActiveLinesSignal(next.activeLines);
   }, 33);
 }
 
@@ -189,9 +217,11 @@ export const workspaceFiles = () => _files();
 export const activeFileIndex = () => _activeFile();
 export const activeDmkIndex = () => _activeDmk();
 export const activeWorldIndex = () => _activeWorld();
+export const activeShaderIndex = () => _activeShader();
 export const worldBindingSource = () => _worldBinding();
 export const activeDmkSource = () => _source();
 export const activeDiagnostics = () => _diagnostics();
+export const activeExecLines = () => _activeLines();
 export const studioFrameTick = () => _frameTick();
 export const activeRoute = () => _route();
 export const themePreference = () => _themePref();
@@ -205,6 +235,41 @@ export const isExecWidgetVisible = () => _showExecWidget();
 export const isSandboxWidgetVisible = () => _showSandboxWidget();
 export const isTimelineVisible = () => _showTimeline();
 export const saveNoticeText = () => _saveNotice();
+export const editorAutoSave = () => _editorAutoSave();
+export const editorFontSize = () => _editorFontSize();
+export const editorSoftWrap = () => _editorSoftWrap();
+export const editorLineNumbers = () => _editorLineNumbers();
+export const editorIndentGuides = () => _editorIndentGuides();
+export const editorLiveExecHighlight = () => _editorLiveExecHighlight();
+export const editorParamHints = () => _editorParamHints();
+
+export function setEditorAutoSave(enabled: boolean) {
+  _editorAutoSave.set(enabled);
+}
+
+export function setEditorFontSize(size: number) {
+  _editorFontSize.set(Math.min(20, Math.max(10, size)));
+}
+
+export function setEditorSoftWrap(enabled: boolean) {
+  _editorSoftWrap.set(enabled);
+}
+
+export function setEditorLineNumbers(enabled: boolean) {
+  _editorLineNumbers.set(enabled);
+}
+
+export function setEditorIndentGuides(enabled: boolean) {
+  _editorIndentGuides.set(enabled);
+}
+
+export function setEditorLiveExecHighlight(enabled: boolean) {
+  _editorLiveExecHighlight.set(enabled);
+}
+
+export function setEditorParamHints(enabled: boolean) {
+  _editorParamHints.set(enabled);
+}
 
 // Navigation & widget layout actions
 export function navigateTo(route: StudioRoute) {
@@ -303,6 +368,13 @@ export function createNewWorldFile() {
   refresh();
 }
 
+export function createNewShaderFile() {
+  if (typeof KisekiStudio.createNewShaderFile === "function") {
+    KisekiStudio.createNewShaderFile();
+  }
+  refresh();
+}
+
 export function openActiveWorldFile() {
   const idx = _activeWorld();
   if (idx >= 0) {
@@ -334,6 +406,14 @@ export function clearWorldOverride() {
 export function updateDmkSource(source: string) {
   KisekiStudio.updateSource(source);
   refresh();
+  if (_editorAutoSave()) {
+    if (_autoSaveTimer !== null) clearTimeout(_autoSaveTimer);
+    _autoSaveTimer = setTimeout(() => {
+      _autoSaveTimer = null;
+      const err = KisekiStudio.saveActiveFile();
+      if (!err) refresh();
+    }, 800);
+  }
 }
 
 export function saveActiveDmkFile() {
@@ -381,6 +461,110 @@ export function toggleWorldGrid() {
 
 export function orbitCamera(dyaw: number, dpitch: number) {
   KisekiStudio.orbitBy(dyaw, dpitch);
+  _frameTick.set(_frameTick() + 1);
+}
+
+export function panCamera(dxPx: number, dyPx: number) {
+  if (typeof KisekiStudio.panBy === "function") {
+    KisekiStudio.panBy(dxPx, dyPx);
+  }
+  _frameTick.set(_frameTick() + 1);
+}
+
+export function zoomCamera(factor: number) {
+  if (typeof KisekiStudio.zoomBy === "function") {
+    KisekiStudio.zoomBy(factor);
+  }
+  _frameTick.set(_frameTick() + 1);
+}
+
+export function focusCameraOnEmitter() {
+  if (typeof KisekiStudio.focusEmitter === "function") {
+    KisekiStudio.focusEmitter();
+  }
+  refresh();
+}
+
+export interface SemanticTokenSpan {
+  line: number;
+  startCol: number;
+  endCol: number;
+  token: "comment" | "keyword" | "string" | "number" | "title" | "attr" | "built";
+}
+
+export interface ParamHintSpan {
+  line: number;
+  startCol: number;
+  endCol: number;
+  label: string;
+}
+
+export interface LspCompletionItem {
+  label: string;
+  kind: "snippet" | "keyword" | "function" | "reference" | "variable" | "field" | "property" | "text";
+  detail?: string | null;
+  documentation?: string | null;
+  insertText?: string | null;
+}
+
+export function getLspSemanticTokens(): SemanticTokenSpan[] {
+  if (typeof KisekiStudio.semanticTokensJson !== "function") return [];
+  try {
+    return JSON.parse(KisekiStudio.semanticTokensJson()) as SemanticTokenSpan[];
+  } catch {
+    return [];
+  }
+}
+
+export function getLspParamHints(): ParamHintSpan[] {
+  if (typeof KisekiStudio.paramHintsJson !== "function") return [];
+  try {
+    return JSON.parse(KisekiStudio.paramHintsJson()) as ParamHintSpan[];
+  } catch {
+    return [];
+  }
+}
+
+export interface RichHoverDoc {
+  badge: string;
+  signature: string;
+  summary: string;
+  params: { name: string; desc: string }[];
+  example?: string | null;
+}
+
+export function getLspHoverDoc(
+  line: number,
+  column: number,
+): RichHoverDoc | null {
+  if (typeof KisekiStudio.hoverJson !== "function") return null;
+  try {
+    const raw = KisekiStudio.hoverJson(line, column);
+    if (!raw) return null;
+    return JSON.parse(raw) as RichHoverDoc;
+  } catch {
+    return null;
+  }
+}
+
+export function getLspCompletions(
+  line: number,
+  column: number,
+): LspCompletionItem[] {
+  if (typeof KisekiStudio.completionsJson !== "function") return [];
+  try {
+    return JSON.parse(
+      KisekiStudio.completionsJson(line, column),
+    ) as LspCompletionItem[];
+  } catch {
+    return [];
+  }
+}
+
+export function setCameraPreset(preset: "persp" | "top" | "side") {
+  if (typeof KisekiStudio.setCameraPreset === "function") {
+    KisekiStudio.setCameraPreset(preset);
+  }
   refresh();
 }
 

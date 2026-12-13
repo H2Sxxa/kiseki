@@ -4,19 +4,22 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use kiseki_core::{
-    AdvancementConfig, AnalyticSolid, CompositeEnvironmentSnapshot, EnvironmentField, HostEvent,
-    ReplayLog, SimulationWorld, Vec3, WallBarrier,
+    AdvancementConfig, AnalyticSolid, BindingKind, CompositeEnvironmentSnapshot, EnvironmentField,
+    HostBindings, HostEvent, ReplayLog, SimulationWorld, Vec3, WallBarrier,
 };
-use kiseki_dsl::{DslError, compile_dmk_to_kir};
+use kiseki_dsl::compile_dmk_to_kir;
 use kiseki_ir::CURRENT_SCHEMA_VERSION;
+use kiseki_lsp::{LanguageKind, diagnose_dmk, diagnose_world};
 use kiseki_render::{
     CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds, TerrainBarrierContext,
 };
 
 use kiseki_world::{
-    CompiledWorld, WorldBindingSource, WorldCandidate, parse_world_script, resolve_world_binding,
+    CompiledWorld, WorldBindingSource, WorldCandidate, parse_world_script_diagnostics,
+    resolve_world_binding,
 };
 
 /// Default bundled `.dmk` spell card used when `assets/spell_demo.dmk` is absent.
@@ -25,6 +28,12 @@ pub const DEFAULT_DMK_SOURCE: &str = include_str!("../../../../assets/spell_demo
 /// Default bundled `.world` scenario used when `assets/arena_demo.world` is absent.
 pub const DEFAULT_WORLD_SOURCE: &str = include_str!("../../../../assets/arena_demo.world");
 
+/// Default built-in WGSL billboard shader with procedural 2D SDF `atlas` shapes.
+pub const DEFAULT_BILLBOARD_WGSL: &str = include_str!("../shaders/billboard.wgsl");
+
+/// Default built-in WGSL line shader for analytical grid, colliders, and entity gizmos.
+pub const DEFAULT_LINE_WGSL: &str = include_str!("../shaders/line.wgsl");
+
 /// Kind of declarative file managed in the studio workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceFileKind {
@@ -32,6 +41,8 @@ pub enum WorkspaceFileKind {
     Dmk,
     /// Programmable world / scenario script (`.world`).
     World,
+    /// Custom WGSL billboard shader (`.wgsl`).
+    Wgsl,
 }
 
 impl WorkspaceFileKind {
@@ -40,6 +51,16 @@ impl WorkspaceFileKind {
         match self {
             Self::Dmk => "dmk",
             Self::World => "world",
+            Self::Wgsl => "wgsl",
+        }
+    }
+
+    /// Maps this workspace file kind to `kiseki-lsp`'s [`LanguageKind`], if supported.
+    pub const fn lsp_language(self) -> Option<LanguageKind> {
+        match self {
+            Self::Dmk => Some(LanguageKind::Dmk),
+            Self::World => Some(LanguageKind::World),
+            Self::Wgsl => None,
         }
     }
 }
@@ -132,6 +153,8 @@ pub type SharedSession = Arc<Mutex<StudioSession>>;
 pub struct StudioSession {
     /// Workspace `.dmk` and `.world` files.
     pub files: Vec<WorkspaceFileEntry>,
+    /// Discovered assets directory used when creating or saving files.
+    assets_dir: PathBuf,
     /// Index of the file currently open in the code editor.
     pub active_file: usize,
     /// Index of the active `.dmk` spell card loaded into the kernel.
@@ -142,8 +165,16 @@ pub struct StudioSession {
     pub world_binding: WorldBindingSource,
     /// Optional manual override (`None` = auto-resolve, `Some(None)` = forced empty, `Some(Some(i))` = forced world).
     world_override: Option<Option<usize>>,
+    /// Index of the active custom `.wgsl` shader (`None` = built-in `billboard.wgsl`).
+    pub active_shader: Option<usize>,
+    /// Monotonic revision bumped whenever the active `.wgsl` shader changes.
+    pub shader_revision: u64,
+    /// Whether the active `.wgsl` shader passed pre-flight structural validation.
+    pub shader_valid: bool,
     /// Deterministic global simulation clock `t` (`f64`, seconds).
     pub sim_time: f64,
+    /// Wall-clock timestamp of the most recent clock advancement (prevents double-ticking between GPU and UI).
+    last_clock_instant: Instant,
     /// Whether playback is advancing automatically.
     pub playing: bool,
     /// Playback time-scale multiplier (e.g. `0.25`, `0.5`, `1.0`, `2.0`).
@@ -158,6 +189,8 @@ pub struct StudioSession {
     pub orbit_pitch: f64,
     /// Camera orbit distance in world units.
     pub orbit_distance: f64,
+    /// Camera look-at target `[x, y, z]` in world space.
+    pub camera_target: [f64; 3],
     /// Whether programmable world entities (`player_0`, etc.) are drawn in the viewport.
     pub show_target: bool,
     /// Whether programmable SDF voxel terrain barriers are active and drawn.
@@ -185,15 +218,17 @@ pub struct StudioSession {
 impl StudioSession {
     /// Initializes a studio session from `assets/*.dmk` and `assets/*.world`.
     pub fn new() -> Self {
-        let mut files = discover_workspace_files(Path::new("assets"));
+        let mut assets_dir = PathBuf::from("assets");
+        let mut files = discover_workspace_files(&assets_dir);
         if files.is_empty() {
-            files = discover_workspace_files(Path::new("../assets"));
+            assets_dir = PathBuf::from("../assets");
+            files = discover_workspace_files(&assets_dir);
         }
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             files.push(WorkspaceFileEntry {
                 name: "spell_demo.dmk".to_owned(),
                 kind: WorkspaceFileKind::Dmk,
-                path: Some(PathBuf::from("assets/spell_demo.dmk")),
+                path: Some(assets_dir.join("spell_demo.dmk")),
                 content: DEFAULT_DMK_SOURCE.to_owned(),
                 dirty: false,
             });
@@ -202,7 +237,7 @@ impl StudioSession {
             files.push(WorkspaceFileEntry {
                 name: "arena_demo.world".to_owned(),
                 kind: WorkspaceFileKind::World,
-                path: Some(PathBuf::from("assets/arena_demo.world")),
+                path: Some(assets_dir.join("arena_demo.world")),
                 content: DEFAULT_WORLD_SOURCE.to_owned(),
                 dirty: false,
             });
@@ -215,12 +250,17 @@ impl StudioSession {
 
         let mut session = Self {
             files,
+            assets_dir,
             active_file: active_dmk,
             active_dmk,
             active_world: None,
             world_binding: WorldBindingSource::Empty,
             world_override: None,
+            active_shader: None,
+            shader_revision: 1,
+            shader_valid: true,
             sim_time: 2.48,
+            last_clock_instant: Instant::now(),
             playing: true,
             playback_speed: 1.0,
             auto_orbit: true,
@@ -228,6 +268,7 @@ impl StudioSession {
             orbit_yaw: 0.58,
             orbit_pitch: 0.42,
             orbit_distance: 15.5,
+            camera_target: [0.0, 0.8, 0.0],
             show_target: true,
             show_terrain: true,
             diagnostics: Vec::new(),
@@ -263,13 +304,45 @@ impl StudioSession {
 
         let dmk_src = session.files[active_dmk].content.clone();
         session.apply_world_for_active_dmk();
+        session.apply_shader_for_active_dmk();
         session.compile_dmk_source(&dmk_src, true);
         session
+    }
+
+    /// Advances `sim_time` (and optional `auto_orbit`) by real elapsed wall time since the last call.
+    ///
+    /// Safe to call from both the high-FPS `wgpu` render thread and the UI timer without double-ticking.
+    pub fn advance_clock(&mut self) {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_clock_instant)
+            .as_secs_f64()
+            .min(0.05);
+        self.last_clock_instant = now;
+        if self.playing && dt > 0.0 {
+            let dur = self.telemetry.duration.max(1.0);
+            let speed = self.playback_speed.clamp(0.1, 4.0);
+            self.sim_time = (self.sim_time + dt * speed) % dur;
+            if self.auto_orbit {
+                self.orbit_yaw += dt * 0.18;
+            }
+        }
     }
 
     /// Returns the currently open file in the code editor.
     pub fn current_file(&self) -> &WorkspaceFileEntry {
         &self.files[self.active_file]
+    }
+
+    /// Returns the active WGSL billboard shader source (custom `.wgsl` or built-in default).
+    pub fn active_shader_source(&self) -> &str {
+        if let Some(idx) = self.active_shader
+            && let Some(file) = self.files.get(idx)
+            && file.kind == WorkspaceFileKind::Wgsl
+        {
+            return file.content.as_str();
+        }
+        DEFAULT_BILLBOARD_WGSL
     }
 
     /// Evaluates all programmable world entities at `self.sim_time`.
@@ -339,6 +412,7 @@ impl StudioSession {
                 self.active_dmk = index;
                 self.world_override = None;
                 self.apply_world_for_active_dmk();
+                self.apply_shader_for_active_dmk();
                 self.compile_dmk_source(&src, true);
             }
             WorkspaceFileKind::World => {
@@ -346,6 +420,10 @@ impl StudioSession {
                 self.active_world = Some(index);
                 self.world_binding = WorldBindingSource::ManualOverride;
                 self.compile_world_source(&src, true);
+            }
+            WorkspaceFileKind::Wgsl => {
+                self.active_shader = Some(index);
+                self.compile_wgsl_source(&src, true);
             }
         }
     }
@@ -427,7 +505,7 @@ impl StudioSession {
         self.files.push(WorkspaceFileEntry {
             name: name.clone(),
             kind: WorkspaceFileKind::Dmk,
-            path: Some(PathBuf::from("assets").join(name)),
+            path: Some(self.assets_dir.join(name)),
             content: content.clone(),
             dirty: true,
         });
@@ -454,7 +532,7 @@ impl StudioSession {
         self.files.push(WorkspaceFileEntry {
             name: name.clone(),
             kind: WorkspaceFileKind::World,
-            path: Some(PathBuf::from("assets").join(name)),
+            path: Some(self.assets_dir.join(name)),
             content: content.clone(),
             dirty: true,
         });
@@ -466,7 +544,63 @@ impl StudioSession {
         self.compile_world_source(&content, true);
     }
 
-    /// Applies an edit from the `nsh` code editor and immediately recompiles `.dmk` or `.world`.
+    /// Creates a new starter `.wgsl` billboard shader file pre-populated with the built-in SDF shader.
+    pub fn create_new_shader_file(&mut self) {
+        let count = self
+            .files
+            .iter()
+            .filter(|f| f.kind == WorkspaceFileKind::Wgsl)
+            .count()
+            + 1;
+        let name = format!("shader_custom_{count:02}.wgsl");
+        let content = DEFAULT_BILLBOARD_WGSL.to_owned();
+        self.files.push(WorkspaceFileEntry {
+            name: name.clone(),
+            kind: WorkspaceFileKind::Wgsl,
+            path: Some(self.assets_dir.join(name)),
+            content: content.clone(),
+            dirty: true,
+        });
+        let idx = self.files.len() - 1;
+        self.active_file = idx;
+        self.active_shader = Some(idx);
+        self.compile_wgsl_source(&content, true);
+    }
+
+    /// Resolves `// @shader <filename>` from the active `.dmk` file (falls back to built-in WGSL).
+    fn apply_shader_for_active_dmk(&mut self) {
+        let directive = parse_shader_directive(&self.files[self.active_dmk].content);
+        let resolved = directive.and_then(|target| {
+            self.files.iter().position(|f| {
+                f.kind == WorkspaceFileKind::Wgsl
+                    && (f.name.eq_ignore_ascii_case(&target)
+                        || f.name.trim_end_matches(".wgsl").eq_ignore_ascii_case(
+                            target.trim_end_matches(".wgsl"),
+                        ))
+            })
+        });
+        if self.active_shader != resolved {
+            self.active_shader = resolved;
+            let src = self.active_shader_source().to_owned();
+            self.compile_wgsl_source(&src, false);
+        }
+    }
+
+    /// Validates a `.wgsl` shader and bumps `shader_revision` for live GPU hot-reload.
+    fn compile_wgsl_source(&mut self, source: &str, update_diagnostics: bool) {
+        let diags = validate_wgsl_source(source);
+        self.shader_valid = diags.is_empty();
+        if update_diagnostics {
+            self.diagnostics = diags;
+        }
+        if self.shader_valid {
+            self.shader_revision = self.shader_revision.wrapping_add(1);
+            self.rebuild_world_and_replay();
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Applies an edit from the `nsh` code editor and immediately recompiles `.dmk`, `.world`, or `.wgsl`.
     pub fn update_active_source(&mut self, new_source: String) {
         if self.files[self.active_file].content == new_source {
             return;
@@ -479,9 +613,14 @@ impl StudioSession {
                 if self.world_override.is_none() {
                     self.apply_world_for_active_dmk();
                 }
+                self.apply_shader_for_active_dmk();
                 self.compile_dmk_source(&new_source, true);
             }
             WorkspaceFileKind::World => self.compile_world_source(&new_source, true),
+            WorkspaceFileKind::Wgsl => {
+                self.active_shader = Some(self.active_file);
+                self.compile_wgsl_source(&new_source, true);
+            }
         }
     }
 
@@ -518,20 +657,16 @@ impl StudioSession {
                 self.kir_bytes = Some(kir_bytes);
                 self.rebuild_world_and_replay();
             }
-            Err(err) => {
+            Err(_) => {
                 if update_diagnostics {
-                    let line = resolve_dsl_error_line(&err, source);
-                    let hint = err.hint().unwrap_or("");
-                    let message = if hint.is_empty() {
-                        err.to_string()
-                    } else {
-                        format!("{err} ({hint})")
-                    };
-                    self.diagnostics = vec![CompileDiagnostic {
-                        line,
-                        column: 0,
-                        message,
-                    }];
+                    self.diagnostics = diagnose_dmk(source)
+                        .into_iter()
+                        .map(|d| CompileDiagnostic {
+                            line: d.range.start.line,
+                            column: d.range.start.character,
+                            message: d.message,
+                        })
+                        .collect();
                 }
             }
         }
@@ -540,7 +675,7 @@ impl StudioSession {
 
     /// Compiles `.world` declarative source into terrain, analytical entities, and `ReplayLog`.
     fn compile_world_source(&mut self, source: &str, update_diagnostics: bool) {
-        match parse_world_script(source) {
+        match parse_world_script_diagnostics(source) {
             Ok(compiled) => {
                 if update_diagnostics {
                     self.diagnostics.clear();
@@ -549,13 +684,16 @@ impl StudioSession {
                 self.compiled_world = compiled;
                 self.rebuild_world_and_replay();
             }
-            Err(err) => {
+            Err(_) => {
                 if update_diagnostics {
-                    self.diagnostics = vec![CompileDiagnostic {
-                        line: err.line().saturating_sub(1) as u32,
-                        column: 0,
-                        message: err.message().to_owned(),
-                    }];
+                    self.diagnostics = diagnose_world(source)
+                        .into_iter()
+                        .map(|d| CompileDiagnostic {
+                            line: d.range.start.line,
+                            column: d.range.start.character,
+                            message: d.message,
+                        })
+                        .collect();
                 }
             }
         }
@@ -567,12 +705,22 @@ impl StudioSession {
         let Some(kir_bytes) = &self.kir_bytes else {
             return;
         };
+        let host_bindings = parse_wgsl_asset_bindings(self.active_shader_source());
         let mut world = SimulationWorld::new();
-        if self
-            .compiled_world
-            .load_kir_into_world(&mut world, kir_bytes)
-            .is_err()
-        {
+        if let Err(err) = self.compiled_world.load_kir_into_world_with_bindings(
+            &mut world,
+            kir_bytes,
+            &host_bindings,
+        ) {
+            if self.current_file().kind == WorkspaceFileKind::Dmk && self.diagnostics.is_empty() {
+                self.diagnostics.push(CompileDiagnostic {
+                    line: 0,
+                    column: 0,
+                    message: format!(
+                        "{err} (declare '// @atlas <id> = <name>' in the active .wgsl shader)"
+                    ),
+                });
+            }
             return;
         }
         let replay = self.compiled_world.compile_replay_log(&world);
@@ -615,18 +763,23 @@ impl StudioSession {
                     dot_color: "#4ade80",
                 })
                 .collect(),
+            WorkspaceFileKind::Wgsl => Vec::new(),
         }
     }
 
-    /// Builds the perspective camera snapshot from the studio orbit parameters.
+    /// Builds the perspective camera snapshot from the studio orbit + pan parameters.
     pub fn camera(&self, aspect: f64) -> CameraSnapshot {
         let cos_p = self.orbit_pitch.cos();
-        let eye = Vec3::new(
-            self.orbit_distance * cos_p * self.orbit_yaw.cos(),
-            self.orbit_distance * self.orbit_pitch.sin() + 1.4,
-            self.orbit_distance * cos_p * self.orbit_yaw.sin(),
+        let target = Vec3::new(
+            self.camera_target[0],
+            self.camera_target[1],
+            self.camera_target[2],
         );
-        let target = Vec3::new(0.0, 0.8, 0.0);
+        let eye = Vec3::new(
+            target.x + self.orbit_distance * cos_p * self.orbit_yaw.cos(),
+            target.y + self.orbit_distance * self.orbit_pitch.sin(),
+            target.z + self.orbit_distance * cos_p * self.orbit_yaw.sin(),
+        );
         let forward = normalize_vec3(target - eye);
         let world_up = Vec3::new(0.0, 1.0, 0.0);
         let right = normalize_vec3(cross_vec3(forward, world_up));
@@ -637,9 +790,57 @@ impl StudioSession {
             right,
             up,
             near: 0.1,
-            far: 200.0,
+            far: 240.0,
             fov_y_rad: 52.0_f64.to_radians(),
             aspect: aspect.max(0.1),
+        }
+    }
+
+    /// Pans the camera look-at target in the camera's local `(right, up)` plane.
+    pub fn pan_by(&mut self, dx_px: f64, dy_px: f64) {
+        let cam = self.camera(1.5);
+        let scale = self.orbit_distance * 0.0022;
+        self.camera_target[0] += (-cam.right.x * dx_px + cam.up.x * dy_px) * scale;
+        self.camera_target[1] += (-cam.right.y * dx_px + cam.up.y * dy_px) * scale;
+        self.camera_target[2] += (-cam.right.z * dx_px + cam.up.z * dy_px) * scale;
+        self.auto_orbit = false;
+    }
+
+    /// Applies multiplicative zoom to `orbit_distance` (`< 1.0` zooms in, `> 1.0` zooms out).
+    pub fn zoom_by(&mut self, factor: f64) {
+        if factor.is_finite() && factor > 0.0 {
+            self.orbit_distance = (self.orbit_distance * factor).clamp(2.5, 65.0);
+        }
+    }
+
+    /// Frames the camera target onto the active `.world`'s spell emission origin.
+    pub fn focus_emitter(&mut self) {
+        let origin = self.emitter_origin();
+        self.camera_target = [origin[0], origin[1] + 0.6, origin[2]];
+        self.orbit_distance = 15.0;
+    }
+
+    /// Applies a named camera preset (`"persp"`, `"top"`, or `"side"`).
+    pub fn set_camera_preset(&mut self, preset: &str) {
+        let origin = self.emitter_origin();
+        self.camera_target = [origin[0], origin[1] + 0.6, origin[2]];
+        self.auto_orbit = false;
+        match preset {
+            "top" => {
+                self.orbit_yaw = 0.0;
+                self.orbit_pitch = 1.50;
+                self.orbit_distance = 18.0;
+            }
+            "side" => {
+                self.orbit_yaw = 0.0;
+                self.orbit_pitch = 0.04;
+                self.orbit_distance = 16.0;
+            }
+            _ => {
+                self.orbit_yaw = 0.58;
+                self.orbit_pitch = 0.42;
+                self.orbit_distance = 15.5;
+            }
         }
     }
 
@@ -709,6 +910,7 @@ fn discover_workspace_files(dir: &Path) -> Vec<WorkspaceFileEntry> {
         let kind = match path.extension().and_then(|e| e.to_str()) {
             Some("dmk") => WorkspaceFileKind::Dmk,
             Some("world") => WorkspaceFileKind::World,
+            Some("wgsl") => WorkspaceFileKind::Wgsl,
             _ => continue,
         };
         if let Ok(content) = fs::read_to_string(&path) {
@@ -728,6 +930,181 @@ fn discover_workspace_files(dir: &Path) -> Vec<WorkspaceFileEntry> {
     }
     out.sort_by(|a, b| (a.kind as u8, &a.name).cmp(&(b.kind as u8, &b.name)));
     out
+}
+
+fn parse_wgsl_asset_bindings(source: &str) -> HostBindings {
+    let mut bindings = HostBindings::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        let Some(comment) = trimmed.strip_prefix("//") else {
+            continue;
+        };
+        let Some(rest) = comment.trim().strip_prefix("@atlas") else {
+            continue;
+        };
+        let Some((lhs, rhs)) = rest.split_once('=') else {
+            continue;
+        };
+        if let Ok(id) = lhs.trim().parse::<u32>() {
+            let symbol = rhs.trim();
+            if !symbol.is_empty() {
+                bindings = bindings.bind(BindingKind::Asset, symbol, f64::from(id));
+            }
+        }
+    }
+    bindings
+}
+
+fn parse_shader_directive(source: &str) -> Option<String> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("//") {
+            let body = rest.trim();
+            if let Some(target) = body.strip_prefix("@shader") {
+                let name = target.trim();
+                if !name.is_empty() {
+                    return Some(name.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn validate_wgsl_source(source: &str) -> Vec<CompileDiagnostic> {
+    let mut diags = Vec::new();
+    let mut brace_depth: i32 = 0;
+    let mut paren_depth: i32 = 0;
+    let mut bracket_depth: i32 = 0;
+    let mut has_vertex = false;
+    let mut has_fragment = false;
+    let mut has_vs_main = false;
+    let mut has_fs_main = false;
+    let mut in_block_comment = false;
+
+    for (line_idx, raw) in source.lines().enumerate() {
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        let mut code_line = String::with_capacity(raw.len());
+        while i < bytes.len() {
+            if in_block_comment {
+                if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                break;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            let ch = bytes[i] as char;
+            code_line.push(ch);
+            match ch {
+                '{' => brace_depth += 1,
+                '}' => {
+                    brace_depth -= 1;
+                    if brace_depth < 0 {
+                        diags.push(CompileDiagnostic {
+                            line: line_idx as u32,
+                            column: i as u32,
+                            message: "unexpected closing '}' in WGSL shader".to_owned(),
+                        });
+                        brace_depth = 0;
+                    }
+                }
+                '(' => paren_depth += 1,
+                ')' => {
+                    paren_depth -= 1;
+                    if paren_depth < 0 {
+                        diags.push(CompileDiagnostic {
+                            line: line_idx as u32,
+                            column: i as u32,
+                            message: "unexpected closing ')' in WGSL shader".to_owned(),
+                        });
+                        paren_depth = 0;
+                    }
+                }
+                '[' => bracket_depth += 1,
+                ']' => {
+                    bracket_depth -= 1;
+                    if bracket_depth < 0 {
+                        diags.push(CompileDiagnostic {
+                            line: line_idx as u32,
+                            column: i as u32,
+                            message: "unexpected closing ']' in WGSL shader".to_owned(),
+                        });
+                        bracket_depth = 0;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if code_line.contains("@vertex") {
+            has_vertex = true;
+        }
+        if code_line.contains("@fragment") {
+            has_fragment = true;
+        }
+        if code_line.contains("fn vs_main") {
+            has_vs_main = true;
+        }
+        if code_line.contains("fn fs_main") {
+            has_fs_main = true;
+        }
+    }
+
+    let last_line = source.lines().count().saturating_sub(1) as u32;
+    if in_block_comment {
+        diags.push(CompileDiagnostic {
+            line: last_line,
+            column: 0,
+            message: "unclosed block comment '/* ... */' in WGSL shader".to_owned(),
+        });
+    }
+    if brace_depth > 0 {
+        diags.push(CompileDiagnostic {
+            line: last_line,
+            column: 0,
+            message: format!("unclosed '{{' ({brace_depth} missing '}}') in WGSL shader"),
+        });
+    }
+    if paren_depth > 0 {
+        diags.push(CompileDiagnostic {
+            line: last_line,
+            column: 0,
+            message: format!("unclosed '(' ({paren_depth} missing ')') in WGSL shader"),
+        });
+    }
+    if bracket_depth > 0 {
+        diags.push(CompileDiagnostic {
+            line: last_line,
+            column: 0,
+            message: format!("unclosed '[' ({bracket_depth} missing ']') in WGSL shader"),
+        });
+    }
+    if !has_vertex || !has_vs_main {
+        diags.push(CompileDiagnostic {
+            line: 0,
+            column: 0,
+            message: "WGSL shader must define '@vertex fn vs_main(...)'".to_owned(),
+        });
+    }
+    if !has_fragment || !has_fs_main {
+        diags.push(CompileDiagnostic {
+            line: 0,
+            column: 0,
+            message: "WGSL shader must define '@fragment fn fs_main(...)'".to_owned(),
+        });
+    }
+    diags
 }
 
 fn parse_spell_duration(source: &str) -> Option<f64> {
@@ -791,27 +1168,6 @@ fn extract_named_f64(args: &str, key: &str) -> Option<f64> {
         .split(|c: char| c == ',' || c == ')' || c.is_whitespace())
         .next()?;
     token.parse::<f64>().ok()
-}
-
-fn resolve_dsl_error_line(err: &DslError, source: &str) -> u32 {
-    match err {
-        DslError::Parse { line, .. }
-        | DslError::UnknownShot { line, .. }
-        | DslError::DuplicateShot { line, .. }
-        | DslError::UnknownEmitter { line, .. }
-        | DslError::DuplicateEmitter { line, .. }
-        | DslError::DuplicateSpell { line, .. }
-        | DslError::BudgetExceeded { line, .. } => line.saturating_sub(1) as u32,
-        DslError::MissingField { shot, .. } => {
-            let needle = format!("shot {shot}");
-            source
-                .lines()
-                .enumerate()
-                .find(|(_, l)| l.trim_start().starts_with(&needle))
-                .map_or(0, |(idx, _)| idx as u32)
-        }
-        DslError::Ir(_) => 0,
-    }
 }
 
 fn len_sq(v: Vec3) -> f64 {

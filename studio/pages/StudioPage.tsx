@@ -1,5 +1,4 @@
-import { signal, View, windowSize } from "nsh";
-import { KisekiStage } from "kiseki-studio-native";
+import { gpuView, signal, View, windowSize } from "nsh";
 import { DmkWorkspacePanel } from "../components/DmkWorkspacePanel";
 import { ExecutionWidget } from "../components/ExecutionWidget";
 import { FileTreePanel } from "../components/FileTreePanel";
@@ -15,14 +14,21 @@ import {
   isPlayerOpen,
   isSandboxWidgetVisible,
   isTimelineVisible,
+  orbitCamera,
+  panCamera,
   setEditorOpen,
   setEditorPanelWidth,
   setFileTreeOpen,
   setFileTreeWidth,
   setPlayerOpen,
-  studioFrameTick,
+  zoomCamera,
 } from "../store/studioStore";
 import { STUDIO_RADIUS, studioTokens, WorkspaceSplit } from "../ui";
+
+const KisekiGpuViewport = gpuView("kiseki/viewport", {
+  props: [],
+  events: [],
+});
 
 const MIN_FILE_TREE_PX = 156;
 const MIN_EDITOR_PX = 240;
@@ -34,6 +40,13 @@ function PlayerStagePane() {
   const stageWidth = signal(720);
   const isCompactToolbar = () => stageWidth() < 740;
   const isNarrowStage = () => stageWidth() < 540;
+  let lastMouseX: number | null = null;
+  let lastMouseY: number | null = null;
+
+  const clearDrag = () => {
+    lastMouseX = null;
+    lastMouseY = null;
+  };
 
   return (
     <View
@@ -50,8 +63,39 @@ function PlayerStagePane() {
         backgroundColor: studioTokens().surface.stage,
       }}
     >
-      <KisekiStage
-        tick={studioFrameTick()}
+      {/* Interactive 3D Viewport Layer: Left-drag Orbit, Right/Middle/Shift-drag Pan, Wheel Zoom */}
+      <View
+        onMouseMove={(e) => {
+          if (e.pressedButton === null) {
+            clearDrag();
+            return;
+          }
+          if (lastMouseX === null || lastMouseY === null) {
+            lastMouseX = e.position.x;
+            lastMouseY = e.position.y;
+            return;
+          }
+          const dx = e.position.x - lastMouseX;
+          const dy = e.position.y - lastMouseY;
+          lastMouseX = e.position.x;
+          lastMouseY = e.position.y;
+          if (
+            e.pressedButton === "right" ||
+            e.pressedButton === "middle" ||
+            (e.pressedButton === "left" && e.modifiers.shift)
+          ) {
+            panCamera(dx, dy);
+          } else if (e.pressedButton === "left") {
+            orbitCamera(-dx * 0.008, dy * 0.007);
+          }
+        }}
+        onMouseUp={clearDrag}
+        onMouseLeave={clearDrag}
+        onWheel={(e) => {
+          const step =
+            e.deltaMode === "lines" ? e.delta.y * 0.12 : e.delta.y * 0.003;
+          zoomCamera(Math.exp(step));
+        }}
         style={{
           position: "absolute",
           top: 0,
@@ -59,7 +103,17 @@ function PlayerStagePane() {
           bottom: 0,
           left: 0,
         }}
-      />
+      >
+        <KisekiGpuViewport
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+          }}
+        />
+      </View>
 
       {/* Responsive Top Overlay Row: toolbar on left, floating widgets on right (stacks cleanly when narrow) */}
       <View

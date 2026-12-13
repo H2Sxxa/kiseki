@@ -11,12 +11,15 @@ import {
   FolderOpen,
   Globe,
   Save,
+  Sparkles,
 } from "nsh-icon-lucide";
 import {
   activeDmkIndex,
   activeFileIndex,
+  activeShaderIndex,
   activeWorldIndex,
   createNewDmkFile,
+  createNewShaderFile,
   createNewWorldFile,
   saveActiveDmkFile,
   selectDmkFile,
@@ -68,6 +71,11 @@ export function FileTreePanel() {
             icon={Globe}
             label={t("editor.newWorld")}
             onPress={createNewWorldFile}
+          />
+          <IconButton
+            icon={Sparkles}
+            label={t("editor.newShader")}
+            onPress={createNewShaderFile}
           />
           <IconButton
             icon={Save}
@@ -135,9 +143,11 @@ export function FileTreePanel() {
             const curFile = activeFileIndex();
             const curDmk = activeDmkIndex();
             const curWorld = activeWorldIndex();
+            const curShader = activeShaderIndex();
             return workspaceFiles().map((f, idx) => {
               const isFocused = idx === curFile;
-              const isPairedActive = idx === curDmk || idx === curWorld;
+              const isPairedActive =
+                idx === curDmk || idx === curWorld || idx === curShader;
               return (
                 <BaseButton
                   selected={isFocused}
@@ -167,7 +177,13 @@ export function FileTreePanel() {
                     }}
                   >
                     <Icon
-                      icon={f.kind === "world" ? Globe : FileCode}
+                      icon={
+                        f.kind === "world"
+                          ? Globe
+                          : f.kind === "wgsl"
+                            ? Sparkles
+                            : FileCode
+                      }
                       size={13.5}
                       strokeWidth={1.8}
                       class={
