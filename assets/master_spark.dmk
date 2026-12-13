@@ -3,7 +3,7 @@
 // and explicit `import asset` contracts resolved by the host renderer (zero magic atlas IDs).
 // @world master_spark
 
-import asset { orb_glow, star_5, diamond, energy_ring, sparkle_4, beam_rainbow }
+import asset { orb_glow, star_5, diamond, energy_ring, sparkle_4, beam_rainbow, beam_laser }
 
 // =============================================================================
 // Act I: Mini-Hakkero Charge-Up & Continuous Warning Sightline
@@ -36,13 +36,13 @@ shot charge_mote {
     asset: sparkle_4
 }
 
-// Thin continuous warning beam spanning the full blast corridor before ignition
+// Thin continuous warning beam spanning the full horizon before ignition
 shot warning_beam {
     trajectory: static(0.0, 0.0, 0.0)
-    sdf: capsule(0.0, 0.0, 0.0; 18.0, 0.0, 0.0; 0.09)
+    sdf: capsule(0.0, 0.0, 0.0; 44.0, 0.0, 0.0; 0.11)
     lifetime: 1.32
-    color: 1.0, 0.96, 0.72, 0.85
-    emissive: 2.6
+    color: 1.0, 0.96, 0.72, 0.88
+    emissive: 2.8
     asset: orb_glow
 }
 
@@ -53,7 +53,7 @@ shot warning_beam {
 // Rapid expansion ramp (0.14s)
 shot spark_ramp_in {
     trajectory: static(0.0, 0.0, 0.0)
-    sdf: capsule(0.0, 0.0, 0.0; 18.5, 0.0, 0.0; 0.58)
+    sdf: capsule(0.0, 0.0, 0.0; 44.0, 0.0, 0.0; 0.68)
     lifetime: 0.14
     color: 1.0, 0.95, 0.82, 0.95
     emissive: 3.1
@@ -63,17 +63,17 @@ shot spark_ramp_in {
 // Full-power volumetric rainbow Master Spark beam (single continuous 3D capsule!)
 shot spark_main_beam {
     trajectory: static(0.0, 0.0, 0.0)
-    sdf: capsule(0.0, 0.0, 0.0; 18.5, 0.0, 0.0; 1.42)
+    sdf: capsule(0.0, 0.0, 0.0; 44.0, 0.0, 0.0; 1.65)
     lifetime: 5.18
     color: 1.0, 0.98, 0.94, 1.0
-    emissive: 3.5
+    emissive: 3.6
     asset: beam_rainbow
 }
 
 // Smooth two-step collapse taper at the end of the blast
 shot spark_taper_mid {
     trajectory: static(0.0, 0.0, 0.0)
-    sdf: capsule(0.0, 0.0, 0.0; 18.5, 0.0, 0.0; 0.72)
+    sdf: capsule(0.0, 0.0, 0.0; 44.0, 0.0, 0.0; 0.80)
     lifetime: 0.22
     color: 0.86, 0.94, 1.0, 0.90
     emissive: 2.8
@@ -82,11 +82,30 @@ shot spark_taper_mid {
 
 shot spark_taper_thin {
     trajectory: static(0.0, 0.0, 0.0)
-    sdf: capsule(0.0, 0.0, 0.0; 18.5, 0.0, 0.0; 0.22)
+    sdf: capsule(0.0, 0.0, 0.0; 44.0, 0.0, 0.0; 0.24)
     lifetime: 0.24
     color: 0.72, 0.90, 1.0, 0.78
     emissive: 2.2
     asset: orb_glow
+}
+
+// Traditional STG flying loose lasers flanking the main cannon (`asset: beam_laser`)
+shot loose_laser_cyan {
+    trajectory: linear(0.0, 0.0, 0.0; 18.0, 0.0, 0.0)
+    sdf: capsule(-1.8, 0.0, 0.0; 1.8, 0.0, 0.0; 0.14)
+    lifetime: 2.2
+    color: 0.22, 0.92, 1.0, 0.96
+    emissive: 2.8
+    asset: beam_laser
+}
+
+shot loose_laser_magenta {
+    trajectory: linear(0.0, 0.0, 0.0; 16.5, 0.0, 0.0)
+    sdf: capsule(-1.6, 0.0, 0.0; 1.6, 0.0, 0.0; 0.14)
+    lifetime: 2.3
+    color: 1.0, 0.28, 0.76, 0.96
+    emissive: 2.8
+    asset: beam_laser
 }
 
 // Muzzle energy shockwave rings surging down the beam
@@ -276,6 +295,12 @@ emitter star_ribbons {
     }
 }
 
+emitter flanking_lasers {
+    repeat 7 fan(spread: 68.0, radius: 1.1, phase: -34.0) {
+        alt(loose_laser_cyan, loose_laser_magenta)
+    }
+}
+
 emitter finale_nova {
     repeat 28 ring(radius: 0.6, phase: 0.0) {
         alt(finale_star, star_cyan, star_magenta, sparkle_dust)
@@ -301,6 +326,7 @@ spell master_spark {
     }
 
     phase star_storm {
+        emit flanking_lasers(at: 1.62, repeat: 10, every: 0.52, phase_step: 0.0)
         emit star_cone_fast(at: 1.65, repeat: 22, every: 0.24, phase_step: 0.0)
         emit star_cascade_wide(at: 1.85, repeat: 16, every: 0.34, phase_step: 0.0)
         emit star_ribbons(at: 1.75, repeat: 12, every: 0.42, phase_step: 0.0)

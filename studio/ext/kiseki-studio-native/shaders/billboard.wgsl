@@ -20,6 +20,7 @@
 // @atlas 4 = energy_ring
 // @atlas 5 = sparkle_4
 // @atlas 6 = beam_rainbow
+// @atlas 7 = beam_laser
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -143,33 +144,93 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let fade = clamp(1.0 - in.dissolve, 0.0, 1.0);
     let glow_boost = max(in.emissive, 1.2);
 
-    // 3D Oriented Capsule Primitive (continuous volumetric beam / cylinder)
+    // 3D Oriented Capsule Primitive (continuous volumetric beam / traditional laser)
     if (in.capsule_meta.y > 0.0) {
         let half_len = in.capsule_meta.x;
         let tube_r = in.capsule_meta.y;
+        // `along = 0.0` at capsule `start` (muzzle / tail), `1.0` at capsule `end` (beam tip / head).
+        let along = clamp((in.local_uv.x + half_len) / max(2.0 * half_len, 1e-4), 0.0, 1.0);
         let cx = clamp(in.local_uv.x, -half_len, half_len);
         let dist = length(in.local_uv - vec2<f32>(cx, 0.0));
-        let norm_d = dist / tube_r;
-        if (norm_d > 1.95) {
-            discard;
-        }
-        let flow = sin(in.local_uv.x * 1.4 - sim_time * 18.0) * 0.08 + 1.0;
-        let core = exp(-norm_d * norm_d * 5.2);
-        let body = exp(-norm_d * norm_d * 1.85) * flow;
-        let halo = exp(-norm_d * norm_d * 0.72) * 0.58;
 
-        var sheath_rgb = in.color.rgb;
         if (atlas == 6u) {
-            // Flowing 7-color rainbow plasma sheath around a blazing white-hot core
-            let band = in.local_uv.y / (tube_r * 1.6) + in.local_uv.x * 0.045 - sim_time * 0.9;
-            sheath_rgb = mix(in.color.rgb, rainbow_palette(band), 0.92);
+            // Master Spark volumetric cannon:
+            //   - Focused muzzle flare + trumpet expansion near `along = 0.0`
+            //   - Unidirectional forward plasma surge waves
+            //   - Smooth far-end fade so the beam extends cleanly into the horizon
+            let trumpet = mix(0.42, 1.0, smoothstep(0.0, 0.09, along)) * (1.0 + 0.18 * along);
+            let eff_r = tube_r * trumpet;
+            let norm_d = dist / eff_r;
+            if (norm_d > 1.95) {
+                discard;
+            }
+            let wave = 0.84 + 0.24 * sin(in.local_uv.x * 1.05 - sim_time * 26.0);
+            let streak = 0.90 + 0.14 * sin(in.local_uv.y * 4.5 / max(eff_r, 0.08) + in.local_uv.x * 0.55 - sim_time * 18.0);
+            let end_fade = 1.0 - smoothstep(0.84, 1.0, along);
+
+            let muzzle_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * 1.15);
+            let muzzle_flare = exp(-muzzle_d * muzzle_d * 2.2) * 1.55;
+
+            let core = exp(-norm_d * norm_d * 6.2) * end_fade;
+            let body = exp(-norm_d * norm_d * 1.85) * wave * streak * end_fade;
+            let halo = exp(-norm_d * norm_d * 0.72) * 0.58 * end_fade;
+
+            let band = in.local_uv.y / (eff_r * 1.55) + in.local_uv.x * 0.035 - sim_time * 1.15;
+            let sheath_rgb = mix(in.color.rgb, rainbow_palette(band), 0.92);
+            let rgb = sheath_rgb * (halo + body * glow_boost)
+                + vec3<f32>((core * 1.45 + muzzle_flare));
+            let alpha = clamp((core + body * 0.88 + halo * 0.65 + muzzle_flare * 0.75) * in.color.a * fade, 0.0, 1.0);
+            if (alpha <= 0.002) {
+                discard;
+            }
+            return vec4<f32>(rgb * alpha, alpha);
+        } else if (atlas == 7u) {
+            // Traditional STG Loose Laser / Needle Beam:
+            //   - Tapered fading tail at `along = 0.0`
+            //   - Crisp full-width core through the body
+            //   - Sharp spearhead tip + leading spark at `along = 1.0`
+            let tail_taper = mix(0.18, 1.0, smoothstep(0.0, 0.32, along));
+            let head_taper = mix(1.0, 0.25, smoothstep(0.86, 1.0, along));
+            let eff_r = tube_r * tail_taper * head_taper;
+            let norm_d = dist / max(eff_r, 0.02);
+            if (norm_d > 1.95) {
+                discard;
+            }
+            let tail_alpha = smoothstep(0.0, 0.28, along);
+            let head_d = length(in.local_uv - vec2<f32>(half_len * 0.90, 0.0)) / (tube_r * 1.35);
+            let head_spark = exp(-head_d * head_d * 3.0) * 1.35;
+
+            let core = exp(-norm_d * norm_d * 7.0) * tail_alpha;
+            let body = exp(-norm_d * norm_d * 2.1) * tail_alpha;
+            let halo = exp(-norm_d * norm_d * 0.8) * 0.50 * tail_alpha;
+            let rgb = in.color.rgb * (halo + body * glow_boost)
+                + vec3<f32>(core * 1.35 + head_spark);
+            let alpha = clamp((core + body * 0.85 + halo * 0.6 + head_spark * 0.7) * in.color.a * fade, 0.0, 1.0);
+            if (alpha <= 0.002) {
+                discard;
+            }
+            return vec4<f32>(rgb * alpha, alpha);
+        } else {
+            // Sightline / generic continuous beam with muzzle highlight and directional pulse
+            let norm_d = dist / tube_r;
+            if (norm_d > 1.95) {
+                discard;
+            }
+            let pulse = 0.76 + 0.24 * sin(in.local_uv.x * 2.4 - sim_time * 24.0);
+            let end_fade = 1.0 - smoothstep(0.86, 1.0, along);
+            let muzzle_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * 2.2);
+            let muzzle_dot = exp(-muzzle_d * muzzle_d * 2.5) * 1.1;
+
+            let core = exp(-norm_d * norm_d * 5.6) * pulse * end_fade;
+            let body = exp(-norm_d * norm_d * 1.9) * pulse * end_fade;
+            let halo = exp(-norm_d * norm_d * 0.75) * 0.52 * end_fade;
+            let rgb = in.color.rgb * (halo + body * glow_boost) + vec3<f32>(core * 1.2 + muzzle_dot);
+            let alpha = clamp((core + body * 0.82 + halo * 0.58 + muzzle_dot * 0.65) * in.color.a * fade, 0.0, 1.0);
+            if (alpha <= 0.002) {
+                discard;
+            }
+            return vec4<f32>(rgb * alpha, alpha);
         }
-        let rgb = sheath_rgb * (halo + body * glow_boost) + vec3<f32>(core * 1.45);
-        let alpha = clamp((core + body * 0.85 + halo * 0.65) * in.color.a * fade, 0.0, 1.0);
-        if (alpha <= 0.002) {
-            discard;
-        }
-        return vec4<f32>(rgb * alpha, alpha);
     }
 
     let r2 = dot(in.local_uv, in.local_uv);
