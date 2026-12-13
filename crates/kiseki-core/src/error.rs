@@ -82,4 +82,13 @@ pub enum CoreError {
         /// Unsupported entity tag name.
         tag: String,
     },
+
+    /// A [`crate::HostEvent`] timestamp violated monotonic chronological order in [`crate::ReplayLog`].
+    #[error("non-monotonic host event timestamp {current} < previous {prev}")]
+    NonMonotonicEventTime {
+        /// Previous recorded event timestamp.
+        prev: SimTime,
+        /// Rejected out-of-order timestamp.
+        current: SimTime,
+    },
 }

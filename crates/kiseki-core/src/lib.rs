@@ -10,6 +10,7 @@ pub mod columns;
 pub mod environment;
 pub mod error;
 pub mod math;
+pub mod replay;
 pub mod simulation;
 pub mod spatial;
 pub mod storage;
@@ -30,6 +31,7 @@ pub use environment::{
 pub use error::CoreError;
 pub use kiseki_ir::{BindingKind, TrajectoryPrimitive, Vec3};
 pub use math::SimTime;
+pub use replay::{HostEvent, ReplayLog};
 pub use simulation::{
     ActiveUnitSample, HostBindings, ProgramHeader, SequentialCursor, SimulationWorld,
     SpawnUnitSpec,
