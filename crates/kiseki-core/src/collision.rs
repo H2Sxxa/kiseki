@@ -95,8 +95,9 @@ pub fn sweep_environment<E: EnvironmentField>(
         });
     }
 
-    // Fast exact 3D DDA path for point-like linear rays through voxel space.
+    // Fast exact 3D DDA path for point-like linear rays through pure voxel space.
     if radius == 0.0
+        && env.supports_voxel_dda()
         && let TrajectoryPrimitive::Linear { origin, velocity } = *trajectory
         && let Some(hit) = dda_linear_voxel_sweep(env, origin, velocity, window)
     {

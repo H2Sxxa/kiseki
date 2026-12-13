@@ -1,7 +1,7 @@
 //! Read-only `EnvironmentField`, epoch-versioned `EnvironmentSnapshot`, `RegionVersion`,
 //! and `DirtyRegionIndex` for localized `t_wall` invalidation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kiseki_ir::{Aabb3, LipschitzBound, Vec3};
 
@@ -146,6 +146,15 @@ impl DirtyRegionIndex {
     pub fn is_empty(&self) -> bool {
         self.records.is_empty()
     }
+
+    /// Merges dirty records stamped at `source_epoch` from `other` into `self` under `target_epoch`.
+    pub fn merge_epoch_from(&mut self, other: &Self, source_epoch: u64, target_epoch: u64) {
+        for rec in other.records.values() {
+            if rec.epoch == source_epoch {
+                self.mark_dirty(rec.region, rec.aabb, target_epoch, rec.version);
+            }
+        }
+    }
 }
 
 /// Read-only environment contract queried by `kiseki-core` via static monomorphization.
@@ -161,8 +170,20 @@ pub trait EnvironmentField {
     /// Returns the dirty-region index tracking edits across epochs.
     fn dirty_regions(&self) -> &DirtyRegionIndex;
 
+    /// Returns `true` if this environment supports exact unit-voxel 3D DDA ray acceleration.
+    ///
+    /// Non-voxel environments (analytic solids, heightmaps, mesh BVHs, composites) keep the
+    /// default `false` and use tolerance-bounded Conservative Advancement directly.
+    fn supports_voxel_dda(&self) -> bool {
+        false
+    }
+
     /// Returns `true` if the unit voxel `[vx, vx+1] x [vy, vy+1] x [vz, vz+1]` is solid.
-    fn is_solid_voxel(&self, vx: i32, vy: i32, vz: i32) -> bool;
+    ///
+    /// Only queried when [`Self::supports_voxel_dda`] returns `true`.
+    fn is_solid_voxel(&self, _vx: i32, _vy: i32, _vz: i32) -> bool {
+        false
+    }
 
     /// Evaluates the conservative signed distance from `point` to the nearest solid terrain.
     fn signed_distance(&self, point: Vec3) -> f64;
@@ -306,6 +327,10 @@ impl EnvironmentField for VoxelEnvironmentSnapshot {
 
     fn dirty_regions(&self) -> &DirtyRegionIndex {
         &self.dirty_index
+    }
+
+    fn supports_voxel_dda(&self) -> bool {
+        true
     }
 
     fn is_solid_voxel(&self, vx: i32, vy: i32, vz: i32) -> bool {
@@ -483,4 +508,361 @@ fn signed_distance_to_unit_voxel(point: Vec3, vx: i32, vy: i32, vz: i32) -> f64 
     let outside = (ox * ox + oy * oy + oz * oz).sqrt();
     let inside = qx.max(qy).max(qz).min(0.0);
     outside + inside
+}
+
+/// Geometry-agnostic analytical 3D solid collider with exact Euclidean SDF (`L = 1.0`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnalyticSolid {
+    /// Axis-aligned bounding box `[min, max]` in world `f64` coordinates.
+    Box {
+        /// Minimum corner `[x, y, z]`.
+        min: Vec3,
+        /// Maximum corner `[x, y, z]`.
+        max: Vec3,
+    },
+    /// Sphere centered at `center` with `radius > 0`.
+    Sphere {
+        /// Sphere center in world space.
+        center: Vec3,
+        /// Sphere radius in world units.
+        radius: f64,
+    },
+    /// Capsule swept along segment `[a, b]` with `radius > 0`.
+    Capsule {
+        /// First segment endpoint.
+        a: Vec3,
+        /// Second segment endpoint.
+        b: Vec3,
+        /// Capsule radius in world units.
+        radius: f64,
+    },
+    /// Half-space plane where `dot(p, unit_normal) - offset <= 0` is solid.
+    Plane {
+        /// Outward unit normal pointing into open air.
+        normal: Vec3,
+        /// Signed plane offset along `normal`.
+        offset: f64,
+    },
+}
+
+impl AnalyticSolid {
+    /// Evaluates the exact signed Euclidean distance from `point` to this solid.
+    pub fn signed_distance(&self, point: Vec3) -> f64 {
+        match *self {
+            Self::Box { min, max } => {
+                let cx = 0.5 * (min.x + max.x);
+                let cy = 0.5 * (min.y + max.y);
+                let cz = 0.5 * (min.z + max.z);
+                let hx = 0.5 * (max.x - min.x).abs();
+                let hy = 0.5 * (max.y - min.y).abs();
+                let hz = 0.5 * (max.z - min.z).abs();
+                let qx = (point.x - cx).abs() - hx;
+                let qy = (point.y - cy).abs() - hy;
+                let qz = (point.z - cz).abs() - hz;
+                let ox = qx.max(0.0);
+                let oy = qy.max(0.0);
+                let oz = qz.max(0.0);
+                (ox * ox + oy * oy + oz * oz).sqrt() + qx.max(qy).max(qz).min(0.0)
+            }
+            Self::Sphere { center, radius } => {
+                let dx = point.x - center.x;
+                let dy = point.y - center.y;
+                let dz = point.z - center.z;
+                (dx * dx + dy * dy + dz * dz).sqrt() - radius.max(0.0)
+            }
+            Self::Capsule { a, b, radius } => {
+                let pa = point - a;
+                let ba = b - a;
+                let ba_dot = ba.x * ba.x + ba.y * ba.y + ba.z * ba.z;
+                let h = if ba_dot > 1e-18 {
+                    ((pa.x * ba.x + pa.y * ba.y + pa.z * ba.z) / ba_dot).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let dx = pa.x - ba.x * h;
+                let dy = pa.y - ba.y * h;
+                let dz = pa.z - ba.z * h;
+                (dx * dx + dy * dy + dz * dz).sqrt() - radius.max(0.0)
+            }
+            Self::Plane { normal, offset } => {
+                let len = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
+                if len <= 1e-12 {
+                    return f64::INFINITY;
+                }
+                (point.x * normal.x + point.y * normal.y + point.z * normal.z) / len - offset
+            }
+        }
+    }
+
+    /// Returns an optional finite world-space AABB `(min, max)` for localized region invalidation.
+    pub fn bounding_aabb(&self) -> Option<(Vec3, Vec3)> {
+        match *self {
+            Self::Box { min, max } => Some((
+                Vec3::new(min.x.min(max.x), min.y.min(max.y), min.z.min(max.z)),
+                Vec3::new(min.x.max(max.x), min.y.max(max.y), min.z.max(max.z)),
+            )),
+            Self::Sphere { center, radius } => {
+                let r = radius.max(0.0);
+                Some((
+                    Vec3::new(center.x - r, center.y - r, center.z - r),
+                    Vec3::new(center.x + r, center.y + r, center.z + r),
+                ))
+            }
+            Self::Capsule { a, b, radius } => {
+                let r = radius.max(0.0);
+                Some((
+                    Vec3::new(a.x.min(b.x) - r, a.y.min(b.y) - r, a.z.min(b.z) - r),
+                    Vec3::new(a.x.max(b.x) + r, a.y.max(b.y) + r, a.z.max(b.z) + r),
+                ))
+            }
+            Self::Plane { .. } => None,
+        }
+    }
+}
+
+/// Batched mutation operation on an [`AnalyticEnvironmentSnapshot`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnalyticSolidOp {
+    /// Inserts or replaces the solid collider identified by `id`.
+    Upsert {
+        /// Stable solid collider identifier.
+        id: u32,
+        /// Analytical solid geometry.
+        solid: AnalyticSolid,
+    },
+    /// Removes the solid collider identified by `id` if present.
+    Remove {
+        /// Stable solid collider identifier.
+        id: u32,
+    },
+}
+
+/// Universal non-voxel SDF environment composed of exact analytical 3D solids (`Box`, `Sphere`,
+/// `Capsule`, `Plane`), supporting batched epoch updates and localized region invalidation.
+#[derive(Clone, Debug)]
+pub struct AnalyticEnvironmentSnapshot {
+    solids: BTreeMap<u32, AnalyticSolid>,
+    region_size: i32,
+    world_epoch: u64,
+    region_versions: HashMap<RegionCoord, RegionVersion>,
+    dirty_index: DirtyRegionIndex,
+    lipschitz: LipschitzBound,
+}
+
+impl AnalyticEnvironmentSnapshot {
+    /// Creates an empty analytical environment with `region_size` and dirty-rate budget.
+    pub fn new(region_size: i32, dirty_rate_budget: u32) -> Self {
+        Self {
+            solids: BTreeMap::new(),
+            region_size: region_size.max(1),
+            world_epoch: 0,
+            region_versions: HashMap::new(),
+            dirty_index: DirtyRegionIndex::new(dirty_rate_budget),
+            lipschitz: LipschitzBound::new(1.0).unwrap_or_else(|_| unreachable!()),
+        }
+    }
+
+    /// Applies a batch of analytical solid edits, incrementing `world_epoch` once.
+    pub fn apply_ops(&mut self, ops: &[AnalyticSolidOp]) -> u64 {
+        if ops.is_empty() {
+            return self.world_epoch;
+        }
+        let mut dirty_regions = HashSet::new();
+        for op in ops {
+            match *op {
+                AnalyticSolidOp::Upsert { id, solid } => {
+                    if let Some(prev) = self.solids.insert(id, solid) {
+                        self.collect_solid_regions(&prev, &mut dirty_regions);
+                    }
+                    self.collect_solid_regions(&solid, &mut dirty_regions);
+                }
+                AnalyticSolidOp::Remove { id } => {
+                    if let Some(prev) = self.solids.remove(&id) {
+                        self.collect_solid_regions(&prev, &mut dirty_regions);
+                    }
+                }
+            }
+        }
+        self.world_epoch = self.world_epoch.saturating_add(1);
+        for region in dirty_regions {
+            let entry = self
+                .region_versions
+                .entry(region)
+                .or_insert(RegionVersion(0));
+            entry.0 = entry.0.saturating_add(1);
+            let version = *entry;
+            let aabb = region.world_aabb(self.region_size);
+            self.dirty_index
+                .mark_dirty(region, aabb, self.world_epoch, version);
+        }
+        self.world_epoch
+    }
+
+    /// Returns the number of active analytical solids.
+    pub fn len(&self) -> usize {
+        self.solids.len()
+    }
+
+    /// Returns `true` if no analytical solids are present.
+    pub fn is_empty(&self) -> bool {
+        self.solids.is_empty()
+    }
+
+    /// Iterates over all active `(id, solid)` pairs in deterministic `id` order.
+    pub fn solids(&self) -> impl Iterator<Item = (u32, &AnalyticSolid)> {
+        self.solids.iter().map(|(&id, s)| (id, s))
+    }
+
+    fn collect_solid_regions(&self, solid: &AnalyticSolid, out: &mut HashSet<RegionCoord>) {
+        let Some((min, max)) = solid.bounding_aabb() else {
+            out.insert(RegionCoord { x: 0, y: 0, z: 0 });
+            return;
+        };
+        let rs = f64::from(self.region_size);
+        let min_r = RegionCoord {
+            x: (min.x / rs).floor() as i32,
+            y: (min.y / rs).floor() as i32,
+            z: (min.z / rs).floor() as i32,
+        };
+        let max_r = RegionCoord {
+            x: (max.x / rs).floor() as i32,
+            y: (max.y / rs).floor() as i32,
+            z: (max.z / rs).floor() as i32,
+        };
+        let span = i64::from(max_r.x - min_r.x + 1)
+            * i64::from(max_r.y - min_r.y + 1)
+            * i64::from(max_r.z - min_r.z + 1);
+        if span > 512 {
+            out.insert(min_r);
+            return;
+        }
+        for rx in min_r.x..=max_r.x {
+            for ry in min_r.y..=max_r.y {
+                for rz in min_r.z..=max_r.z {
+                    out.insert(RegionCoord {
+                        x: rx,
+                        y: ry,
+                        z: rz,
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl EnvironmentField for AnalyticEnvironmentSnapshot {
+    fn world_epoch(&self) -> u64 {
+        self.world_epoch
+    }
+
+    fn region_version(&self, region: RegionCoord) -> RegionVersion {
+        self.region_versions
+            .get(&region)
+            .copied()
+            .unwrap_or(RegionVersion(0))
+    }
+
+    fn dirty_regions(&self) -> &DirtyRegionIndex {
+        &self.dirty_index
+    }
+
+    fn signed_distance(&self, point: Vec3) -> f64 {
+        if self.solids.is_empty()
+            || !point.x.is_finite()
+            || !point.y.is_finite()
+            || !point.z.is_finite()
+        {
+            return f64::INFINITY;
+        }
+        let mut best = f64::INFINITY;
+        for solid in self.solids.values() {
+            let d = solid.signed_distance(point);
+            if d < best {
+                best = d;
+            }
+        }
+        best
+    }
+
+    fn lipschitz_bound(&self) -> LipschitzBound {
+        self.lipschitz
+    }
+}
+
+/// Static composite [`EnvironmentField`] combining universal analytical solids with optional
+/// voxel terrain snapshots (`min(d_analytic, d_voxel)`, `L = max(L_analytic, L_voxel)`).
+#[derive(Clone, Debug)]
+pub struct CompositeEnvironmentSnapshot {
+    /// Analytical solid collider field (`Box`, `Sphere`, `Capsule`, `Plane`).
+    pub analytic: AnalyticEnvironmentSnapshot,
+    /// Optional voxel terrain snapshot.
+    pub voxel: VoxelEnvironmentSnapshot,
+    dirty_index: DirtyRegionIndex,
+}
+
+impl CompositeEnvironmentSnapshot {
+    /// Creates an empty composite environment snapshot.
+    pub fn new(region_size: i32, dirty_rate_budget: u32) -> Self {
+        Self {
+            analytic: AnalyticEnvironmentSnapshot::new(region_size, dirty_rate_budget),
+            voxel: VoxelEnvironmentSnapshot::new(region_size, dirty_rate_budget),
+            dirty_index: DirtyRegionIndex::new(dirty_rate_budget),
+        }
+    }
+
+    /// Applies a batch of analytical solid edits and updates the unified dirty-region index.
+    pub fn apply_analytic_ops(&mut self, ops: &[AnalyticSolidOp]) -> u64 {
+        let sub_epoch = self.analytic.apply_ops(ops);
+        let epoch = self.world_epoch();
+        self.dirty_index
+            .merge_epoch_from(self.analytic.dirty_regions(), sub_epoch, epoch);
+        epoch
+    }
+
+    /// Applies a batch of voxel edits and updates the unified dirty-region index.
+    pub fn apply_voxel_deltas(&mut self, deltas: &[VoxelDelta]) -> u64 {
+        let sub_epoch = self.voxel.apply_delta_batch(deltas);
+        let epoch = self.world_epoch();
+        self.dirty_index
+            .merge_epoch_from(self.voxel.dirty_regions(), sub_epoch, epoch);
+        epoch
+    }
+
+    /// Returns `true` if both analytical and voxel layers are empty.
+    pub fn is_empty(&self) -> bool {
+        self.analytic.is_empty() && self.voxel.solid_count() == 0
+    }
+}
+
+impl EnvironmentField for CompositeEnvironmentSnapshot {
+    fn world_epoch(&self) -> u64 {
+        self.analytic
+            .world_epoch()
+            .saturating_add(self.voxel.world_epoch())
+    }
+
+    fn region_version(&self, region: RegionCoord) -> RegionVersion {
+        RegionVersion(
+            self.analytic
+                .region_version(region)
+                .0
+                .saturating_add(self.voxel.region_version(region).0),
+        )
+    }
+
+    fn dirty_regions(&self) -> &DirtyRegionIndex {
+        &self.dirty_index
+    }
+
+    fn signed_distance(&self, point: Vec3) -> f64 {
+        let da = self.analytic.signed_distance(point);
+        let dv = self.voxel.signed_distance(point);
+        da.min(dv)
+    }
+
+    fn lipschitz_bound(&self) -> LipschitzBound {
+        let la = self.analytic.lipschitz_bound();
+        let lv = self.voxel.lipschitz_bound();
+        if la.value() >= lv.value() { la } else { lv }
+    }
 }

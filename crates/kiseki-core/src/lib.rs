@@ -25,16 +25,17 @@ pub use columns::{
     ColumnarSample, ColumnarStore,
 };
 pub use environment::{
+    AnalyticEnvironmentSnapshot, AnalyticSolid, AnalyticSolidOp, CompositeEnvironmentSnapshot,
     DirtyRegionIndex, DirtyRegionRecord, EnvironmentField, RegionCoord, RegionVersion, VoxelDelta,
     VoxelEnvironmentSnapshot,
 };
 pub use error::CoreError;
 pub use kiseki_ir::{BindingKind, TrajectoryPrimitive, Vec3};
 pub use math::SimTime;
-pub use replay::{HostEvent, ReplayLog};
+pub use replay::{HostEvent, ReplayEnvironment, ReplayLog};
 pub use simulation::{
-    ActiveUnitSample, HostBindings, ProgramHeader, SequentialCursor, SimulationWorld,
-    SpawnUnitSpec,
+    ActiveUnitSample, HostBindings, ProgramHeader, ProgramOrigin, SequentialCursor,
+    SimulationWorld, SpawnUnitSpec,
 };
 pub use spatial::{CellCoord, SlidingSpatialHash, SpatialIndexEntry, SpatialQueryScratch};
 pub use storage::{

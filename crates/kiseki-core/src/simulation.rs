@@ -41,6 +41,22 @@ pub struct SpawnUnitSpec {
     pub cold_payload: ColdPayload,
 }
 
+/// World-space placement policy when loading a compiled `.kir` spell program.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ProgramOrigin {
+    /// Place the spell at the world origin `(0, 0, 0)` with no moving anchor.
+    #[default]
+    WorldOrigin,
+    /// Translate every spawned unit's initial origin by a fixed world-space offset.
+    FixedOffset(Vec3),
+    /// Attach every spawned unit to a live [`AnchorId`] in the world's [`AnchorTable`]
+    /// (units move continuously with the anchor after birth, e.g. aura/barrier rings).
+    AttachedAnchor(AnchorId),
+    /// Sample a live [`AnchorId`] at each unit's `t_birth` and bake that world-space position
+    /// into its initial trajectory (units fly independently in world space after birth).
+    BirthSampledAnchor(AnchorId),
+}
+
 /// Monotonic tail cursor enabling amortized `O(1)` sequential forward segment lookup.
 ///
 /// Automatically falls back to `O(log n)` binary search if queried out of order
@@ -659,7 +675,7 @@ impl SimulationWorld {
     }
 
     /// Atomically validates schema version, [`BindingManifest`], and payloads before
-    /// loading a compiled `.kir` binary program into this world.
+    /// loading a compiled `.kir` binary program into this world at the world origin.
     ///
     /// Any schema incompatibility, missing required binding, unsupported entity tag, or
     /// malformed payload rejects the load before mutating any world state.
@@ -668,15 +684,43 @@ impl SimulationWorld {
         bytes: &[u8],
         host_bindings: &HostBindings,
     ) -> Result<Vec<UnitId>, CoreError> {
+        self.load_kir_program_with_origin(bytes, host_bindings, ProgramOrigin::WorldOrigin)
+    }
+
+    /// Atomically validates schema version, [`BindingManifest`], `origin` anchor validity, and
+    /// payloads before loading a compiled `.kir` binary program into this world.
+    pub fn load_kir_program_with_origin(
+        &mut self,
+        bytes: &[u8],
+        host_bindings: &HostBindings,
+        origin: ProgramOrigin,
+    ) -> Result<Vec<UnitId>, CoreError> {
         let program = KirProgram::decode(bytes, CURRENT_SCHEMA_VERSION)?;
         host_bindings.validate_manifest(&program.manifest)?;
+
+        if let ProgramOrigin::AttachedAnchor(anchor_id)
+        | ProgramOrigin::BirthSampledAnchor(anchor_id) = origin
+        {
+            let _depth = self.anchors.depth(anchor_id)?;
+        }
 
         // Prepare all spawn specs up front so any validation error leaves `self` untouched.
         let mut specs = Vec::with_capacity(program.spawns.len());
         for spawn in &program.spawns {
             let tpl = &program.templates[spawn.template_id as usize];
+            let (world_offset, unit_anchor) = match origin {
+                ProgramOrigin::WorldOrigin => (spawn.position_offset, None),
+                ProgramOrigin::FixedOffset(off) => (spawn.position_offset + off, None),
+                ProgramOrigin::AttachedAnchor(anchor_id) => {
+                    (spawn.position_offset, Some(anchor_id))
+                }
+                ProgramOrigin::BirthSampledAnchor(anchor_id) => {
+                    let birth_pos = self.anchors.eval_world_offset(anchor_id, spawn.t_birth)?;
+                    (spawn.position_offset + birth_pos, None)
+                }
+            };
             let trajectory =
-                transform_trajectory(&tpl.trajectory, spawn.position_offset, spawn.yaw_rad)?;
+                transform_trajectory(&tpl.trajectory, world_offset, spawn.yaw_rad)?;
             let t_raw_death = if tpl.lifetime.is_infinite() {
                 f64::INFINITY
             } else {
@@ -696,7 +740,7 @@ impl SimulationWorld {
                         tpl.atlas_id,
                     ),
                 },
-                anchor: None,
+                anchor: unit_anchor,
                 collision_group: spawn.collision_group,
                 collision_mask: spawn.collision_mask,
                 cold_payload: ColdPayload::default(),

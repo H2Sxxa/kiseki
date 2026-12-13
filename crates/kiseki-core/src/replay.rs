@@ -3,7 +3,10 @@
 
 use kiseki_ir::TrajectoryPrimitive;
 
-use crate::environment::{VoxelDelta, VoxelEnvironmentSnapshot};
+use crate::environment::{
+    AnalyticEnvironmentSnapshot, AnalyticSolidOp, CompositeEnvironmentSnapshot, VoxelDelta,
+    VoxelEnvironmentSnapshot,
+};
 use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::simulation::SimulationWorld;
@@ -37,14 +40,55 @@ pub enum HostEvent {
         /// Voxel edits applied atomically in this batch.
         deltas: Vec<VoxelDelta>,
     },
+    /// Applies a batched analytical solid collider edit at timestamp `t`.
+    SolidBatch {
+        /// Event timestamp in global simulation seconds.
+        t: SimTime,
+        /// Analytical solid insert/update/remove operations applied atomically.
+        ops: Vec<AnalyticSolidOp>,
+    },
 }
 
 impl HostEvent {
     /// Returns the global simulation timestamp of this event.
     pub const fn timestamp(&self) -> SimTime {
         match *self {
-            Self::KillUnit { t, .. } | Self::SplitUnit { t, .. } | Self::VoxelBatch { t, .. } => t,
+            Self::KillUnit { t, .. }
+            | Self::SplitUnit { t, .. }
+            | Self::VoxelBatch { t, .. }
+            | Self::SolidBatch { t, .. } => t,
         }
+    }
+}
+
+/// Environment snapshot capable of receiving deterministic [`ReplayLog`] terrain/solid patches.
+pub trait ReplayEnvironment {
+    /// Applies a batch of voxel deltas if supported by this environment.
+    fn apply_replay_voxels(&mut self, _deltas: &[VoxelDelta]) {}
+
+    /// Applies a batch of analytical solid operations if supported by this environment.
+    fn apply_replay_solids(&mut self, _ops: &[AnalyticSolidOp]) {}
+}
+
+impl ReplayEnvironment for VoxelEnvironmentSnapshot {
+    fn apply_replay_voxels(&mut self, deltas: &[VoxelDelta]) {
+        self.apply_delta_batch(deltas);
+    }
+}
+
+impl ReplayEnvironment for AnalyticEnvironmentSnapshot {
+    fn apply_replay_solids(&mut self, ops: &[AnalyticSolidOp]) {
+        self.apply_ops(ops);
+    }
+}
+
+impl ReplayEnvironment for CompositeEnvironmentSnapshot {
+    fn apply_replay_voxels(&mut self, deltas: &[VoxelDelta]) {
+        self.apply_voxel_deltas(deltas);
+    }
+
+    fn apply_replay_solids(&mut self, ops: &[AnalyticSolidOp]) {
+        self.apply_analytic_ops(ops);
     }
 }
 
@@ -73,11 +117,11 @@ impl ReplayLog {
 
     /// Atomically validates timestamp order, applies `event` to `(world, env)`, and records it
     /// in the log only if application succeeds.
-    pub fn apply_and_record(
+    pub fn apply_and_record<E: ReplayEnvironment>(
         &mut self,
         event: HostEvent,
         world: &mut SimulationWorld,
-        env: &mut VoxelEnvironmentSnapshot,
+        env: &mut E,
     ) -> Result<(), CoreError> {
         self.validate_next_timestamp(event.timestamp())?;
         apply_event(&event, world, env)?;
@@ -87,10 +131,10 @@ impl ReplayLog {
 
     /// Replays all recorded events with `event.timestamp() <= up_to_t` in chronological order,
     /// returning the number of events applied.
-    pub fn replay_up_to(
+    pub fn replay_up_to<E: ReplayEnvironment>(
         &self,
         world: &mut SimulationWorld,
-        env: &mut VoxelEnvironmentSnapshot,
+        env: &mut E,
         up_to_t: SimTime,
     ) -> Result<usize, CoreError> {
         if !up_to_t.is_finite() {
@@ -111,10 +155,10 @@ impl ReplayLog {
     }
 
     /// Replays all recorded events in chronological order, returning the number applied.
-    pub fn replay_all(
+    pub fn replay_all<E: ReplayEnvironment>(
         &self,
         world: &mut SimulationWorld,
-        env: &mut VoxelEnvironmentSnapshot,
+        env: &mut E,
     ) -> Result<usize, CoreError> {
         for event in &self.events {
             apply_event(event, world, env)?;
@@ -153,10 +197,10 @@ impl ReplayLog {
     }
 }
 
-fn apply_event(
+fn apply_event<E: ReplayEnvironment>(
     event: &HostEvent,
     world: &mut SimulationWorld,
-    env: &mut VoxelEnvironmentSnapshot,
+    env: &mut E,
 ) -> Result<(), CoreError> {
     match event {
         HostEvent::KillUnit { t, unit } => world.kill_unit(*unit, *t),
@@ -170,7 +214,11 @@ fn apply_event(
             Ok(())
         }
         HostEvent::VoxelBatch { deltas, .. } => {
-            env.apply_delta_batch(deltas);
+            env.apply_replay_voxels(deltas);
+            Ok(())
+        }
+        HostEvent::SolidBatch { ops, .. } => {
+            env.apply_replay_solids(ops);
             Ok(())
         }
     }
