@@ -93,4 +93,13 @@ fn two_tier_extraction_culls_classifies_lod_and_preserves_camera_relative_precis
     assert_eq!(export.instances.len(), 3);
     assert_eq!(export.as_bytes().len(), 3 * 64);
     assert_eq!(export.instances[0].pos_radius, [0.5, 0.0, -10.0, 0.5]);
+
+    // Multi-tier LOD-bucketed columnar export parity.
+    let lod_batches = engine
+        .extract_lod_export_batches_parallel(&world, &camera, &lod, 1.0)
+        .expect("extract lod batches");
+    assert_eq!(lod_batches.total_instances(), 3);
+    assert_eq!(lod_batches.high.instances, vec![export.instances[0]]);
+    assert_eq!(lod_batches.medium.instances, vec![export.instances[1]]);
+    assert_eq!(lod_batches.low.instances, vec![export.instances[2]]);
 }

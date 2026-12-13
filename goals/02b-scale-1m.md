@@ -29,8 +29,8 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 4: Multi-Tier LOD `ExportBatch` & Workspace Verification (`kiseki-render` + `kiseki-wgpu`)
-- [ ] Add `LodExportBatches` (`high`, `medium`, `low`) in `crates/kiseki-render/src/export.rs` (keeping `#[repr(C)]`/`Pod` strictly isolated in `export.rs`).
-- [ ] Add `KisekiEngine::extract_lod_export_batches` and `extract_lod_export_batches_parallel` for single-pass LOD-bucketed GPU instancing.
-- [ ] **Exit Gate**:
-  - [ ] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
-  - [ ] `render_extraction_smoke`, `scale_1m_smoke`, and `e2e_showcase_smoke` all pass; `#[repr(C)]`/`Pod` isolation audit passes.
+- [x] Add `LodExportBatches` (`high`, `medium`, `low`) in `crates/kiseki-render/src/export.rs` (keeping `#[repr(C)]`/`Pod` strictly isolated in `export.rs`).
+- [x] Add `KisekiEngine::extract_lod_export_batches` and `extract_lod_export_batches_parallel` for single-pass LOD-bucketed GPU instancing.
+- [x] **Exit Gate**:
+  - [x] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
+  - [x] `render_extraction_smoke`, `scale_1m_smoke`, and `e2e_showcase_smoke` all pass; `#[repr(C)]`/`Pod` isolation audit passes.

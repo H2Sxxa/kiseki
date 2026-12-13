@@ -6,6 +6,7 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::batch::{SemanticInstance, SemanticRenderFrame};
+use crate::culling::LodTier;
 
 /// Fixed-layout 64-byte GPU/FFI instance descriptor.
 #[repr(C)]
@@ -59,5 +60,41 @@ impl ExportBatch {
     /// Returns a zero-copy byte slice view of the export buffer for GPU/FFI upload.
     pub fn as_bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.instances)
+    }
+}
+
+/// Multi-tier LOD-bucketed zero-copy export buffers for GPU instanced draws
+/// (for example high/medium/low detail meshes or billboards per LOD tier).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LodExportBatches {
+    /// Closest, highest-detail visible instances ([`LodTier::High`]).
+    pub high: ExportBatch,
+    /// Mid-range visible instances ([`LodTier::Medium`]).
+    pub medium: ExportBatch,
+    /// Far-distance visible instances ([`LodTier::Low`]).
+    pub low: ExportBatch,
+}
+
+impl LodExportBatches {
+    /// Clears all three LOD buffers while preserving their heap allocations across frames.
+    pub fn clear(&mut self) {
+        self.high.instances.clear();
+        self.medium.instances.clear();
+        self.low.instances.clear();
+    }
+
+    /// Appends an exported instance to the bucket matching `lod`.
+    #[inline]
+    pub fn push(&mut self, lod: LodTier, abi: ExportInstanceAbi) {
+        match lod {
+            LodTier::High => self.high.instances.push(abi),
+            LodTier::Medium => self.medium.instances.push(abi),
+            LodTier::Low => self.low.instances.push(abi),
+        }
+    }
+
+    /// Returns the total number of visible instances across all LOD tiers.
+    pub fn total_instances(&self) -> usize {
+        self.high.instances.len() + self.medium.instances.len() + self.low.instances.len()
     }
 }
