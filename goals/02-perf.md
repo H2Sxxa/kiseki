@@ -5,15 +5,15 @@
 Work through one phase at a time in order unless directed otherwise. Check off an item (`- [x]`) only after verifying it.
 
 ## Phase 1: Benchmark Harness & Complexity Contract Verification
-- [ ] Add `criterion` as a dev-dependency in `crates/kiseki-core/Cargo.toml` (keeping production dependencies untouched).
-- [ ] Add microbenchmarks (`crates/kiseki-core/benches/kernel_bench.rs`) covering:
-  - [ ] `locate_segment_random` (`O(log n)`) vs `locate_segment_sequential` (amortized `O(1)`) across 1, 16, and 256 split segments.
-  - [ ] `AnchorTable::eval_world_offset` across depths `0..=MAX_ANCHOR_DEPTH`.
-  - [ ] 10,000-unit hot evaluation (`eval_position_at` + `eval_appearance`).
-- [ ] Add an automated complexity-contract verification test (`crates/kiseki-core/tests/complexity_contract.rs`) confirming sequential lookup, random lookup, and anchor depth stay within declared asymptotic bounds.
-- [ ] **Exit Gate**:
-  - [ ] `cargo bench -p kiseki-core --no-run` compiles with 0 warnings.
-  - [ ] `cargo test -p kiseki-core --test complexity_contract` passes.
+- [x] Add `criterion` as a dev-dependency in `crates/kiseki-core/Cargo.toml` (keeping production dependencies untouched).
+- [x] Add microbenchmarks (`crates/kiseki-core/benches/kernel_bench.rs`) covering:
+  - [x] `locate_segment_random` (`O(log n)`) vs `locate_segment_sequential` (amortized `O(1)`) across 1, 16, and 256 split segments.
+  - [x] `AnchorTable::eval_world_offset` across depths `0..=MAX_ANCHOR_DEPTH`.
+  - [x] 10,000-unit hot evaluation (`eval_position_at` + `eval_appearance`).
+- [x] Add an automated complexity-contract verification test (`crates/kiseki-core/tests/complexity_contract.rs`) confirming sequential lookup, random lookup, and anchor depth stay within declared asymptotic bounds.
+- [x] **Exit Gate**:
+  - [x] `cargo bench -p kiseki-core --no-run` compiles with 0 warnings.
+  - [x] `cargo test -p kiseki-core --test complexity_contract` passes.
 
 ## Phase 2: Chunk-Indexed Voxel Environment SDF (`O(1)` Local Queries)
 - [ ] Replace the $O(V)$ full-set scan in `VoxelEnvironmentSnapshot::signed_distance` with chunk-bucketed (`RegionCoord`) local neighborhood search while preserving exact Euclidean distance and proven `L = 1.0`.

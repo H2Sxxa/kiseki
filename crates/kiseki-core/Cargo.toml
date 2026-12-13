@@ -11,3 +11,10 @@ workspace = true
 [dependencies]
 kiseki-ir = { path = "../kiseki-ir" }
 thiserror = "2"
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "kernel_bench"
+harness = false
