@@ -34,3 +34,15 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 - [x] **Exit Gate**:
   - [x] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
   - [x] `render_extraction_smoke`, `scale_1m_smoke`, and `e2e_showcase_smoke` all pass; `#[repr(C)]`/`Pod` isolation audit passes.
+
+## Verified 1M Release Benchmarks (`eb9223a`)
+- Pure parallel columnar position eval (`core_par_eval_1m_positions_only`, 1M units): **786.8 µs** (1.27 Gelem/s)
+- Full 1M visible extraction + frustum cull + sqrt-free LOD + post-cull appearance + zero-copy chunked buffers (`extract_chunked_parallel_1m_zero_copy`): **8.02 ms** (124.8 Melem/s)
+- Full 1M visible extraction + parallel 64 MB flat scatter (`extract_flat_parallel_1m_reused_scratch`): **14.78 ms** (67.7 Melem/s)
+
+## Recorded Architecture Audit Notes (`ARCHITECTURE.md` v2.2)
+All 12 hard Verification Constraints pass. Three non-blocking engineering follow-ups recorded for later milestones:
+1. **Dual storage memory overhead**: Unanchored single-segment units are currently stored in both `SegmentPool` and `ColumnarStore` (both immutable/append-only, so Axiom I holds, but 1M units duplicate ~224 MB). Unify `SegmentPool` to reference `ColumnarStore` slots if tighter RAM footprint is needed.
+2. **Terrain-coupled render extraction (Corollary 1.4)**: `WallBarrier::is_alive` enforces `t_wall`, while `KisekiEngine::extract_*` currently operates in terrain-free mode (`t_birth <= t < min(t_raw_death, t_kill)`). Wire `WallBarrier` / `EnvironmentField` into terrain-coupled extraction in Goal 04.
+3. **`ExternalInputEvent` replay log & `Trigger` IR combinators (Corollary 7.2)**: `split_unit` / `kill_unit` exist in `kiseki-core`, while first-class `.dmk`/`.kir` `Trigger` combinators (e.g. `on wall_hit { reflect }`, `homing`) and `EntitySnapshot` / `ExternalInputEvent` replay logs remain open contracts for future DSL/runtime expansion.
+
