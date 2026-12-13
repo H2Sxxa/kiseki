@@ -2,8 +2,9 @@
 
 use bytemuck::Zeroable;
 use kiseki_core::{
-    COLUMN_CHUNK_CAPACITY, ChunkPositionScratch, ColumnarSample, CoreError, SimTime,
-    SimulationWorld, eval_appearance, eval_appearance_program,
+    AdvancementConfig, COLUMN_CHUNK_CAPACITY, ChunkPositionScratch, ColumnarSample, CoreError,
+    EnvironmentField, SimTime, SimulationWorld, WallBarrier, eval_appearance,
+    eval_appearance_program,
 };
 use rayon::prelude::*;
 
@@ -11,6 +12,16 @@ use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::camera::CameraSnapshot;
 use crate::culling::{LodThresholds, LodTier, ViewFrustum};
 use crate::export::{ExportBatch, ExportInstanceAbi, LodExportBatches, ParallelExtractScratch};
+
+/// Borrowed terrain environment and `t_wall` barrier passed to terrain-coupled render extraction.
+pub struct TerrainBarrierContext<'a, E: EnvironmentField> {
+    /// Read-only environment snapshot queried for conservative wall sweeps.
+    pub env: &'a E,
+    /// Mutable region-versioned `t_wall` cache enforcing Corollary 1.4.
+    pub barrier: &'a mut WallBarrier,
+    /// Conservative Advancement numerical tolerances.
+    pub advancement: &'a AdvancementConfig,
+}
 
 /// Render-backend-independent extraction facade for the kiseki engine.
 #[derive(Clone, Copy, Debug, Default)]
@@ -113,6 +124,73 @@ impl KisekiEngine {
         Self::for_each_visible_instance(world, camera, lod_thresholds, timestamp, |inst| {
             instances.push(ExportInstanceAbi::from(&inst));
         })?;
+        Ok(ExportBatch { instances })
+    }
+
+    /// Extracts visible units into a Tier-2 [`ExportBatch`] while enforcing full
+    /// Corollary 1.4 terrain-coupled liveness (`t_birth <= t < min(t_raw_death, t_kill, t_wall)`)
+    /// through [`TerrainBarrierContext`].
+    pub fn extract_export_batch_with_terrain<E: EnvironmentField>(
+        &self,
+        world: &SimulationWorld,
+        terrain: &mut TerrainBarrierContext<'_, E>,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+    ) -> Result<ExportBatch, CoreError> {
+        let frustum = ViewFrustum::from_camera(camera);
+        let mut instances = Vec::with_capacity(world.units().len().min(2048));
+        let mut barrier_error: Option<CoreError> = None;
+
+        world.for_each_alive_position(timestamp, |sample| {
+            if barrier_error.is_some() {
+                return;
+            }
+            match terrain.barrier.is_alive(
+                world,
+                terrain.env,
+                sample.unit_id,
+                timestamp,
+                terrain.advancement,
+            ) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(err) => {
+                    barrier_error = Some(err);
+                    return;
+                }
+            }
+
+            let world_pos = sample.world_position;
+            let radius = sample.segment.header.bounding_radius;
+            if !frustum.intersects_sphere(world_pos, radius) {
+                return;
+            }
+
+            let rel = world_pos - camera.position;
+            let dist_sq = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
+            let Some(lod) = lod_thresholds.classify_dist_sq(dist_sq) else {
+                return;
+            };
+
+            let appearance = eval_appearance(sample.segment, timestamp - sample.segment.t_start);
+            instances.push(ExportInstanceAbi {
+                pos_radius: [rel.x as f32, rel.y as f32, rel.z as f32, radius as f32],
+                color_rgba: appearance.color_rgba,
+                material_meta: [
+                    appearance.emissive,
+                    appearance.dissolve,
+                    appearance.atlas_id as f32,
+                    (lod as u32) as f32,
+                ],
+                params: appearance.params,
+            });
+        })?;
+
+        if let Some(err) = barrier_error {
+            return Err(err);
+        }
+
         Ok(ExportBatch { instances })
     }
 

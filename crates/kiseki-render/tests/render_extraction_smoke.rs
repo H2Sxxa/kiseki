@@ -4,11 +4,12 @@
 use core::mem::size_of;
 
 use kiseki_core::{
-    AppearanceProgram, ColdPayload, SegmentHeader, SimulationWorld, SpawnUnitSpec,
-    TrajectoryPrimitive, Vec3,
+    AdvancementConfig, AppearanceProgram, ColdPayload, SegmentHeader, SimulationWorld,
+    SpawnUnitSpec, TrajectoryPrimitive, Vec3, VoxelDelta, VoxelEnvironmentSnapshot, WallBarrier,
 };
 use kiseki_render::{
     CameraSnapshot, ExportBatch, ExportInstanceAbi, KisekiEngine, LodThresholds, LodTier,
+    TerrainBarrierContext,
 };
 
 #[test]
@@ -102,4 +103,71 @@ fn two_tier_extraction_culls_classifies_lod_and_preserves_camera_relative_precis
     assert_eq!(lod_batches.high.instances, vec![export.instances[0]]);
     assert_eq!(lod_batches.medium.instances, vec![export.instances[1]]);
     assert_eq!(lod_batches.low.instances, vec![export.instances[2]]);
+}
+
+#[test]
+fn terrain_coupled_extraction_excludes_units_past_t_wall() {
+    let mut world = SimulationWorld::new();
+    // Projectile moves along +X from (0, 0, -10) at 10 u/s toward a voxel wall at x = 5.
+    world
+        .spawn_unit(SpawnUnitSpec {
+            t_birth: 0.0,
+            t_raw_death: 5.0,
+            trajectory: TrajectoryPrimitive::linear(
+                Vec3::new(0.0, 0.0, -10.0),
+                Vec3::new(10.0, 0.0, 0.0),
+            )
+            .expect("linear"),
+            header: SegmentHeader {
+                bounce_count: 0,
+                trigger_generation: 0,
+                bounding_radius: 0.25,
+                appearance: AppearanceProgram::solid([1.0, 0.5, 0.2, 1.0], 1.0, 0),
+            },
+            anchor: None,
+            collision_group: 1,
+            collision_mask: 1,
+            cold_payload: ColdPayload::default(),
+        })
+        .expect("spawn");
+
+    let mut env = VoxelEnvironmentSnapshot::new(8, 4);
+    env.apply_delta_batch(&[VoxelDelta {
+        x: 5,
+        y: 0,
+        z: -10,
+        solid: true,
+    }]);
+
+    let camera = CameraSnapshot::looking_neg_z(
+        Vec3::new(2.0, 0.0, 5.0),
+        0.5,
+        100.0,
+        core::f64::consts::FRAC_PI_2,
+        16.0 / 9.0,
+    );
+    let lod = LodThresholds {
+        high_max_dist: 25.0,
+        medium_max_dist: 60.0,
+        low_max_dist: 100.0,
+    };
+    let engine = KisekiEngine::new();
+    let mut barrier = WallBarrier::new();
+    let cfg = AdvancementConfig::new(128, 1e-4, 1e-4).expect("cfg");
+    let mut terrain = TerrainBarrierContext {
+        env: &env,
+        barrier: &mut barrier,
+        advancement: &cfg,
+    };
+
+    // Wall hit occurs at x = 4.75 => t = 0.475s. Visible at t = 0.2s, culled at t = 0.8s!
+    let before = engine
+        .extract_export_batch_with_terrain(&world, &mut terrain, &camera, &lod, 0.2)
+        .expect("extract before wall");
+    assert_eq!(before.instances.len(), 1);
+
+    let after = engine
+        .extract_export_batch_with_terrain(&world, &mut terrain, &camera, &lod, 0.8)
+        .expect("extract after wall");
+    assert_eq!(after.instances.len(), 0);
 }
