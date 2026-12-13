@@ -21,11 +21,13 @@ fn sample_kir_bytes() -> Vec<u8> {
             color_rgba: [1.0, 0.4, 0.2, 1.0],
             emissive: 1.5,
             atlas_id: 1,
+            asset_symbol: None,
         }],
         vec![
             SpawnInstance {
                 template_id: 0,
                 t_birth: 0.0,
+                t_origin: None,
                 position_offset: Vec3::new(0.0, 2.0, 0.0),
                 yaw_rad: 0.0,
                 collision_group: 1,
@@ -34,6 +36,7 @@ fn sample_kir_bytes() -> Vec<u8> {
             SpawnInstance {
                 template_id: 0,
                 t_birth: 0.0,
+                t_origin: None,
                 position_offset: Vec3::new(0.0, 5.0, 0.0),
                 yaw_rad: 0.0,
                 collision_group: 1,
@@ -80,12 +83,12 @@ fn replay_log_reproduces_bit_exact_world_and_environment_state() {
                 Vec3::new(-4.0, 1.0, 0.0),
             )
             .expect("split traj"),
-            next_header: SegmentHeader {
+            next_header: Box::new(SegmentHeader {
                 bounce_count: 1,
                 trigger_generation: 1,
                 bounding_radius: 0.25,
                 appearance: AppearanceProgram::solid([0.2, 0.9, 1.0, 1.0], 2.0, 2),
-            },
+            }),
         },
         &mut live_world,
         &mut live_env,

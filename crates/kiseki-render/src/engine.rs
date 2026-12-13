@@ -184,6 +184,7 @@ impl KisekiEngine {
                     (lod as u32) as f32,
                 ],
                 params: appearance.params,
+                shape_extent: appearance.shape_extent,
             });
         })?;
 
@@ -486,6 +487,7 @@ impl KisekiEngine {
                     (lod as u32) as f32,
                 ],
                 params: appearance.params,
+                shape_extent: appearance.shape_extent,
             },
         ))
     }

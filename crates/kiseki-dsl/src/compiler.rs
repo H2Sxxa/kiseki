@@ -39,11 +39,26 @@ pub fn compile_dmk_to_kir(source: &str) -> Result<Vec<u8>, DslError> {
 
 /// Lowers a parsed [`DmkModule`] into a [`KirProgram`] with deduplicated shared curve templates.
 pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
+    let declared_assets: HashSet<&str> = module
+        .bindings
+        .iter()
+        .filter(|b| b.kind == kiseki_ir::BindingKind::Asset)
+        .map(|b| b.symbol.as_str())
+        .collect();
+
     let mut shot_templates: HashMap<String, LoweredShot> = HashMap::new();
     for shot in &module.shots {
         if shot_templates.contains_key(&shot.name) {
             return Err(DslError::DuplicateShot {
                 name: shot.name.clone(),
+                line: shot.line,
+            });
+        }
+        if let Some(asset) = &shot.asset_symbol
+            && !declared_assets.contains(asset.as_str())
+        {
+            return Err(DslError::UnknownAsset {
+                name: asset.clone(),
                 line: shot.line,
             });
         }
@@ -202,6 +217,7 @@ fn emit_pattern(
             spawns.push(SpawnInstance {
                 template_id,
                 t_birth: base_birth + seg_t_offset,
+                t_origin: (seg_t_offset != 0.0).then_some(base_birth),
                 position_offset: offset,
                 yaw_rad,
                 collision_group: emission.collision_group,
@@ -312,6 +328,7 @@ fn lower_shot_segments(
                         color_rgba: shot.color_rgba,
                         emissive: shot.emissive,
                         atlas_id: shot.atlas_id,
+                        asset_symbol: shot.asset_symbol.clone(),
                     },
                 ));
             }
@@ -329,6 +346,7 @@ fn lower_shot_segments(
                     color_rgba: shot.color_rgba,
                     emissive: shot.emissive,
                     atlas_id: shot.atlas_id,
+                    asset_symbol: shot.asset_symbol.clone(),
                 },
             )])
         }

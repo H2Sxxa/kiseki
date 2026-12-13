@@ -80,6 +80,14 @@ fn spell_emitter_multi_pattern_and_arc_spline_lowering() {
     // Total = 27 spawns.
     assert_eq!(program.spawns.len(), 27);
 
+    // Every spline continuation segment must record the shot's original emission time
+    // in `t_origin` so moving `BirthSampledAnchor` origins stay continuous across knots.
+    for pair in program.spawns[11..].chunks_exact(2) {
+        assert_eq!(pair[0].t_origin, None);
+        assert_eq!(pair[1].t_origin, Some(pair[0].t_birth));
+        assert!((pair[1].t_birth - pair[0].t_birth - 1.0).abs() < 1e-12);
+    }
+
     // Binary .kir round-trip must be bit-identical.
     let bytes = compile_dmk_to_kir(src).expect("compile to kir");
     let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode kir");
@@ -165,4 +173,48 @@ fn spell_demo_asset_compiles_cleanly() {
     let program = compile_dmk_to_program(&source).expect("compile assets/spell_demo.dmk");
     assert!(!program.templates.is_empty());
     assert!(!program.spawns.is_empty());
+}
+
+#[test]
+fn explicit_import_syntax_roundtrip_and_undeclared_rejection() {
+    let valid_src = r#"
+        import asset { star_5, fallback_orb = 0 }
+        import parameter { difficulty = 1.5 }
+        import tag { player, boss }
+
+        shot star_shot {
+            trajectory: linear(0.0, 0.0, 0.0; 5.0, 0.0, 0.0)
+            sdf: sphere(0.2)
+            asset: star_5
+            color: 1.0, 0.9, 0.3, 1.0
+            emissive: 2.0
+        }
+
+        repeat 4 ring(radius: 1.0) {
+            emit(star_shot)
+        }
+    "#;
+    let program = compile_dmk_to_program(valid_src).expect("compile import syntax");
+    assert_eq!(program.manifest.bindings.len(), 3);
+    assert_eq!(program.manifest.required_tags, vec!["player", "boss"]);
+    assert_eq!(
+        program.templates[0].asset_symbol.as_deref(),
+        Some("star_5")
+    );
+    let bytes = program.encode().expect("encode");
+    let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode");
+    assert_eq!(decoded, program);
+
+    let undeclared_src = r#"
+        shot bad_star {
+            trajectory: linear(0.0, 0.0, 0.0; 5.0, 0.0, 0.0)
+            sdf: sphere(0.2)
+            asset: undeclared_star
+        }
+        repeat 2 ring(radius: 1.0) {
+            emit(bad_star)
+        }
+    "#;
+    let err = compile_dmk_to_program(undeclared_src).expect_err("must reject undeclared asset");
+    assert!(matches!(err, DslError::UnknownAsset { ref name, .. } if name == "undeclared_star"));
 }

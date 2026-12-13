@@ -35,6 +35,11 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
             let (parsed, next_idx) = parse_bindings_block(&lines, idx)?;
             bindings.extend(parsed);
             idx = next_idx;
+        } else if text.starts_with("import ") {
+            let (parsed_bindings, parsed_tags, next_idx) = parse_import_decl(&lines, idx)?;
+            bindings.extend(parsed_bindings);
+            required_tags.extend(parsed_tags);
+            idx = next_idx;
         } else if text == "requires {" || text.starts_with("requires{") {
             let (parsed, next_idx) = parse_requires_block(&lines, idx)?;
             required_tags.extend(parsed);
@@ -163,6 +168,152 @@ fn parse_bindings_block(
     Ok((out, idx))
 }
 
+fn parse_import_decl(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(Vec<BindingDecl>, Vec<String>, usize), DslError> {
+    let (header_line, raw) = lines[start_idx];
+    let rest = raw
+        .strip_prefix("import ")
+        .ok_or_else(|| DslError::Parse {
+            line: header_line,
+            message: format!("expected 'import <kind> ...', found '{raw}'"),
+        })?
+        .trim();
+
+    let (kind_str, tail) = rest
+        .split_once(|c: char| c.is_whitespace() || c == '{')
+        .ok_or_else(|| DslError::Parse {
+            line: header_line,
+            message: format!(
+                "expected 'import <asset|material|parameter|anchor|tag> <name | {{ ... }}>', found '{raw}'"
+            ),
+        })?;
+    let after_kind = rest[kind_str.len()..].trim();
+
+    let mut entries: Vec<(usize, String)> = Vec::new();
+    let mut next_idx = start_idx + 1;
+
+    if let Some(after_brace) = after_kind.strip_prefix('{') {
+        if let Some(inner) = after_brace.strip_suffix('}') {
+            for item in inner.split(',') {
+                let t = item.trim();
+                if !t.is_empty() {
+                    entries.push((header_line, t.to_string()));
+                }
+            }
+        } else {
+            let first_part = after_brace.trim();
+            if !first_part.is_empty() {
+                for item in first_part.split(',') {
+                    let t = item.trim();
+                    if !t.is_empty() {
+                        entries.push((header_line, t.to_string()));
+                    }
+                }
+            }
+            let mut closed = false;
+            while next_idx < lines.len() {
+                let (ln, text) = lines[next_idx];
+                next_idx += 1;
+                if text.is_empty() {
+                    continue;
+                }
+                if let Some(before) = text.strip_suffix('}') {
+                    for item in before.split(',') {
+                        let t = item.trim();
+                        if !t.is_empty() {
+                            entries.push((ln, t.to_string()));
+                        }
+                    }
+                    closed = true;
+                    break;
+                }
+                for item in text.split(',') {
+                    let t = item.trim();
+                    if !t.is_empty() {
+                        entries.push((ln, t.to_string()));
+                    }
+                }
+            }
+            if !closed {
+                return Err(DslError::Parse {
+                    line: header_line,
+                    message: "unclosed 'import { ... }' block".to_string(),
+                });
+            }
+        }
+    } else {
+        let single = tail.trim();
+        if single.is_empty() {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: format!("missing symbol after 'import {kind_str}'"),
+            });
+        }
+        entries.push((header_line, single.to_string()));
+    }
+
+    if entries.is_empty() {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!("empty 'import {kind_str}' declaration"),
+        });
+    }
+
+    if kind_str == "tag" {
+        let mut tags = Vec::with_capacity(entries.len());
+        for (ln, entry) in entries {
+            if entry.contains('=') || entry.split_whitespace().count() != 1 {
+                return Err(DslError::Parse {
+                    line: ln,
+                    message: format!("invalid tag name '{entry}' in import tag"),
+                });
+            }
+            tags.push(entry);
+        }
+        return Ok((Vec::new(), tags, next_idx));
+    }
+
+    let kind = match kind_str {
+        "anchor" => BindingKind::Anchor,
+        "asset" => BindingKind::Asset,
+        "material" => BindingKind::Material,
+        "parameter" => BindingKind::Parameter,
+        other => {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: format!(
+                    "unknown import kind '{other}' (expected asset, material, parameter, anchor, or tag)"
+                ),
+            });
+        }
+    };
+
+    let mut bindings = Vec::with_capacity(entries.len());
+    for (ln, entry) in entries {
+        let (lhs, rhs_default) = match entry.split_once('=') {
+            Some((l, r)) => (l.trim(), Some(parse_f64(r.trim(), ln)?)),
+            None => (entry.as_str(), None),
+        };
+        if lhs.is_empty() || lhs.split_whitespace().count() != 1 {
+            return Err(DslError::Parse {
+                line: ln,
+                message: format!("invalid import symbol '{lhs}'"),
+            });
+        }
+        bindings.push(BindingDecl {
+            line: ln,
+            kind,
+            symbol: lhs.to_string(),
+            required: rhs_default.is_none(),
+            default_value: rhs_default,
+        });
+    }
+
+    Ok((bindings, Vec::new(), next_idx))
+}
+
 fn parse_requires_block(
     lines: &[(usize, &str)],
     start_idx: usize,
@@ -253,6 +404,7 @@ fn parse_shot_block(
     let mut color_rgba: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
     let mut emissive: f32 = 1.0;
     let mut atlas_id: u32 = 0;
+    let mut asset_symbol: Option<String> = None;
 
     let mut idx = start_idx + 1;
     let mut closed = false;
@@ -280,6 +432,19 @@ fn parse_shot_block(
             "color" => color_rgba = parse_rgba(value, line_no)?,
             "emissive" => emissive = parse_f32(value, line_no)?,
             "atlas" => atlas_id = parse_u32(value, line_no)?,
+            "asset" => {
+                if value.is_empty()
+                    || !value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!("invalid asset symbol '{value}'"),
+                    });
+                }
+                asset_symbol = Some(value.to_string());
+            }
             _ => {
                 return Err(DslError::Parse {
                     line: line_no,
@@ -316,6 +481,7 @@ fn parse_shot_block(
             color_rgba,
             emissive,
             atlas_id,
+            asset_symbol,
         },
         idx,
     ))

@@ -31,7 +31,7 @@ pub enum HostEvent {
         /// New closed-form trajectory active from `t`.
         next_trajectory: TrajectoryPrimitive,
         /// Event-baked segment metadata and appearance program.
-        next_header: SegmentHeader,
+        next_header: Box<SegmentHeader>,
     },
     /// Applies a batched voxel terrain edit at timestamp `t`, incrementing `world_epoch` once.
     VoxelBatch {
@@ -210,7 +210,7 @@ fn apply_event<E: ReplayEnvironment>(
             next_trajectory,
             next_header,
         } => {
-            world.split_unit(*unit, *t, *next_trajectory, *next_header)?;
+            world.split_unit(*unit, *t, *next_trajectory, **next_header)?;
             Ok(())
         }
         HostEvent::VoxelBatch { deltas, .. } => {

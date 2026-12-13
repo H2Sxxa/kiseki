@@ -21,6 +21,12 @@ pub struct AppearanceState {
     pub atlas_id: u32,
     /// Generic material parameters for backend-agnostic shaders.
     pub params: [f32; 4],
+    /// Optional 3D primitive extent `[half_axis_x, half_axis_y, half_axis_z, tube_radius]`.
+    ///
+    /// `[0.0; 4]` indicates an isotropic point/sphere primitive using `bounding_radius`.
+    /// When `tube_radius > 0.0`, the instance represents a 3D capsule segment spanning
+    /// `pos - half_axis` to `pos + half_axis` with radius `tube_radius`.
+    pub shape_extent: [f32; 4],
 }
 
 /// Immutable declarative appearance program attached to a [`SegmentRecord`].
@@ -42,6 +48,8 @@ pub struct AppearanceProgram {
     pub atlas_id: u32,
     /// Static generic material parameters.
     pub base_params: [f32; 4],
+    /// Optional 3D primitive extent `[half_axis_x, half_axis_y, half_axis_z, tube_radius]`.
+    pub shape_extent: [f32; 4],
 }
 
 impl AppearanceProgram {
@@ -56,7 +64,14 @@ impl AppearanceProgram {
             dissolve_duration: 0.0,
             atlas_id,
             base_params: [0.0, 0.0, 0.0, 0.0],
+            shape_extent: [0.0, 0.0, 0.0, 0.0],
         }
+    }
+
+    /// Attaches a 3D capsule extent (`half_axis` from midpoint to endpoint + `tube_radius`).
+    pub const fn with_capsule_extent(mut self, half_axis: [f32; 3], tube_radius: f32) -> Self {
+        self.shape_extent = [half_axis[0], half_axis[1], half_axis[2], tube_radius];
+        self
     }
 }
 
@@ -97,6 +112,7 @@ pub fn eval_appearance_program(
         dissolve,
         atlas_id: prog.atlas_id,
         params,
+        shape_extent: prog.shape_extent,
     }
 }
 

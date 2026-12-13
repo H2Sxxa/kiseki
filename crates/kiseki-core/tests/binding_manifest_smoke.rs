@@ -37,10 +37,12 @@ fn build_program_with_manifest() -> Vec<u8> {
             color_rgba: [1.0, 0.5, 0.2, 1.0],
             emissive: 1.0,
             atlas_id: 0,
+            asset_symbol: Some("bullet_mesh".to_string()),
         }],
         vec![SpawnInstance {
             template_id: 0,
             t_birth: 0.0,
+            t_origin: None,
             position_offset: Vec3::ZERO,
             yaw_rad: 0.0,
             collision_group: 1,
@@ -85,10 +87,20 @@ fn missing_required_binding_or_tag_atomically_rejects_without_mutating_world() {
     assert!(world.units().is_empty());
 
     // 3. All required bindings and tags satisfied (optional 'difficulty' uses explicit default).
-    let valid_host = partial_host.support_tag("player");
+    let valid_host = HostBindings::new()
+        .bind(BindingKind::Asset, "bullet_mesh", 7.0)
+        .support_tag("player");
     let spawned = world
         .load_kir_program_with_bindings(&bytes, &valid_host)
         .expect("must load when manifest is satisfied");
     assert_eq!(spawned.len(), 1);
     assert_eq!(world.units().len(), 1);
+    let app = world
+        .eval_segment_appearance(
+            spawned[0],
+            world.locate_segment_random(spawned[0], 0.0).expect("loc").expect("seg"),
+            0.0,
+        )
+        .expect("app");
+    assert_eq!(app.atlas_id, 7);
 }

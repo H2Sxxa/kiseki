@@ -90,9 +90,9 @@ fn two_tier_extraction_culls_classifies_lod_and_preserves_camera_relative_precis
 
     // Tier-2 Export ABI projection and zero-copy byte slice verification.
     let export = ExportBatch::from_semantic(&frame);
-    assert_eq!(size_of::<ExportInstanceAbi>(), 64);
+    assert_eq!(size_of::<ExportInstanceAbi>(), 80);
     assert_eq!(export.instances.len(), 3);
-    assert_eq!(export.as_bytes().len(), 3 * 64);
+    assert_eq!(export.as_bytes().len(), 3 * 80);
     assert_eq!(export.instances[0].pos_radius, [0.5, 0.0, -10.0, 0.5]);
 
     // Multi-tier LOD-bucketed columnar export parity.

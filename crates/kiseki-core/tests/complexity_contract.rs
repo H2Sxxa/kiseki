@@ -145,6 +145,7 @@ fn ten_thousand_unit_hot_eval_determinism_contract() {
         dissolve_duration: 2.0,
         atlas_id: 3,
         base_params: [0.0, 0.0, 0.25, 0.75],
+        shape_extent: [0.0; 4],
     };
 
     for i in 0..unit_count {

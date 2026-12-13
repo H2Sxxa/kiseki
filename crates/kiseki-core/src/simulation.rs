@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use kiseki_ir::{
-    BindingKind, BindingManifest, CURRENT_SCHEMA_VERSION, KirProgram, TrajectoryPrimitive, Vec3,
+    BindingKind, BindingManifest, CURRENT_SCHEMA_VERSION, KirProgram, SdfNode, SdfPrimitive,
+    TrajectoryPrimitive, Vec3,
 };
 
 /// Versioned header of a compiled simulation program.
@@ -704,10 +705,38 @@ impl SimulationWorld {
             let _depth = self.anchors.depth(anchor_id)?;
         }
 
+        // Resolve symbolic asset bindings once per template at load time (zero hot-path cost).
+        let mut resolved_atlas_ids = Vec::with_capacity(program.templates.len());
+        for tpl in &program.templates {
+            let atlas_id = if let Some(symbol) = &tpl.asset_symbol {
+                if let Some(val) = host_bindings.resolve(BindingKind::Asset, symbol) {
+                    val.max(0.0).round() as u32
+                } else if let Some(default_val) = program
+                    .manifest
+                    .bindings
+                    .iter()
+                    .find(|b| b.kind == BindingKind::Asset && b.symbol == *symbol)
+                    .and_then(|b| b.default_value)
+                {
+                    default_val.max(0.0).round() as u32
+                } else {
+                    return Err(CoreError::MissingRequiredBinding {
+                        kind: BindingKind::Asset,
+                        symbol: symbol.clone(),
+                    });
+                }
+            } else {
+                tpl.atlas_id
+            };
+            resolved_atlas_ids.push(atlas_id);
+        }
+
         // Prepare all spawn specs up front so any validation error leaves `self` untouched.
         let mut specs = Vec::with_capacity(program.spawns.len());
         for spawn in &program.spawns {
             let tpl = &program.templates[spawn.template_id as usize];
+            let resolved_atlas_id = resolved_atlas_ids[spawn.template_id as usize];
+            let capsule_geom = extract_capsule_geometry(tpl.sdf.node());
             let (world_offset, unit_anchor) = match origin {
                 ProgramOrigin::WorldOrigin => (spawn.position_offset, None),
                 ProgramOrigin::FixedOffset(off) => (spawn.position_offset + off, None),
@@ -715,12 +744,44 @@ impl SimulationWorld {
                     (spawn.position_offset, Some(anchor_id))
                 }
                 ProgramOrigin::BirthSampledAnchor(anchor_id) => {
-                    let birth_pos = self.anchors.eval_world_offset(anchor_id, spawn.t_birth)?;
+                    let birth_pos = self
+                        .anchors
+                        .eval_world_offset(anchor_id, spawn.origin_sample_time())?;
                     (spawn.position_offset + birth_pos, None)
                 }
             };
+            let (final_offset, bounding_radius, appearance) =
+                if let Some((local_mid, local_half, tube_radius)) = capsule_geom {
+                    let rot_mid = rotate_yaw(local_mid, spawn.yaw_rad);
+                    let rot_half = rotate_yaw(local_half, spawn.yaw_rad);
+                    let half_len = (rot_half.x * rot_half.x
+                        + rot_half.y * rot_half.y
+                        + rot_half.z * rot_half.z)
+                        .sqrt();
+                    let tight_radius = half_len + tube_radius;
+                    let app = AppearanceProgram::solid(
+                        tpl.color_rgba,
+                        tpl.emissive,
+                        resolved_atlas_id,
+                    )
+                    .with_capsule_extent(
+                        [rot_half.x as f32, rot_half.y as f32, rot_half.z as f32],
+                        tube_radius as f32,
+                    );
+                    (world_offset + rot_mid, tight_radius, app)
+                } else {
+                    (
+                        world_offset,
+                        tpl.bounding_radius,
+                        AppearanceProgram::solid(
+                            tpl.color_rgba,
+                            tpl.emissive,
+                            resolved_atlas_id,
+                        ),
+                    )
+                };
             let trajectory =
-                transform_trajectory(&tpl.trajectory, world_offset, spawn.yaw_rad)?;
+                transform_trajectory(&tpl.trajectory, final_offset, spawn.yaw_rad)?;
             let t_raw_death = if tpl.lifetime.is_infinite() {
                 f64::INFINITY
             } else {
@@ -733,12 +794,8 @@ impl SimulationWorld {
                 header: SegmentHeader {
                     bounce_count: 0,
                     trigger_generation: 0,
-                    bounding_radius: tpl.bounding_radius,
-                    appearance: AppearanceProgram::solid(
-                        tpl.color_rgba,
-                        tpl.emissive,
-                        tpl.atlas_id,
-                    ),
+                    bounding_radius,
+                    appearance,
                 },
                 anchor: unit_anchor,
                 collision_group: spawn.collision_group,
@@ -752,6 +809,21 @@ impl SimulationWorld {
             spawned.push(self.spawn_unit(spec)?);
         }
         Ok(spawned)
+    }
+}
+
+fn extract_capsule_geometry(node: &SdfNode) -> Option<(Vec3, Vec3, f64)> {
+    match node {
+        SdfNode::Primitive(SdfPrimitive::Capsule { start, end, radius }) => {
+            let mid = (*start + *end).scale(0.5);
+            let half = (*end - *start).scale(0.5);
+            Some((mid, half, *radius))
+        }
+        SdfNode::Translate { child, offset } => {
+            let (mid, half, radius) = extract_capsule_geometry(child)?;
+            Some((mid + *offset, half, radius))
+        }
+        _ => None,
     }
 }
 

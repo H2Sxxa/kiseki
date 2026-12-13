@@ -34,6 +34,7 @@ struct AppearanceKey {
     dissolve_duration: u64,
     atlas_id: u32,
     base_params: [u32; 4],
+    shape_extent: [u32; 4],
 }
 
 impl From<&AppearanceProgram> for AppearanceKey {
@@ -47,6 +48,7 @@ impl From<&AppearanceProgram> for AppearanceKey {
             dissolve_duration: p.dissolve_duration.to_bits(),
             atlas_id: p.atlas_id,
             base_params: p.base_params.map(f32::to_bits),
+            shape_extent: p.shape_extent.map(f32::to_bits),
         }
     }
 }

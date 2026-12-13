@@ -117,20 +117,7 @@ pub fn resolve_world_binding(
         return Some((idx, WorldBindingSource::SiblingMatch));
     }
 
-    // 2b. Dedicated subdirectory with a single .world file (e.g. assets/boss_01/card.dmk + arena.world)
-    if let Some(parent) = dmk_parent
-        && parent.components().count() >= 2
-    {
-        let mut same_dir = candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.path.and_then(Path::parent) == Some(parent));
-        if let (Some((idx, _)), None) = (same_dir.next(), same_dir.next()) {
-            return Some((idx, WorldBindingSource::SiblingMatch));
-        }
-    }
-
-    // 2c. Global same-stem match
+    // 2b. Global same-stem match
     if let Some(idx) = candidates
         .iter()
         .position(|c| file_stem_str(c.name).eq_ignore_ascii_case(dmk_stem))
@@ -379,11 +366,22 @@ impl CompiledWorld {
     }
 
     /// Loads a compiled `.kir` spell program into `sim` using this world's [`WorldSpawnBinding`]
-    /// (automatically registering any referenced entity anchor).
+    /// and an empty [`HostBindings`] set.
     pub fn load_kir_into_world(
         &self,
         sim: &mut SimulationWorld,
         kir_bytes: &[u8],
+    ) -> Result<Vec<UnitId>, CoreError> {
+        self.load_kir_into_world_with_bindings(sim, kir_bytes, &HostBindings::default())
+    }
+
+    /// Loads a compiled `.kir` spell program into `sim` using this world's [`WorldSpawnBinding`]
+    /// and explicit host resource bindings (such as symbolic `BindingKind::Asset` mappings).
+    pub fn load_kir_into_world_with_bindings(
+        &self,
+        sim: &mut SimulationWorld,
+        kir_bytes: &[u8],
+        host_bindings: &HostBindings,
     ) -> Result<Vec<UnitId>, CoreError> {
         let origin = match &self.spawn_binding {
             WorldSpawnBinding::WorldOrigin => ProgramOrigin::WorldOrigin,
@@ -407,7 +405,7 @@ impl CompiledWorld {
                 }
             }
         };
-        sim.load_kir_program_with_origin(kir_bytes, &HostBindings::default(), origin)
+        sim.load_kir_program_with_origin(kir_bytes, host_bindings, origin)
     }
 
     /// Computes the active solid voxel coordinates at timestamp `t` (deterministic forward/reverse).
@@ -580,7 +578,7 @@ impl CompiledWorld {
                         let host_ev = HostEvent::SplitUnit {
                             t,
                             unit,
-                            next_header,
+                            next_header: Box::new(next_header),
                             next_trajectory: TrajectoryPrimitive::Linear {
                                 origin: pos,
                                 velocity: vel,
@@ -634,12 +632,23 @@ impl CompiledWorld {
     }
 }
 
-/// Parses `.world` declarative source into a [`CompiledWorld`] or line-accurate [`WorldError`].
+/// Parses `.world` declarative source into a [`CompiledWorld`] or returns the first [`WorldError`].
 pub fn parse_world_script(source: &str) -> Result<CompiledWorld, WorldError> {
+    parse_world_script_diagnostics(source).map_err(|errs| {
+        errs.into_iter()
+            .next()
+            .unwrap_or_else(|| parse_err(1, "invalid .world script"))
+    })
+}
+
+/// Parses `.world` declarative source into a [`CompiledWorld`], collecting all line-accurate
+/// [`WorldError`] diagnostics across the entire file instead of stopping at the first error.
+pub fn parse_world_script_diagnostics(source: &str) -> Result<CompiledWorld, Vec<WorldError>> {
     let mut world = CompiledWorld {
         name: "untitled_world".to_owned(),
         ..Default::default()
     };
+    let mut errors: Vec<WorldError> = Vec::new();
 
     enum BlockState {
         Root,
@@ -676,7 +685,8 @@ pub fn parse_world_script(source: &str) -> Result<CompiledWorld, WorldError> {
                     state = BlockState::Root;
                 }
                 BlockState::Root => {
-                    return Err(parse_err(line1, "unexpected closing brace '}'"));
+                    state = BlockState::Root;
+                    errors.push(parse_err(line1, "unexpected closing brace '}'"));
                 }
             }
             continue;
@@ -687,12 +697,13 @@ pub fn parse_world_script(source: &str) -> Result<CompiledWorld, WorldError> {
                 if let Some(rest) = trimmed.strip_prefix("world ") {
                     let name = rest.trim_end_matches('{').trim().to_owned();
                     if name.is_empty() {
-                        return Err(parse_err(line1, "expected world identifier after 'world'"));
+                        errors.push(parse_err(line1, "expected world identifier after 'world'"));
+                    } else {
+                        world.name = name;
                     }
-                    world.name = name;
                     state = BlockState::World;
                 } else {
-                    return Err(parse_err(
+                    errors.push(parse_err(
                         line1,
                         "expected 'world <name> {' declaration at top level",
                     ));
@@ -702,12 +713,14 @@ pub fn parse_world_script(source: &str) -> Result<CompiledWorld, WorldError> {
                 if let Some(rest) = trimmed.strip_prefix("spawn_origin:") {
                     let val = rest.trim();
                     if val.starts_with('(') {
-                        let p = parse_vec3_f64(val, line1)?;
-                        world.spawn_binding = WorldSpawnBinding::FixedPos(p);
+                        match parse_vec3_f64(val, line1) {
+                            Ok(p) => world.spawn_binding = WorldSpawnBinding::FixedPos(p),
+                            Err(e) => errors.push(e),
+                        }
                     } else if !val.is_empty() {
                         world.spawn_binding = WorldSpawnBinding::EntityBirth(val.to_owned());
                     } else {
-                        return Err(parse_err(
+                        errors.push(parse_err(
                             line1,
                             "expected 'spawn_origin: (x, y, z)' or 'spawn_origin: <entity>'",
                         ));
@@ -715,46 +728,63 @@ pub fn parse_world_script(source: &str) -> Result<CompiledWorld, WorldError> {
                 } else if let Some(rest) = trimmed.strip_prefix("anchor:") {
                     let name = rest.trim();
                     if name.is_empty() {
-                        return Err(parse_err(line1, "expected entity name after 'anchor:'"));
+                        errors.push(parse_err(line1, "expected entity name after 'anchor:'"));
+                    } else {
+                        world.spawn_binding = WorldSpawnBinding::EntityAnchor(name.to_owned());
                     }
-                    world.spawn_binding = WorldSpawnBinding::EntityAnchor(name.to_owned());
                 } else if let Some(rest) = trimmed.strip_prefix("solid ") {
-                    let (name, solid) = parse_solid_decl(rest, line1)?;
-                    world.initial_solids.push((name, solid));
+                    match parse_solid_decl(rest, line1) {
+                        Ok((name, solid)) => world.initial_solids.push((name, solid)),
+                        Err(e) => errors.push(e),
+                    }
                 } else if let Some(rest) = trimmed.strip_prefix("voxel_box") {
-                    let (min, max) = parse_box_range(rest, line1)?;
-                    world
-                        .initial_voxels
-                        .extend(expand_box_deltas(min, max, true));
+                    match parse_box_range(rest, line1) {
+                        Ok((min, max)) => world
+                            .initial_voxels
+                            .extend(expand_box_deltas(min, max, true)),
+                        Err(e) => errors.push(e),
+                    }
                 } else if let Some(rest) = trimmed.strip_prefix("voxel_clear") {
-                    let (min, max) = parse_box_range(rest, line1)?;
-                    world
-                        .initial_voxels
-                        .extend(expand_box_deltas(min, max, false));
+                    match parse_box_range(rest, line1) {
+                        Ok((min, max)) => world
+                            .initial_voxels
+                            .extend(expand_box_deltas(min, max, false)),
+                        Err(e) => errors.push(e),
+                    }
                 } else if let Some(rest) = trimmed.strip_prefix("entity ") {
                     let name = rest.trim_end_matches('{').trim().to_owned();
                     if name.is_empty() {
-                        return Err(parse_err(line1, "expected entity name after 'entity'"));
+                        errors.push(parse_err(line1, "expected entity name after 'entity'"));
+                    } else {
+                        state = BlockState::Entity {
+                            name,
+                            line: line1 as u32,
+                            path: EntityPath::Fixed([0.0, 0.9, 0.0]),
+                        };
                     }
-                    state = BlockState::Entity {
-                        name,
-                        line: line1 as u32,
-                        path: EntityPath::Fixed([0.0, 0.9, 0.0]),
-                    };
                 } else if let Some(rest) = trimmed.strip_prefix("at ") {
                     let num_str = rest.trim_end_matches('{').trim();
-                    let t: f64 = num_str.parse().map_err(|_| {
-                        parse_err(line1, format!("invalid timestamp '{num_str}' in 'at'"))
-                    })?;
-                    if !t.is_finite() || t < 0.0 {
-                        return Err(parse_err(
-                            line1,
-                            "timestamp in 'at' must be finite and >= 0",
-                        ));
+                    match num_str.parse::<f64>() {
+                        Ok(t) if t.is_finite() && t >= 0.0 => {
+                            state = BlockState::At { t };
+                        }
+                        Ok(_) => {
+                            errors.push(parse_err(
+                                line1,
+                                "timestamp in 'at' must be finite and >= 0",
+                            ));
+                            state = BlockState::At { t: 0.0 };
+                        }
+                        Err(_) => {
+                            errors.push(parse_err(
+                                line1,
+                                format!("invalid timestamp '{num_str}' in 'at'"),
+                            ));
+                            state = BlockState::At { t: 0.0 };
+                        }
                     }
-                    state = BlockState::At { t };
                 } else {
-                    return Err(parse_err(
+                    errors.push(parse_err(
                         line1,
                         format!(
                             "unknown world statement '{trimmed}' (expected spawn_origin, anchor, solid, voxel_box, voxel_clear, entity, or at)"
@@ -764,12 +794,17 @@ pub fn parse_world_script(source: &str) -> Result<CompiledWorld, WorldError> {
             }
             BlockState::Entity { path, .. } => {
                 if let Some(rest) = trimmed.strip_prefix("pos:") {
-                    let p = parse_vec3_f64(rest, line1)?;
-                    *path = EntityPath::Fixed(p);
+                    match parse_vec3_f64(rest, line1) {
+                        Ok(p) => *path = EntityPath::Fixed(p),
+                        Err(e) => errors.push(e),
+                    }
                 } else if let Some(rest) = trimmed.strip_prefix("arc:") {
-                    *path = parse_entity_arc(rest, line1)?;
+                    match parse_entity_arc(rest, line1) {
+                        Ok(arc) => *path = arc,
+                        Err(e) => errors.push(e),
+                    }
                 } else {
-                    return Err(parse_err(
+                    errors.push(parse_err(
                         line1,
                         "expected 'pos: (x, y, z)' or 'arc: (cx, cy, cz; r; start_deg; deg_per_sec)'",
                     ));
@@ -777,14 +812,25 @@ pub fn parse_world_script(source: &str) -> Result<CompiledWorld, WorldError> {
             }
             BlockState::At { t } => {
                 let t_val = *t;
-                let action = parse_at_action(trimmed, line1)?;
-                world.events.push(WorldEventSpec {
-                    line: line1 as u32,
-                    t: t_val,
-                    action,
-                });
+                match parse_at_action(trimmed, line1) {
+                    Ok(action) => world.events.push(WorldEventSpec {
+                        line: line1 as u32,
+                        t: t_val,
+                        action,
+                    }),
+                    Err(e) => errors.push(e),
+                }
             }
         }
+    }
+
+    if !matches!(state, BlockState::Root) {
+        let last_line = source.lines().count().max(1);
+        errors.push(parse_err(last_line, "unclosed '{' block before end of file"));
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
     }
 
     world.events.sort_by(|a, b| a.t.total_cmp(&b.t));

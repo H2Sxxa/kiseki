@@ -21,6 +21,7 @@ fn columnar_evaluation_matches_canonical_eval_across_all_archetypes_splits_kills
         dissolve_duration: 1.5,
         atlas_id: 2,
         base_params: [0.0, 0.0, 0.5, 1.0],
+        shape_extent: [0.0; 4],
     };
 
     let root_anchor = world

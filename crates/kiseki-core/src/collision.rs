@@ -427,11 +427,16 @@ impl WallBarrier {
             .trajectory
             .swept_aabb(local_window, seg.header.bounding_radius)?;
 
+        let sweep_radius = if seg.header.appearance.shape_extent[3] > 0.0 {
+            f64::from(seg.header.appearance.shape_extent[3])
+        } else {
+            seg.header.bounding_radius
+        };
         let mut hit = sweep_environment(
             env,
             &seg.trajectory,
             local_window,
-            seg.header.bounding_radius,
+            sweep_radius,
             cfg,
         )?;
         if let Some(ref mut contact) = hit {

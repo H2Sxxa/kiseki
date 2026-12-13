@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::culling::LodTier;
 
-/// Fixed-layout 64-byte GPU/FFI instance descriptor.
+/// Fixed-layout 80-byte GPU/FFI instance descriptor (`5 x vec4<f32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct ExportInstanceAbi {
@@ -20,6 +20,9 @@ pub struct ExportInstanceAbi {
     pub material_meta: [f32; 4],
     /// Generic shader parameters `[p0, p1, p2, p3]`.
     pub params: [f32; 4],
+    /// Optional 3D primitive extent `[half_axis_x, half_axis_y, half_axis_z, tube_radius]`.
+    /// `[0.0; 4]` for isotropic point/sphere primitives; `tube_radius > 0.0` for 3D capsules.
+    pub shape_extent: [f32; 4],
 }
 
 impl From<&SemanticInstance> for ExportInstanceAbi {
@@ -39,6 +42,7 @@ impl From<&SemanticInstance> for ExportInstanceAbi {
                 (inst.lod as u32) as f32,
             ],
             params: inst.appearance.params,
+            shape_extent: inst.appearance.shape_extent,
         }
     }
 }

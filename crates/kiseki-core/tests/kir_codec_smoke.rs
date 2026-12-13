@@ -20,6 +20,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
         color_rgba: [0.9, 0.2, 0.4, 1.0],
         emissive: 1.5,
         atlas_id: 3,
+        asset_symbol: None,
     };
 
     KirProgram {
@@ -29,6 +30,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
             SpawnInstance {
                 template_id: 0,
                 t_birth: 0.0,
+                t_origin: None,
                 position_offset: Vec3::new(1.0, 2.0, 3.0),
                 yaw_rad: 0.0,
                 collision_group: 1,
@@ -37,6 +39,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
             SpawnInstance {
                 template_id: 0,
                 t_birth: 0.5,
+                t_origin: None,
                 position_offset: Vec3::new(0.0, 0.0, 0.0),
                 yaw_rad: core::f64::consts::FRAC_PI_2,
                 collision_group: 1,

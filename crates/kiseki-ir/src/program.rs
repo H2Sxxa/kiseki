@@ -10,6 +10,9 @@ use crate::version::{CURRENT_SCHEMA_VERSION, ProgramHeader, SchemaVersion};
 /// Fixed byte size of the `.kir` prefix: 4B magic + 6B schema + 4B payload length.
 pub const KIR_HEADER_BYTES: usize = 14;
 
+const TRAILER_TAG_SPAWN_ORIGIN_TIMES: u8 = 1;
+const TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS: u8 = 2;
+
 /// Shared curve, SDF, and visual template referenced by one or more [`SpawnInstance`] entries.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveTemplate {
@@ -25,8 +28,11 @@ pub struct CurveTemplate {
     pub color_rgba: [f32; 4],
     /// Base emissive intensity.
     pub emissive: f32,
-    /// Host texture atlas identifier.
+    /// Host texture atlas identifier (used directly when `asset_symbol` is `None`).
     pub atlas_id: u32,
+    /// Optional symbolic asset name declared in [`BindingManifest`] and resolved via host
+    /// bindings at load time (zero hot-path cost).
+    pub asset_symbol: Option<String>,
 }
 
 /// Lightweight per-instance spawn referencing a shared [`CurveTemplate`].
@@ -36,6 +42,12 @@ pub struct SpawnInstance {
     pub template_id: u32,
     /// Inclusive birth timestamp in global simulation seconds.
     pub t_birth: f64,
+    /// Optional timestamp at which a birth-sampled program origin anchor is evaluated.
+    ///
+    /// When `None`, the anchor is sampled at [`Self::t_birth`]. Multi-segment lowered curves
+    /// (such as baked `spline(...)` continuation segments) set this to the shot's original
+    /// emission timestamp so every segment shares one continuous origin frame.
+    pub t_origin: Option<f64>,
     /// World-space translation offset applied to the template trajectory origin.
     pub position_offset: Vec3,
     /// Yaw rotation in radians around the +Y axis applied to trajectory velocity/acceleration.
@@ -44,6 +56,14 @@ pub struct SpawnInstance {
     pub collision_group: u32,
     /// Collision filter bitmask.
     pub collision_mask: u32,
+}
+
+impl SpawnInstance {
+    /// Returns the global simulation timestamp at which a birth-sampled origin anchor
+    /// should be evaluated for this instance.
+    pub fn origin_sample_time(&self) -> f64 {
+        self.t_origin.unwrap_or(self.t_birth)
+    }
 }
 
 /// Static resource or configuration binding category declared in a `.kir` manifest.
@@ -148,6 +168,41 @@ impl KirProgram {
 
         encode_manifest(&mut payload, &self.manifest)?;
 
+        let origin_overrides: Vec<(u32, f64)> = self
+            .spawns
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, s)| s.t_origin.map(|t| (idx as u32, t)))
+            .collect();
+        if !origin_overrides.is_empty() {
+            payload.push(TRAILER_TAG_SPAWN_ORIGIN_TIMES);
+            write_u32(&mut payload, origin_overrides.len())?;
+            for (idx, t_origin) in origin_overrides {
+                if !t_origin.is_finite() {
+                    return Err(IrError::InvalidBytecode {
+                        reason: "spawn t_origin is non-finite",
+                    });
+                }
+                payload.extend_from_slice(&idx.to_le_bytes());
+                write_f64(&mut payload, t_origin);
+            }
+        }
+
+        let asset_overrides: Vec<(u32, &str)> = self
+            .templates
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tpl)| tpl.asset_symbol.as_deref().map(|s| (idx as u32, s)))
+            .collect();
+        if !asset_overrides.is_empty() {
+            payload.push(TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS);
+            write_u32(&mut payload, asset_overrides.len())?;
+            for (idx, symbol) in asset_overrides {
+                payload.extend_from_slice(&idx.to_le_bytes());
+                write_string(&mut payload, symbol)?;
+            }
+        }
+
         let payload_len = u32::try_from(payload.len()).map_err(|_| IrError::InvalidBytecode {
             reason: "encoded .kir payload exceeds u32::MAX bytes",
         })?;
@@ -237,6 +292,7 @@ impl KirProgram {
                 color_rgba,
                 emissive,
                 atlas_id,
+                asset_symbol: None,
             });
         }
 
@@ -262,6 +318,7 @@ impl KirProgram {
             spawns.push(SpawnInstance {
                 template_id,
                 t_birth,
+                t_origin: None,
                 position_offset,
                 yaw_rad,
                 collision_group,
@@ -275,6 +332,82 @@ impl KirProgram {
         } else {
             decode_manifest(&mut cursor)?
         };
+
+        // Optional backward-compatible tagged trailer blocks after the manifest.
+        let mut seen_origin_trailer = false;
+        let mut seen_asset_trailer = false;
+        while cursor.remaining() > 0 {
+            match cursor.read_u8()? {
+                TRAILER_TAG_SPAWN_ORIGIN_TIMES => {
+                    if seen_origin_trailer {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "duplicate origin timestamp trailer block",
+                        });
+                    }
+                    seen_origin_trailer = true;
+                    let override_count = cursor.read_u32()? as usize;
+                    if override_count > spawns.len() {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "origin timestamp override count exceeds spawn count",
+                        });
+                    }
+                    for _ in 0..override_count {
+                        let spawn_idx = cursor.read_u32()? as usize;
+                        let t_origin = cursor.read_f64()?;
+                        if spawn_idx >= spawns.len() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "decoded origin timestamp override index out of range",
+                            });
+                        }
+                        if !t_origin.is_finite() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "decoded spawn t_origin is non-finite",
+                            });
+                        }
+                        if spawns[spawn_idx].t_origin.is_some() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "duplicate origin timestamp override for spawn",
+                            });
+                        }
+                        spawns[spawn_idx].t_origin = Some(t_origin);
+                    }
+                }
+                TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS => {
+                    if seen_asset_trailer {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "duplicate template asset symbol trailer block",
+                        });
+                    }
+                    seen_asset_trailer = true;
+                    let override_count = cursor.read_u32()? as usize;
+                    if override_count > templates.len() {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "template asset symbol count exceeds template count",
+                        });
+                    }
+                    for _ in 0..override_count {
+                        let tpl_idx = cursor.read_u32()? as usize;
+                        let symbol = cursor.read_string()?;
+                        if tpl_idx >= templates.len() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "decoded template asset symbol index out of range",
+                            });
+                        }
+                        if templates[tpl_idx].asset_symbol.is_some() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "duplicate template asset symbol override",
+                            });
+                        }
+                        templates[tpl_idx].asset_symbol = Some(symbol);
+                    }
+                }
+                _ => {
+                    return Err(IrError::InvalidBytecode {
+                        reason: "unknown .kir trailer tag",
+                    });
+                }
+            }
+        }
 
         if cursor.remaining() != 0 {
             return Err(IrError::InvalidBytecode {

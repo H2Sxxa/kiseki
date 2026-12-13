@@ -155,8 +155,10 @@ pub struct ShotDecl {
     pub color_rgba: [f32; 4],
     /// Base emissive intensity.
     pub emissive: f32,
-    /// Texture atlas identifier.
+    /// Texture atlas identifier (legacy numeric fallback when `asset_symbol` is `None`).
     pub atlas_id: u32,
+    /// Optional symbolic asset binding name (e.g. `asset: star_5`) resolved via `HostBindings`.
+    pub asset_symbol: Option<String>,
 }
 
 /// Compile-time spawn distribution pattern for a `repeat` block.

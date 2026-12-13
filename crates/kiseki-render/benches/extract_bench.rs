@@ -22,6 +22,7 @@ fn build_10k_danmaku_world() -> SimulationWorld {
         dissolve_duration: 2.0,
         atlas_id: 1,
         base_params: [0.0, 0.0, 0.5, 1.0],
+        shape_extent: [0.0; 4],
     };
 
     for i in 0..10_000usize {
