@@ -13,12 +13,12 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 2: Immutable Archetype Columnar Buckets & SIMD-Friendly Evaluation (`kiseki-core`)
-- [ ] Add `crates/kiseki-core/src/columns.rs` with 32,768-element chunked append-only columnar buckets per trajectory archetype (`Static`, `Linear`, `ConstantAcceleration`, `CircularArc`, `CubicHermite`), storing only `AppearanceId` (4 B) instead of inline `AppearanceProgram` (80 B).
-- [ ] Keep `UnitTable::t_kill`, `split_unit`, and anchored units 100% exact and time-reversible (never overwrite historical trajectory parameters).
-- [ ] Add `SimulationWorld::for_each_alive_columnar` and `ColumnarChunkRef` batch evaluation APIs enabling LLVM auto-vectorization over contiguous `&[f64]` columns.
-- [ ] **Exit Gate**:
-  - [ ] Parity test verifies bit-identical positions and `AppearanceState`s between columnar evaluation and `for_each_alive_position` across static/linear/accel/arc/hermite, splits, kills, and anchors.
-  - [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
+- [x] Add `crates/kiseki-core/src/columns.rs` with 32,768-element chunked append-only columnar buckets per trajectory archetype (`Static`, `Linear`, `ConstantAcceleration`, `CircularArc`, `CubicHermite`), storing only `AppearanceId` (4 B) instead of inline `AppearanceProgram` (80 B).
+- [x] Keep `UnitTable::t_kill`, `split_unit`, and anchored units 100% exact and time-reversible (never overwrite historical trajectory parameters).
+- [x] Add `SimulationWorld::for_each_alive_columnar` and `ColumnarChunkRef` batch evaluation APIs enabling LLVM auto-vectorization over contiguous `&[f64]` columns.
+- [x] **Exit Gate**:
+  - [x] Parity test verifies bit-identical positions and `AppearanceState`s between columnar evaluation and `for_each_alive_position` across static/linear/accel/arc/hermite, splits, kills, and anchors.
+  - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 3: 32k-Chunk Parallel Execution (`rayon`) & 1M-Unit Benchmarks (`kiseki-core` + `kiseki-render`)
 - [ ] Add `rayon` dependency for lock-free read-only parallel evaluation across 32k columnar chunks.

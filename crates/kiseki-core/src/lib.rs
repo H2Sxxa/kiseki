@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod collision;
+pub mod columns;
 pub mod environment;
 pub mod error;
 pub mod math;
@@ -17,6 +18,10 @@ pub use appearance::{AppearanceProgram, AppearanceState, eval_appearance, eval_a
 pub use collision::{
     AdvancementConfig, ContactHit, PairContact, WallBarrier, WallHitCacheEntry,
     resolve_pair_interactions, sweep_environment,
+};
+pub use columns::{
+    COLUMN_CHUNK_CAPACITY, ChunkEvalContext, ChunkMeta, ChunkPositionScratch, ColumnChunkRef,
+    ColumnarSample, ColumnarStore,
 };
 pub use environment::{
     DirtyRegionIndex, DirtyRegionRecord, EnvironmentField, RegionCoord, RegionVersion, VoxelDelta,

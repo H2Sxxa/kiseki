@@ -10,6 +10,7 @@ use kiseki_ir::{
 pub use kiseki_ir::ProgramHeader;
 
 use crate::appearance::{AppearanceProgram, AppearanceState, eval_appearance};
+use crate::columns::{ChunkEvalContext, ChunkPositionScratch, ColumnarSample, ColumnarStore};
 use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::storage::{
@@ -129,6 +130,10 @@ pub struct SimulationWorld {
     segments: SegmentPool,
     anchors: AnchorTable,
     appearances: AppearanceTable,
+    columns: ColumnarStore,
+    fallback_units: Vec<UnitId>,
+    has_kills: bool,
+    has_splits: bool,
     cold: ColdSideTable,
 }
 
@@ -156,6 +161,26 @@ impl SimulationWorld {
     /// Returns read-only access to the deduplicated appearance program table.
     pub fn appearances(&self) -> &AppearanceTable {
         &self.appearances
+    }
+
+    /// Returns read-only access to the append-only archetype columnar store.
+    pub fn columns(&self) -> &ColumnarStore {
+        &self.columns
+    }
+
+    /// Returns the list of anchored or multi-segment units evaluated via the fallback path.
+    pub fn fallback_units(&self) -> &[UnitId] {
+        &self.fallback_units
+    }
+
+    /// Returns `true` if any unit in this world has a recorded `t_kill` event.
+    pub const fn has_kills(&self) -> bool {
+        self.has_kills
+    }
+
+    /// Returns `true` if any unit in this world has undergone Copy-on-Time-Split.
+    pub const fn has_splits(&self) -> bool {
+        self.has_splits
     }
 
     /// Returns read-only access to the isolated cold side-table.
@@ -191,7 +216,7 @@ impl SimulationWorld {
             let _depth = self.anchors.depth(anchor_id)?;
         }
 
-        let _appearance_id = self.appearances.intern(spec.header.appearance);
+        let appearance_id = self.appearances.intern(spec.header.appearance);
         let seg_id = self.segments.push(SegmentRecord {
             t_start: spec.t_birth,
             t_end: spec.t_raw_death,
@@ -210,6 +235,19 @@ impl SimulationWorld {
         self.units.collision_mask.push(spec.collision_mask);
         self.cold.push(spec.cold_payload);
 
+        if spec.anchor.is_none() {
+            self.columns.push_unanchored(
+                unit_id,
+                spec.t_birth,
+                spec.t_raw_death,
+                spec.trajectory,
+                &spec.header,
+                appearance_id,
+            );
+        } else {
+            self.fallback_units.push(unit_id);
+        }
+
         Ok(unit_id)
     }
 
@@ -225,6 +263,7 @@ impl SimulationWorld {
         }
         let idx = self.units.index(unit)?;
         self.units.t_kill[idx] = self.units.t_kill[idx].min(t_kill);
+        self.has_kills = true;
         Ok(())
     }
 
@@ -278,6 +317,10 @@ impl SimulationWorld {
         let (new_offset, new_count) = self.segments.extend_slice(&updated);
         self.units.seg_offset[idx] = new_offset;
         self.units.seg_count[idx] = new_count;
+        self.has_splits = true;
+        if count == 1 && self.units.anchor[idx].is_none() {
+            self.fallback_units.push(unit);
+        }
 
         Ok(SegmentId(new_offset + new_count - 1))
     }
@@ -501,6 +544,84 @@ impl SimulationWorld {
         self.for_each_alive_position(t, |sample| {
             out.push((sample.unit_id, sample.world_position));
         })
+    }
+
+    /// Evaluates all alive units at `t` using archetype columnar chunks (SIMD-friendly
+    /// contiguous `f64` columns) plus the exact fallback list for anchored and split units.
+    pub fn for_each_alive_columnar<F>(&self, t: SimTime, mut visitor: F) -> Result<(), CoreError>
+    where
+        F: FnMut(ColumnarSample),
+    {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::for_each_alive_columnar",
+            });
+        }
+
+        let ctx = ChunkEvalContext {
+            timestamp: t,
+            t_kill: &self.units.t_kill,
+            seg_count: &self.units.seg_count,
+            has_kills: self.has_kills,
+            has_splits: self.has_splits,
+        };
+        let mut scratch = ChunkPositionScratch::new();
+        for chunk in self.columns.all_chunks() {
+            chunk.for_each_alive(ctx, &mut scratch, &mut visitor);
+        }
+
+        self.for_each_alive_fallback(t, visitor)
+    }
+
+    /// Evaluates only the anchored and multi-segment fallback units at `t`.
+    pub fn for_each_alive_fallback<F>(&self, t: SimTime, mut visitor: F) -> Result<(), CoreError>
+    where
+        F: FnMut(ColumnarSample),
+    {
+        if self.fallback_units.is_empty() {
+            return Ok(());
+        }
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::for_each_alive_fallback",
+            });
+        }
+
+        for &unit_id in &self.fallback_units {
+            let Some(seg_id) = self.locate_segment_random(unit_id, t)? else {
+                continue;
+            };
+            let Some(seg) = self.segments.get(seg_id) else {
+                continue;
+            };
+            let world_position = self.eval_segment_position(unit_id, seg_id, t)?;
+            // Look up the interned AppearanceId via AppearanceTable (always present since
+            // spawn_unit/split_unit intern every segment's appearance).
+            let appearance_id = self
+                .appearances
+                .get(crate::storage::AppearanceId(0))
+                .and_then(|_| {
+                    // Fallback units are rare; find exact matching interned ID.
+                    (0..self.appearances.len() as u32)
+                        .map(crate::storage::AppearanceId)
+                        .find(|&id| self.appearances.get(id) == Some(&seg.header.appearance))
+                })
+                .unwrap_or(crate::storage::AppearanceId(0));
+
+            visitor(ColumnarSample {
+                unit_id,
+                world_position,
+                bounding_radius: seg.header.bounding_radius,
+                appearance_id,
+                bounce_count: seg.header.bounce_count,
+                trigger_generation: seg.header.trigger_generation,
+                t_start: seg.t_start,
+            });
+        }
+
+        Ok(())
     }
 
     /// Atomically validates and loads a compiled `.kir` binary program into this world
