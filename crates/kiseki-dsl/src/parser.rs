@@ -1,7 +1,7 @@
 //! Line-structured parser for `.dmk` spells, emitters, shots, multi-pattern emissions,
 //! analytical curves, splines, and SDF expressions.
 
-use kiseki_ir::{BindingKind, Vec3};
+use kiseki_ir::{AttachMode, BindingKind, Vec3};
 
 use crate::ast::{
     BindingDecl, DmkModule, EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SdfExpr,
@@ -405,6 +405,9 @@ fn parse_shot_block(
     let mut emissive: f32 = 1.0;
     let mut atlas_id: u32 = 0;
     let mut asset_symbol: Option<String> = None;
+    let mut attach_mode = AttachMode::Default;
+    let mut explicit_attach = false;
+    let mut anchor_symbol: Option<String> = None;
 
     let mut idx = start_idx + 1;
     let mut closed = false;
@@ -445,6 +448,60 @@ fn parse_shot_block(
                 }
                 asset_symbol = Some(value.to_string());
             }
+            "attach" => {
+                let parsed = match value {
+                    "spawn" | "spawn_origin" => AttachMode::Spawn,
+                    "follow" | "anchor" => AttachMode::Follow,
+                    "world" => AttachMode::World,
+                    _ => {
+                        return Err(DslError::Parse {
+                            line: line_no,
+                            message: format!(
+                                "unknown attach mode '{value}' (expected 'spawn', 'follow', or 'world')"
+                            ),
+                        });
+                    }
+                };
+                if parsed == AttachMode::World && anchor_symbol.is_some() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "cannot combine 'attach: world' with an explicit anchor/spawn_origin symbol".to_owned(),
+                    });
+                }
+                attach_mode = parsed;
+                explicit_attach = true;
+            }
+            "anchor" | "spawn_origin" => {
+                if value.is_empty()
+                    || !value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!("invalid {key} symbol '{value}'"),
+                    });
+                }
+                if anchor_symbol.is_some() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!("shot '{name}' already specifies an anchor or spawn_origin"),
+                    });
+                }
+                let implied = if key == "anchor" {
+                    AttachMode::Follow
+                } else {
+                    AttachMode::Spawn
+                };
+                if explicit_attach && attach_mode != implied {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!("'{key}: {value}' conflicts with explicit 'attach:' mode"),
+                    });
+                }
+                attach_mode = implied;
+                anchor_symbol = Some(value.to_string());
+            }
             _ => {
                 return Err(DslError::Parse {
                     line: line_no,
@@ -482,6 +539,8 @@ fn parse_shot_block(
             emissive,
             atlas_id,
             asset_symbol,
+            attach_mode,
+            anchor_symbol,
         },
         idx,
     ))

@@ -38,6 +38,8 @@ fn build_program_with_manifest() -> Vec<u8> {
             emissive: 1.0,
             atlas_id: 0,
             asset_symbol: Some("bullet_mesh".to_string()),
+            attach_mode: kiseki_ir::AttachMode::Default,
+            anchor_symbol: None,
         }],
         vec![SpawnInstance {
             template_id: 0,

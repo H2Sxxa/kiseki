@@ -21,6 +21,8 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
         emissive: 1.5,
         atlas_id: 3,
         asset_symbol: None,
+        attach_mode: kiseki_ir::AttachMode::Default,
+        anchor_symbol: None,
     };
 
     KirProgram {

@@ -45,6 +45,12 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         .filter(|b| b.kind == kiseki_ir::BindingKind::Asset)
         .map(|b| b.symbol.as_str())
         .collect();
+    let declared_anchors: HashSet<&str> = module
+        .bindings
+        .iter()
+        .filter(|b| b.kind == kiseki_ir::BindingKind::Anchor)
+        .map(|b| b.symbol.as_str())
+        .collect();
 
     let mut shot_templates: HashMap<String, LoweredShot> = HashMap::new();
     for shot in &module.shots {
@@ -59,6 +65,14 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         {
             return Err(DslError::UnknownAsset {
                 name: asset.clone(),
+                line: shot.line,
+            });
+        }
+        if let Some(anchor) = &shot.anchor_symbol
+            && !declared_anchors.contains(anchor.as_str())
+        {
+            return Err(DslError::UnknownAnchor {
+                name: anchor.clone(),
                 line: shot.line,
             });
         }
@@ -329,6 +343,8 @@ fn lower_shot_segments(
                         emissive: shot.emissive,
                         atlas_id: shot.atlas_id,
                         asset_symbol: shot.asset_symbol.clone(),
+                        attach_mode: shot.attach_mode,
+                        anchor_symbol: shot.anchor_symbol.clone(),
                     },
                 ));
             }
@@ -347,6 +363,8 @@ fn lower_shot_segments(
                     emissive: shot.emissive,
                     atlas_id: shot.atlas_id,
                     asset_symbol: shot.asset_symbol.clone(),
+                    attach_mode: shot.attach_mode,
+                    anchor_symbol: shot.anchor_symbol.clone(),
                 },
             )])
         }

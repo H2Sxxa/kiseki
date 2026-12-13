@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use kiseki_ir::{
-    BindingKind, BindingManifest, CURRENT_SCHEMA_VERSION, KirProgram, SdfNode, SdfPrimitive,
-    TrajectoryPrimitive, Vec3,
+    AttachMode, BindingKind, BindingManifest, CURRENT_SCHEMA_VERSION, KirProgram, SdfNode,
+    SdfPrimitive, TrajectoryPrimitive, Vec3,
 };
 
 /// Versioned header of a compiled simulation program.
@@ -705,8 +705,9 @@ impl SimulationWorld {
             let _depth = self.anchors.depth(anchor_id)?;
         }
 
-        // Resolve symbolic asset bindings once per template at load time (zero hot-path cost).
+        // Resolve symbolic asset & anchor bindings once per template at load time (zero hot-path cost).
         let mut resolved_atlas_ids = Vec::with_capacity(program.templates.len());
+        let mut resolved_anchors = Vec::with_capacity(program.templates.len());
         for tpl in &program.templates {
             let atlas_id = if let Some(symbol) = &tpl.asset_symbol {
                 if let Some(val) = host_bindings.resolve(BindingKind::Asset, symbol) {
@@ -729,25 +730,72 @@ impl SimulationWorld {
                 tpl.atlas_id
             };
             resolved_atlas_ids.push(atlas_id);
+
+            let anchor_opt = if let Some(symbol) = &tpl.anchor_symbol {
+                if let Some(val) = host_bindings.resolve(BindingKind::Anchor, symbol) {
+                    let anchor_id = AnchorId(val.max(0.0).round() as u32);
+                    let _depth = self.anchors.depth(anchor_id)?;
+                    Some(anchor_id)
+                } else {
+                    return Err(CoreError::MissingRequiredBinding {
+                        kind: BindingKind::Anchor,
+                        symbol: symbol.clone(),
+                    });
+                }
+            } else {
+                None
+            };
+            resolved_anchors.push(anchor_opt);
         }
+
+        let origin_anchor = match origin {
+            ProgramOrigin::AttachedAnchor(id) | ProgramOrigin::BirthSampledAnchor(id) => Some(id),
+            ProgramOrigin::WorldOrigin | ProgramOrigin::FixedOffset(_) => None,
+        };
 
         // Prepare all spawn specs up front so any validation error leaves `self` untouched.
         let mut specs = Vec::with_capacity(program.spawns.len());
         for spawn in &program.spawns {
-            let tpl = &program.templates[spawn.template_id as usize];
-            let resolved_atlas_id = resolved_atlas_ids[spawn.template_id as usize];
+            let tpl_idx = spawn.template_id as usize;
+            let tpl = &program.templates[tpl_idx];
+            let resolved_atlas_id = resolved_atlas_ids[tpl_idx];
+            let effective_anchor = resolved_anchors[tpl_idx].or(origin_anchor);
             let capsule_geom = extract_capsule_geometry(tpl.sdf.node());
-            let (world_offset, unit_anchor) = match origin {
-                ProgramOrigin::WorldOrigin => (spawn.position_offset, None),
-                ProgramOrigin::FixedOffset(off) => (spawn.position_offset + off, None),
-                ProgramOrigin::AttachedAnchor(anchor_id) => {
-                    (spawn.position_offset, Some(anchor_id))
+            let (world_offset, unit_anchor) = match tpl.attach_mode {
+                AttachMode::Default => match origin {
+                    ProgramOrigin::WorldOrigin => (spawn.position_offset, None),
+                    ProgramOrigin::FixedOffset(off) => (spawn.position_offset + off, None),
+                    ProgramOrigin::AttachedAnchor(anchor_id) => {
+                        (spawn.position_offset, Some(anchor_id))
+                    }
+                    ProgramOrigin::BirthSampledAnchor(anchor_id) => {
+                        let birth_pos = self
+                            .anchors
+                            .eval_world_offset(anchor_id, spawn.origin_sample_time())?;
+                        (spawn.position_offset + birth_pos, None)
+                    }
+                },
+                AttachMode::World => (spawn.position_offset, None),
+                AttachMode::Follow => {
+                    if let Some(anchor_id) = effective_anchor {
+                        (spawn.position_offset, Some(anchor_id))
+                    } else if let ProgramOrigin::FixedOffset(off) = origin {
+                        (spawn.position_offset + off, None)
+                    } else {
+                        (spawn.position_offset, None)
+                    }
                 }
-                ProgramOrigin::BirthSampledAnchor(anchor_id) => {
-                    let birth_pos = self
-                        .anchors
-                        .eval_world_offset(anchor_id, spawn.origin_sample_time())?;
-                    (spawn.position_offset + birth_pos, None)
+                AttachMode::Spawn => {
+                    if let Some(anchor_id) = effective_anchor {
+                        let birth_pos = self
+                            .anchors
+                            .eval_world_offset(anchor_id, spawn.origin_sample_time())?;
+                        (spawn.position_offset + birth_pos, None)
+                    } else if let ProgramOrigin::FixedOffset(off) = origin {
+                        (spawn.position_offset + off, None)
+                    } else {
+                        (spawn.position_offset, None)
+                    }
                 }
             };
             let (final_offset, bounding_radius, appearance) =

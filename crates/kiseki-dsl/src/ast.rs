@@ -1,6 +1,6 @@
 //! Syntax tree for declarative `.dmk` spells, emitters, shots, patterns, and SDF expressions.
 
-use kiseki_ir::{BindingKind, Vec3};
+use kiseki_ir::{AttachMode, BindingKind, Vec3};
 
 /// Static resource or parameter binding declaration inside a `bindings { ... }` block.
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +159,10 @@ pub struct ShotDecl {
     pub atlas_id: u32,
     /// Optional symbolic asset binding name (e.g. `asset: star_5`) resolved via `HostBindings`.
     pub asset_symbol: Option<String>,
+    /// Per-shot coordinate attachment policy (`Default` inherits the spell-level `ProgramOrigin`).
+    pub attach_mode: AttachMode,
+    /// Optional symbolic anchor name (`anchor: <sym>` or `spawn_origin: <sym>`) resolved via `HostBindings`.
+    pub anchor_symbol: Option<String>,
 }
 
 /// Compile-time spawn distribution pattern for a `repeat` block.

@@ -12,6 +12,35 @@ pub const KIR_HEADER_BYTES: usize = 14;
 
 const TRAILER_TAG_SPAWN_ORIGIN_TIMES: u8 = 1;
 const TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS: u8 = 2;
+const TRAILER_TAG_TEMPLATE_ATTACH: u8 = 3;
+
+/// Per-shot coordinate attachment policy controlling how spawned units bind to a host anchor.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum AttachMode {
+    /// Inherit the spell-level [`ProgramOrigin`] supplied by the host at load time.
+    #[default]
+    Default = 0,
+    /// Sample the resolved anchor once at emission time (`t_origin`/`t_birth`), then fly freely.
+    Spawn = 1,
+    /// Continuously follow the resolved live anchor transform after birth.
+    Follow = 2,
+    /// Ignore any moving anchor and spawn directly in world coordinates.
+    World = 3,
+}
+
+impl AttachMode {
+    fn from_tag(tag: u8) -> Result<Self, IrError> {
+        match tag {
+            0 => Ok(Self::Default),
+            1 => Ok(Self::Spawn),
+            2 => Ok(Self::Follow),
+            3 => Ok(Self::World),
+            _ => Err(IrError::InvalidBytecode {
+                reason: "unknown template AttachMode tag",
+            }),
+        }
+    }
+}
 
 /// Shared curve, SDF, and visual template referenced by one or more [`SpawnInstance`] entries.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +62,10 @@ pub struct CurveTemplate {
     /// Optional symbolic asset name declared in [`BindingManifest`] and resolved via host
     /// bindings at load time (zero hot-path cost).
     pub asset_symbol: Option<String>,
+    /// Per-template coordinate attachment policy (`Default` inherits the spell-level origin).
+    pub attach_mode: AttachMode,
+    /// Optional symbolic anchor name (`BindingKind::Anchor`) resolved via host bindings at load time.
+    pub anchor_symbol: Option<String>,
 }
 
 /// Lightweight per-instance spawn referencing a shared [`CurveTemplate`].
@@ -203,6 +236,31 @@ impl KirProgram {
             }
         }
 
+        let attach_overrides: Vec<(u32, AttachMode, Option<&str>)> = self
+            .templates
+            .iter()
+            .enumerate()
+            .filter(|(_, tpl)| {
+                tpl.attach_mode != AttachMode::Default || tpl.anchor_symbol.is_some()
+            })
+            .map(|(idx, tpl)| (idx as u32, tpl.attach_mode, tpl.anchor_symbol.as_deref()))
+            .collect();
+        if !attach_overrides.is_empty() {
+            payload.push(TRAILER_TAG_TEMPLATE_ATTACH);
+            write_u32(&mut payload, attach_overrides.len())?;
+            for (idx, mode, symbol) in attach_overrides {
+                payload.extend_from_slice(&idx.to_le_bytes());
+                payload.push(mode as u8);
+                match symbol {
+                    Some(sym) => {
+                        payload.push(1);
+                        write_string(&mut payload, sym)?;
+                    }
+                    None => payload.push(0),
+                }
+            }
+        }
+
         let payload_len = u32::try_from(payload.len()).map_err(|_| IrError::InvalidBytecode {
             reason: "encoded .kir payload exceeds u32::MAX bytes",
         })?;
@@ -293,6 +351,8 @@ impl KirProgram {
                 emissive,
                 atlas_id,
                 asset_symbol: None,
+                attach_mode: AttachMode::Default,
+                anchor_symbol: None,
             });
         }
 
@@ -336,6 +396,7 @@ impl KirProgram {
         // Optional backward-compatible tagged trailer blocks after the manifest.
         let mut seen_origin_trailer = false;
         let mut seen_asset_trailer = false;
+        let mut seen_attach_trailer = false;
         while cursor.remaining() > 0 {
             match cursor.read_u8()? {
                 TRAILER_TAG_SPAWN_ORIGIN_TIMES => {
@@ -399,6 +460,48 @@ impl KirProgram {
                             });
                         }
                         templates[tpl_idx].asset_symbol = Some(symbol);
+                    }
+                }
+                TRAILER_TAG_TEMPLATE_ATTACH => {
+                    if seen_attach_trailer {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "duplicate template attach trailer block",
+                        });
+                    }
+                    seen_attach_trailer = true;
+                    let override_count = cursor.read_u32()? as usize;
+                    if override_count > templates.len() {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "template attach override count exceeds template count",
+                        });
+                    }
+                    for _ in 0..override_count {
+                        let tpl_idx = cursor.read_u32()? as usize;
+                        let mode = AttachMode::from_tag(cursor.read_u8()?)?;
+                        let has_symbol = cursor.read_u8()?;
+                        let symbol = match has_symbol {
+                            0 => None,
+                            1 => Some(cursor.read_string()?),
+                            _ => {
+                                return Err(IrError::InvalidBytecode {
+                                    reason: "invalid template anchor symbol presence flag",
+                                });
+                            }
+                        };
+                        if tpl_idx >= templates.len() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "decoded template attach index out of range",
+                            });
+                        }
+                        if templates[tpl_idx].attach_mode != AttachMode::Default
+                            || templates[tpl_idx].anchor_symbol.is_some()
+                        {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "duplicate template attach override",
+                            });
+                        }
+                        templates[tpl_idx].attach_mode = mode;
+                        templates[tpl_idx].anchor_symbol = symbol;
                     }
                 }
                 _ => {

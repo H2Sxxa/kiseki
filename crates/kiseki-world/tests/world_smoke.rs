@@ -9,8 +9,8 @@ use kiseki_world::{
     resolve_world_binding,
 };
 
-const DEMO_DMK: &str = include_str!("../../../assets/spell_demo.dmk");
-const DEMO_WORLD: &str = include_str!("../../../assets/arena_demo.world");
+const DEMO_DMK: &str = include_str!("../../../assets/spells/spell_demo.dmk");
+const DEMO_WORLD: &str = include_str!("../../../assets/worlds/arena_demo.world");
 
 #[test]
 fn arena_demo_world_compiles_and_evaluates_deterministically() {
@@ -132,4 +132,117 @@ fn world_binding_prefers_directive_then_sibling_then_empty() {
         ),
         None
     );
+}
+
+#[test]
+fn mixed_per_shot_attach_and_named_anchor_in_single_spell() {
+    let dmk = r#"
+import anchor {
+    ally_1,
+}
+
+shot follow_beam {
+    attach: follow
+    trajectory: static(0.0, 0.0, 0.0)
+    sdf: sphere(0.2)
+    lifetime: 5.0
+}
+
+shot detached_star {
+    attach: spawn
+    trajectory: static(0.0, 0.0, 0.0)
+    sdf: sphere(0.2)
+    lifetime: 5.0
+}
+
+shot world_marker {
+    attach: world
+    trajectory: static(0.0, 0.0, 0.0)
+    sdf: sphere(0.2)
+    lifetime: 5.0
+}
+
+shot named_aura {
+    anchor: ally_1
+    trajectory: static(0.0, 0.0, 0.0)
+    sdf: sphere(0.2)
+    lifetime: 5.0
+}
+
+emitter e_follow {
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
+        emit(follow_beam)
+    }
+}
+
+emitter e_spawn {
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
+        emit(detached_star)
+    }
+}
+
+emitter e_world {
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
+        emit(world_marker)
+    }
+}
+
+emitter e_named {
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
+        emit(named_aura)
+    }
+}
+
+spell mixed_attach {
+    duration: 6.0
+    phase main {
+        emit e_follow(at: 0.0)
+        emit e_spawn(at: 0.0)
+        emit e_world(at: 0.0)
+        emit e_named(at: 0.0)
+    }
+}
+"#;
+
+    let world_src = r#"
+world dual_entities {
+    spawn_origin: boss_0
+
+    entity boss_0 {
+        arc: (0.0, 0.0, 0.0; 4.0; 0.0; 90.0)
+    }
+
+    entity ally_1 {
+        arc: (10.0, 0.0, 0.0; 2.0; 0.0; 90.0)
+    }
+}
+"#;
+
+    let kir = compile_dmk_to_kir(dmk).expect("mixed attach dmk should compile");
+    let compiled_world = parse_world_script(world_src).expect("dual_entities world should parse");
+
+    let mut sim = SimulationWorld::new();
+    let units = compiled_world
+        .load_kir_into_world(&mut sim, &kir)
+        .expect("mixed attach kir should load");
+    assert_eq!(units.len(), 4);
+
+    // At t = 1.0:
+    // - boss_0(0.0) = (4, 0, 0), boss_0(1.0) = (0, 0, 4) (90 deg/s around origin)
+    // - ally_1(1.0) = (10, 0, 2)
+    let mut positions = std::collections::HashMap::new();
+    sim.for_each_alive_position(1.0, |s| {
+        positions.insert(s.unit_id, s.world_position);
+    })
+    .expect("eval alive positions");
+
+    let p_follow = positions[&units[0]];
+    let p_spawn = positions[&units[1]];
+    let p_world = positions[&units[2]];
+    let p_named = positions[&units[3]];
+
+    assert!((p_follow.x - 0.0).abs() < 1e-4 && (p_follow.z - 4.0).abs() < 1e-4);
+    assert!((p_spawn.x - 4.0).abs() < 1e-4 && (p_spawn.z - 0.0).abs() < 1e-4);
+    assert!((p_world.x - 0.0).abs() < 1e-4 && (p_world.z - 0.0).abs() < 1e-4);
+    assert!((p_named.x - 10.0).abs() < 1e-4 && (p_named.z - 2.0).abs() < 1e-4);
 }

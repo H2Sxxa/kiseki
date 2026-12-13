@@ -22,6 +22,8 @@ fn sample_kir_bytes() -> Vec<u8> {
             emissive: 1.5,
             atlas_id: 1,
             asset_symbol: None,
+            attach_mode: kiseki_ir::AttachMode::Default,
+            anchor_symbol: None,
         }],
         vec![
             SpawnInstance {

@@ -55,6 +55,15 @@ pub enum DslError {
         line: usize,
     },
 
+    /// Reference to an undeclared `anchor` binding symbol inside a `shot` declaration.
+    #[error("undeclared anchor binding '{name}' referenced at line {line}")]
+    UnknownAnchor {
+        /// Undeclared anchor symbol name.
+        name: String,
+        /// 1-based line number of the shot referencing it.
+        line: usize,
+    },
+
     /// Reference to an undeclared `emitter` name inside a `spell` phase.
     #[error("unknown emitter '{name}' referenced at line {line}")]
     UnknownEmitter {
@@ -120,6 +129,9 @@ impl DslError {
             }
             Self::UnknownAsset { .. } => Some(
                 "Hint: declare 'import asset { <name> }' at the top of the file before referencing it.",
+            ),
+            Self::UnknownAnchor { .. } => Some(
+                "Hint: declare 'import anchor { <name> }' at the top of the file before referencing it.",
             ),
             Self::UnknownEmitter { .. } => Some(
                 "Hint: declare a matching 'emitter <name> { ... }' block before emitting it in a phase.",

@@ -377,35 +377,49 @@ impl CompiledWorld {
 
     /// Loads a compiled `.kir` spell program into `sim` using this world's [`WorldSpawnBinding`]
     /// and explicit host resource bindings (such as symbolic `BindingKind::Asset` mappings).
+    ///
+    /// Every `.world` `entity` is also registered as a live [`kiseki_core::AnchorId`] and exposed
+    /// via `BindingKind::Anchor` so individual `.dmk` shots can reference named entities via
+    /// `anchor: <entity>` or `spawn_origin: <entity>`.
     pub fn load_kir_into_world_with_bindings(
         &self,
         sim: &mut SimulationWorld,
         kir_bytes: &[u8],
         host_bindings: &HostBindings,
     ) -> Result<Vec<UnitId>, CoreError> {
+        let mut effective_bindings = host_bindings.clone();
+        let mut entity_anchors = Vec::with_capacity(self.entities.len());
+        for ent in &self.entities {
+            let anchor_id = sim.add_anchor(None, 0.0, ent.path.to_trajectory())?;
+            effective_bindings = effective_bindings.bind(
+                kiseki_core::BindingKind::Anchor,
+                ent.name.as_str(),
+                f64::from(anchor_id.0),
+            );
+            entity_anchors.push((ent.name.as_str(), anchor_id));
+        }
+
         let origin = match &self.spawn_binding {
             WorldSpawnBinding::WorldOrigin => ProgramOrigin::WorldOrigin,
             WorldSpawnBinding::FixedPos(p) => {
                 ProgramOrigin::FixedOffset(Vec3::new(p[0], p[1], p[2]))
             }
             WorldSpawnBinding::EntityBirth(name) => {
-                if let Some(ent) = self.entities.iter().find(|e| e.name == *name) {
-                    let anchor_id = sim.add_anchor(None, 0.0, ent.path.to_trajectory())?;
+                if let Some(&(_, anchor_id)) = entity_anchors.iter().find(|&&(n, _)| n == *name) {
                     ProgramOrigin::BirthSampledAnchor(anchor_id)
                 } else {
                     ProgramOrigin::WorldOrigin
                 }
             }
             WorldSpawnBinding::EntityAnchor(name) => {
-                if let Some(ent) = self.entities.iter().find(|e| e.name == *name) {
-                    let anchor_id = sim.add_anchor(None, 0.0, ent.path.to_trajectory())?;
+                if let Some(&(_, anchor_id)) = entity_anchors.iter().find(|&&(n, _)| n == *name) {
                     ProgramOrigin::AttachedAnchor(anchor_id)
                 } else {
                     ProgramOrigin::WorldOrigin
                 }
             }
         };
-        sim.load_kir_program_with_origin(kir_bytes, host_bindings, origin)
+        sim.load_kir_program_with_origin(kir_bytes, &effective_bindings, origin)
     }
 
     /// Computes the active solid voxel coordinates at timestamp `t` (deterministic forward/reverse).

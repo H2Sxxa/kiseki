@@ -67,6 +67,17 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
         let len = bytes.len();
         let mut i = 0usize;
         let mut expect_decl_title = false;
+        let push_span = |out: &mut Vec<SemanticTokenSpan>,
+                         start_b: usize,
+                         end_b: usize,
+                         kind: SemanticTokenKind| {
+            out.push(span(
+                line0,
+                byte_to_utf16_col(line, start_b),
+                byte_to_utf16_col(line, end_b),
+                kind,
+            ));
+        };
 
         while i < len {
             let b = bytes[i];
@@ -75,35 +86,38 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 continue;
             }
 
-            // Line comment (with special highlighting for `// @world <target>`)
+            // Line comment (with special highlighting for `// @world` and `// @shader`)
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
                 let rest = &line[i..];
-                if let Some(at_rel) = rest.find("@world") {
-                    let after_at = &rest[at_rel + "@world".len()..];
+                let directive = ["@world", "@shader"]
+                    .into_iter()
+                    .find_map(|tag| rest.find(tag).map(|rel| (tag, rel)));
+                if let Some((tag, at_rel)) = directive {
+                    let after_at = &rest[at_rel + tag.len()..];
                     let trimmed_after = after_at.trim_start();
                     let target_len = trimmed_after
                         .split_whitespace()
                         .next()
                         .map_or(0, str::len);
                     let at_start = i + at_rel;
-                    let at_end = at_start + "@world".len();
+                    let at_end = at_start + tag.len();
                     if at_start > i {
-                        out.push(span(line0, i, at_start, SemanticTokenKind::Comment));
+                        push_span(&mut out, i, at_start, SemanticTokenKind::Comment);
                     }
-                    out.push(span(line0, at_start, at_end, SemanticTokenKind::Keyword));
+                    push_span(&mut out, at_start, at_end, SemanticTokenKind::Keyword);
                     if target_len > 0 {
                         let ws = after_at.len() - trimmed_after.len();
                         let t_start = at_end + ws;
                         let t_end = t_start + target_len;
-                        out.push(span(line0, t_start, t_end, SemanticTokenKind::String));
+                        push_span(&mut out, t_start, t_end, SemanticTokenKind::String);
                         if t_end < len {
-                            out.push(span(line0, t_end, len, SemanticTokenKind::Comment));
+                            push_span(&mut out, t_end, len, SemanticTokenKind::Comment);
                         }
                     } else if at_end < len {
-                        out.push(span(line0, at_end, len, SemanticTokenKind::Comment));
+                        push_span(&mut out, at_end, len, SemanticTokenKind::Comment);
                     }
                 } else {
-                    out.push(span(line0, i, len, SemanticTokenKind::Comment));
+                    push_span(&mut out, i, len, SemanticTokenKind::Comment);
                 }
                 break;
             }
@@ -122,7 +136,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 if i < len {
                     i += 1;
                 }
-                out.push(span(line0, start, i, SemanticTokenKind::String));
+                push_span(&mut out, start, i, SemanticTokenKind::String);
                 expect_decl_title = false;
                 continue;
             }
@@ -136,7 +150,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 while i < len && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
                     i += 1;
                 }
-                out.push(span(line0, start, i, SemanticTokenKind::Number));
+                push_span(&mut out, start, i, SemanticTokenKind::Number);
                 expect_decl_title = false;
                 continue;
             }
@@ -156,26 +170,31 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 let followed_by_colon = look < len && bytes[look] == b':';
 
                 if expect_decl_title {
-                    out.push(span(line0, start, i, SemanticTokenKind::Title));
+                    push_span(&mut out, start, i, SemanticTokenKind::Title);
                     expect_decl_title = false;
                 } else if is_keyword(word, lang) {
-                    out.push(span(line0, start, i, SemanticTokenKind::Keyword));
+                    push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                     if is_decl_head(word, lang) {
                         expect_decl_title = true;
                     }
                 } else if followed_by_colon {
-                    out.push(span(line0, start, i, SemanticTokenKind::Attr));
+                    push_span(&mut out, start, i, SemanticTokenKind::Attr);
                 } else if is_builtin(word, lang) {
-                    out.push(span(line0, start, i, SemanticTokenKind::Built));
+                    push_span(&mut out, start, i, SemanticTokenKind::Built);
                 }
                 continue;
             }
 
             expect_decl_title = false;
-            i += 1;
+            i += line[i..].chars().next().map_or(1, char::len_utf8);
         }
     }
     out
+}
+
+fn byte_to_utf16_col(line: &str, byte_idx: usize) -> usize {
+    let clamped = byte_idx.min(line.len());
+    line[..clamped].encode_utf16().count()
 }
 
 fn span(line: u32, start: usize, end: usize, kind: SemanticTokenKind) -> SemanticTokenSpan {
@@ -208,6 +227,8 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
                 | "required"
                 | "optional"
                 | "anchor"
+                | "spawn_origin"
+                | "attach"
                 | "asset"
                 | "material"
                 | "parameter"

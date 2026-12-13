@@ -73,6 +73,8 @@ fn circular_arc_eval_aabb_kir_roundtrip_and_wall_sweep() {
             emissive: 1.5,
             atlas_id: 0,
             asset_symbol: None,
+            attach_mode: kiseki_ir::AttachMode::Default,
+            anchor_symbol: None,
         }],
         vec![SpawnInstance {
             template_id: 0,
@@ -152,6 +154,8 @@ fn cubic_hermite_baking_aabb_kir_roundtrip_and_budget_enforcement() {
             emissive: 1.0,
             atlas_id: 1,
             asset_symbol: None,
+            attach_mode: kiseki_ir::AttachMode::Default,
+            anchor_symbol: None,
         }],
         vec![SpawnInstance {
             template_id: 0,
@@ -194,6 +198,8 @@ fn spline_birth_sampled_anchor_is_continuous_across_segment_knots() {
             emissive: 1.5,
             atlas_id: 1,
             asset_symbol: None,
+            attach_mode: kiseki_ir::AttachMode::Default,
+            anchor_symbol: None,
         })
         .collect();
 

@@ -92,6 +92,7 @@ fn error_line_zero_based(err: &DslError, source: &str) -> u32 {
         | DslError::UnknownShot { line, .. }
         | DslError::DuplicateShot { line, .. }
         | DslError::UnknownAsset { line, .. }
+        | DslError::UnknownAnchor { line, .. }
         | DslError::UnknownEmitter { line, .. }
         | DslError::DuplicateEmitter { line, .. }
         | DslError::DuplicateSpell { line, .. }
