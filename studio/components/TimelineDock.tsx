@@ -1,0 +1,133 @@
+import { Text, View } from "nsh";
+import { t } from "nsh/i18n";
+import {
+  ChevronDown,
+  Pause,
+  Play,
+  StepBack,
+  StepForward,
+} from "nsh-icon-lucide";
+import {
+  jumpToTime,
+  scrubToTime,
+  stepSimTime,
+  studioSnap,
+  togglePlaying,
+  toggleTimelineDock,
+} from "../store/studioStore";
+import {
+  IconButton,
+  STUDIO_RADIUS,
+  studioTokens,
+  StudioButton,
+  Surface,
+  TimeSlider,
+} from "../ui";
+
+export interface TimelineDockProps {
+  /** Compact mode when the 3D stage is narrow. */
+  compact?: () => boolean;
+}
+
+/** Center-bottom floating deterministic `f64` timeline transport & ReplayLog event jumper. */
+export function TimelineDock(props: TimelineDockProps) {
+  const isCompact = () => props.compact?.() ?? false;
+
+  return (
+    <Surface
+      variant="float"
+      style={{
+        position: "absolute",
+        left: 14,
+        right: 14,
+        bottom: 14,
+        borderRadius: STUDIO_RADIUS.xl,
+        paddingTop: 10,
+        paddingBottom: 10,
+        paddingLeft: 12,
+        paddingRight: 12,
+        gap: 8,
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 6,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <IconButton
+            icon={studioSnap().playing ? Pause : Play}
+            label={studioSnap().playing ? t("timeline.pause") : t("timeline.play")}
+            variant="primary"
+            onPress={togglePlaying}
+          />
+          <IconButton
+            icon={StepBack}
+            label={t("timeline.stepBack")}
+            onPress={() => stepSimTime(-0.2)}
+          />
+          <IconButton
+            icon={StepForward}
+            label={t("timeline.stepForward")}
+            onPress={() => stepSimTime(0.2)}
+          />
+          <Text
+            style={{
+              fontSize: 12,
+              color: studioTokens().text.primary,
+              marginLeft: 4,
+            }}
+          >
+            {() =>
+              `t = ${studioSnap().simTime.toFixed(3)}s / ${studioSnap().duration.toFixed(1)}s`
+            }
+          </Text>
+        </View>
+
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          {() =>
+            studioSnap()
+              .replayMarkers.slice(isCompact() ? -1 : -3)
+              .map((m) => (
+                <StudioButton
+                  label={`${m.kind} @ ${m.t.toFixed(1)}s`}
+                  variant="chip"
+                  size="xs"
+                  onPress={() => jumpToTime(m.t)}
+                />
+              ))
+          }
+          {() =>
+            isCompact() ? null : (
+              <Text style={{ fontSize: 11, color: studioTokens().text.muted }}>
+                {() => t("timeline.deterministic")}
+              </Text>
+            )
+          }
+          <IconButton
+            icon={ChevronDown}
+            label={t("timeline.hide")}
+            onPress={toggleTimelineDock}
+          />
+        </View>
+      </View>
+
+      <TimeSlider
+        value={studioSnap().simTime}
+        max={studioSnap().duration}
+        onChange={scrubToTime}
+      />
+    </Surface>
+  );
+}

@@ -1,0 +1,156 @@
+import { signal, View, windowSize } from "nsh";
+import { KisekiStage } from "kiseki-studio-native";
+import { DmkWorkspacePanel } from "../components/DmkWorkspacePanel";
+import { ExecutionWidget } from "../components/ExecutionWidget";
+import { FileTreePanel } from "../components/FileTreePanel";
+import { SandboxToolbar } from "../components/SandboxToolbar";
+import { SandboxWidget } from "../components/SandboxWidget";
+import { TimelineDock } from "../components/TimelineDock";
+import {
+  editorPanelWidth,
+  fileTreeWidth,
+  isEditorOpen,
+  isExecWidgetVisible,
+  isFileTreeOpen,
+  isPlayerOpen,
+  isSandboxWidgetVisible,
+  isTimelineVisible,
+  setEditorOpen,
+  setEditorPanelWidth,
+  setFileTreeOpen,
+  setFileTreeWidth,
+  setPlayerOpen,
+  studioFrameTick,
+} from "../store/studioStore";
+import { STUDIO_RADIUS, studioTokens, WorkspaceSplit } from "../ui";
+
+const MIN_FILE_TREE_PX = 156;
+const MIN_EDITOR_PX = 240;
+const MIN_PLAYER_PX = 320;
+const SNAP_EPSILON_PX = 4;
+
+/** Encapsulated 3D Danmaku Player pane with responsive overlay HUD layout. */
+function PlayerStagePane() {
+  const stageWidth = signal(720);
+  const isCompactToolbar = () => stageWidth() < 740;
+  const isNarrowStage = () => stageWidth() < 540;
+
+  return (
+    <View
+      onLayout={({ bounds }) => {
+        const w = bounds.size.width;
+        if (Math.abs(w - stageWidth()) > 8) {
+          stageWidth.set(w);
+        }
+      }}
+      style={{
+        flex: 1,
+        borderRadius: STUDIO_RADIUS.lg,
+        overflow: "hidden",
+        backgroundColor: studioTokens().surface.stage,
+      }}
+    >
+      <KisekiStage
+        tick={studioFrameTick()}
+        style={{
+          position: "absolute",
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        }}
+      />
+
+      {/* Responsive Top Overlay Row: toolbar on left, floating widgets on right (stacks cleanly when narrow) */}
+      <View
+        style={{
+          position: "absolute",
+          top: 12,
+          left: 12,
+          right: 12,
+          flexDirection: isNarrowStage() ? "column" : "row",
+          alignItems: isNarrowStage() ? "stretch" : "flex-start",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <SandboxToolbar compact={isCompactToolbar} />
+
+        <View
+          style={{
+            width: isNarrowStage() ? "100%" : isCompactToolbar() ? 220 : 256,
+            gap: 8,
+          }}
+        >
+          {() => (isExecWidgetVisible() ? <ExecutionWidget /> : null)}
+          {() => (isSandboxWidgetVisible() ? <SandboxWidget /> : null)}
+        </View>
+      </View>
+
+      {() =>
+        isTimelineVisible() ? (
+          <TimelineDock compact={isNarrowStage} />
+        ) : null
+      }
+    </View>
+  );
+}
+
+/** Primary 3D Danmaku Workbench page: purely schedules fluid responsive panes via `WorkspaceSplit`. */
+export function StudioPage() {
+  const visibleCount = () =>
+    (isFileTreeOpen() ? 1 : 0) +
+    (isEditorOpen() ? 1 : 0) +
+    (isPlayerOpen() ? 1 : 0);
+
+  const hasRightOfFileTree = () => isEditorOpen() || isPlayerOpen();
+  const isCompactWindow = () => windowSize().width < 960;
+
+  return (
+    <WorkspaceSplit
+      panes={[
+        {
+          id: "file-tree",
+          size: () => (hasRightOfFileTree() ? fileTreeWidth() : null),
+          minSize: MIN_FILE_TREE_PX,
+          maxSize: null,
+          fixed: () => hasRightOfFileTree() && !isCompactWindow(),
+          visible: isFileTreeOpen,
+          canCollapse: () => visibleCount() > 1,
+          collapseThreshold: MIN_FILE_TREE_PX + SNAP_EPSILON_PX,
+          onResize: (size) => {
+            if (hasRightOfFileTree()) setFileTreeWidth(size);
+          },
+          onCollapse: () => setFileTreeOpen(false),
+          content: () => <FileTreePanel />,
+        },
+        {
+          id: "dmk-editor",
+          size: () => (isPlayerOpen() ? editorPanelWidth() : null),
+          minSize: MIN_EDITOR_PX,
+          maxSize: null,
+          // Fluid on window resize so editor + 3D player scale proportionally together!
+          fixed: () => false,
+          visible: isEditorOpen,
+          canCollapse: () => visibleCount() > 1,
+          collapseThreshold: MIN_EDITOR_PX + SNAP_EPSILON_PX,
+          onResize: (size) => {
+            if (isPlayerOpen()) setEditorPanelWidth(size);
+          },
+          onCollapse: () => setEditorOpen(false),
+          content: () => <DmkWorkspacePanel />,
+        },
+        {
+          id: "player-stage",
+          minSize: MIN_PLAYER_PX,
+          maxSize: null,
+          visible: isPlayerOpen,
+          canCollapse: () => visibleCount() > 1,
+          collapseThreshold: MIN_PLAYER_PX + SNAP_EPSILON_PX,
+          onCollapse: () => setPlayerOpen(false),
+          content: () => <PlayerStagePane />,
+        },
+      ]}
+    />
+  );
+}

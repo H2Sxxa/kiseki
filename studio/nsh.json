@@ -1,0 +1,14 @@
+{
+  "name": "Kiseki Studio",
+  "id": "dev.kiseki.studio",
+  "version": "0.1.0",
+  "build": 1,
+  "appearance": "dark",
+  "dependencies": {
+    "kiseki-studio-native": {
+      "path": "ext/kiseki-studio-native"
+    },
+    "nsh-icon": "^0.2.4",
+    "nsh-icon-lucide": "^0.2.4"
+  }
+}
