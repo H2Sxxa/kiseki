@@ -1,0 +1,19 @@
+[workspace]
+members = [
+    "crates/kiseki-core",
+    "crates/kiseki-dsl",
+    "crates/kiseki-ir",
+    "crates/kiseki-render",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = "warn"

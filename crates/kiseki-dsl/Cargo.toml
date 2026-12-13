@@ -1,0 +1,12 @@
+[package]
+name = "kiseki-dsl"
+description = "Declarative .dmk spell card and SDF expression compiler for kiseki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kiseki-ir = { path = "../kiseki-ir" }

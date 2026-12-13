@@ -1,0 +1,12 @@
+[package]
+name = "kiseki-ir"
+description = "Versioned deterministic simulation bytecode for kiseki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = "2"

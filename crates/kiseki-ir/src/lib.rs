@@ -1,0 +1,21 @@
+//! Versioned deterministic simulation bytecode for kiseki.
+//!
+//! This crate defines the self-contained `.kir` program contract consumed by
+//! `kiseki-core`. It has no workspace dependencies and knows nothing about
+//! render extraction or host APIs.
+
+pub mod bytecode;
+pub mod error;
+pub mod math;
+pub mod sdf;
+pub mod trajectory;
+pub mod version;
+
+pub use bytecode::{KIR_MAGIC, validate_magic};
+pub use error::IrError;
+pub use math::{Aabb3, TimeInterval, Vec3};
+pub use sdf::{LipschitzBound, SdfNode, SdfPrimitive, ValidatedSdf};
+pub use trajectory::TrajectoryPrimitive;
+pub use version::{
+    CURRENT_SCHEMA_VERSION, MAX_ANCHOR_DEPTH, ProgramHeader, SchemaVersion, validate_anchor_depth,
+};

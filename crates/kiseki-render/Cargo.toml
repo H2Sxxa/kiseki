@@ -1,0 +1,12 @@
+[package]
+name = "kiseki-render"
+description = "Semantic Render IR, export ABI, and engine facade for kiseki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kiseki-core = { path = "../kiseki-core" }

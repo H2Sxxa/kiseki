@@ -1,0 +1,12 @@
+[package]
+name = "kiseki-core"
+description = "Pure continuous-time simulation and SDF collision kernel for kiseki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kiseki-ir = { path = "../kiseki-ir" }
