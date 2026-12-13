@@ -10,11 +10,11 @@ for `.dmk` files.
    ```powershell
    cargo build -p kiseki-lsp
    ```
-2. Install the VS Code LSP client dependency inside `editors/vscode`:
+2. Install the VS Code LSP client dependency inside `extensions/vscode`:
    ```powershell
-   cd editors/vscode
+   cd extensions/vscode
    npm install
    ```
-3. Load the extension in VS Code (press `F5` from `editors/vscode`, or copy/symlink `editors/vscode` into `~/.vscode/extensions/kiseki-dmk`).
+3. Load the extension in VS Code (press `F5` from `extensions/vscode`, or copy/symlink `extensions/vscode` into `~/.vscode/extensions/kiseki-dmk`).
 
 > Even without Step 2 (`npm install`), syntax highlighting and snippets work immediately.
