@@ -1,0 +1,16 @@
+// Kiseki Programmable World Scenario — Master Spark Arena
+// Paired automatically with `assets/master_spark.dmk` via `// @world master_spark`.
+
+world master_spark {
+    // Mini-Hakkero muzzle origin on the west side of the arena (fires along +X)
+    spawn_origin: (-6.2, 1.8, 0.0)
+
+    // Ceremonial flanking shrine pillars framing the blast corridor
+    solid north_pillar = capsule(1.5, 0.0, -5.2; 1.5, 4.2, -5.2; 0.55)
+    solid south_pillar = capsule(1.5, 0.0, 5.2; 1.5, 4.2, 5.2; 0.55)
+
+    // Dodging target entity weaving across the east half of the arena
+    entity player_0 {
+        arc: (3.2, 1.2, 0.0; 3.8; -65.0; 48.0)
+    }
+}

@@ -5,12 +5,12 @@
 world arena_demo {
     // Optional spell emission origin (fixed coords, birth-sampled entity, or live moving anchor):
     // spawn_origin: (0.0, 1.8, 0.0)
-    // spawn_origin: player_0
+    spawn_origin: player_0
     // anchor: player_0
 
     // Universal analytical SDF colliders (non-voxel!)
-    solid east_pillar = box(3.0, 0.0, -1.2; 3.8, 2.4, 1.2)
-    solid west_dome = sphere(-2.8, 1.2, 0.0; 1.0)
+    // solid east_pillar = box(3.0, 0.0, -1.2; 3.8, 2.4, 1.2)
+    // solid west_dome = sphere(-2.8, 1.2, 0.0; 1.0)
 
     // Analytical f64 orbiting player / homing target entity
     entity player_0 {
@@ -25,10 +25,12 @@ world arena_demo {
     at 2.40 {
         split nearest(player_0) -> aim(player_0, 6.5)
     }
-
+    
     at 3.60 {
         kill radius(player_0, 2.6)
     }
+    
+    
 
     at 5.20 {
         remove north_gate
