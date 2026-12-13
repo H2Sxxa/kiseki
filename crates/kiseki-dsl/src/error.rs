@@ -86,3 +86,36 @@ pub enum DslError {
         line: usize,
     },
 }
+
+impl DslError {
+    /// Returns an optional actionable authoring hint suggesting how to resolve this error.
+    pub fn hint(&self) -> Option<&'static str> {
+        match self {
+            Self::Ir(IrError::UnprovableLipschitzBound { .. }) => Some(
+                "Hint: attach an explicit conservative bound with 'warp(child, bound: L)' or simplify the SDF combinator.",
+            ),
+            Self::BudgetExceeded {
+                resource: "instance",
+                ..
+            } => Some(
+                "Hint: reduce repeat count or wave count, or split the emission across shorter phases.",
+            ),
+            Self::BudgetExceeded {
+                resource: "spline_segment",
+                ..
+            } => Some(
+                "Hint: reduce spline waypoints to stay within the short-horizon baking budget.",
+            ),
+            Self::UnknownShot { .. } => {
+                Some("Hint: declare a matching 'shot <name> { ... }' block before referencing it.")
+            }
+            Self::UnknownEmitter { .. } => Some(
+                "Hint: declare a matching 'emitter <name> { ... }' block before emitting it in a phase.",
+            ),
+            Self::MissingField { .. } => {
+                Some("Hint: every shot requires at least 'trajectory:' and 'sdf:' fields.")
+            }
+            _ => None,
+        }
+    }
+}

@@ -1,0 +1,58 @@
+// Kiseki Goal 03 full-DSL showcase spell card (.dmk)
+// Preview with: cargo run -p kiseki-wgpu -- assets/spell_demo.dmk
+
+shot orbital_petal {
+    trajectory: arc(0.0, 0.0, 0.0; 2.2; 0.0; 110.0; 0.35)
+    sdf: sphere(0.24)
+    lifetime: 6.0
+    color: 0.25, 0.85, 1.0, 1.0
+    emissive: 1.9
+    atlas: 1
+}
+
+shot crimson_spline {
+    trajectory: spline((0.0, 0.0, 0.0), (3.0, 2.2, 0.8), (6.5, 0.4, -0.8), (10.0, 1.8, 0.0); 4.5)
+    sdf: smooth_union(sphere(0.22), capsule(0, 0, 0; 0, 0.45, 0; 0.14), 0.1)
+    lifetime: 4.5
+    color: 1.0, 0.24, 0.38, 1.0
+    emissive: 2.2
+    atlas: 2
+}
+
+shot golden_fan_lance {
+    trajectory: accel(0.0, 0.4, 0.0; 5.0, 1.8, 0.0; 0.0, -1.6, 0.0)
+    sdf: sphere(0.20)
+    lifetime: 5.0
+    color: 1.0, 0.84, 0.26, 1.0
+    emissive: 2.0
+    atlas: 3
+}
+
+emitter orbital_ring {
+    repeat 24 ring(radius: 1.0, phase: 0.0, group: 1, mask: 2) {
+        emit(orbital_petal)
+    }
+}
+
+emitter spline_spiral {
+    repeat 18 spiral(turns: 2.0, radius_start: 0.6, radius_end: 2.4, dt: 0.06, group: 1, mask: 2) {
+        emit(crimson_spline)
+    }
+}
+
+emitter fan_barrage {
+    repeat 9 fan(spread: 110.0, radius: 1.2, phase: -55.0, group: 1, mask: 2) {
+        emit(golden_fan_lance)
+    }
+}
+
+spell kiseki_demo_card {
+    duration: 12.0
+    phase opening {
+        emit orbital_ring(at: 0.0, repeat: 2, every: 1.2, phase_step: 7.5)
+        emit fan_barrage(at: 0.4, repeat: 3, every: 0.8, phase_step: 20.0)
+    }
+    phase spiral_climax {
+        emit spline_spiral(at: 1.5, repeat: 2, every: 1.8, phase_step: 90.0)
+    }
+}

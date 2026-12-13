@@ -34,9 +34,9 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 4: Actionable Diagnostics, LSP Upgrade & Showcase Update (`kiseki-dsl` + `kiseki-lsp` + `kiseki-wgpu`)
-- [ ] Upgrade `DslError` diagnostics with actionable fix suggestions (e.g., explicit `bound: L` for `warp(...)`, budget guidance).
-- [ ] Update `kiseki-lsp` completions, hover (trajectory kind + Lipschitz bound), and go-to-definition for `spell`, `emitter`, `bindings`, `fan`, `spiral`, `arc`, and `spline`.
-- [ ] Add a rich `.dmk` spell demo and verify `kiseki-wgpu` end-to-end showcase compilation and extraction.
-- [ ] **Exit Gate**:
-  - [ ] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
-  - [ ] `compiler_smoke`, `dsl_full_smoke`, `lsp_smoke`, and `e2e_showcase_smoke` all pass.
+- [x] Upgrade `DslError` diagnostics with actionable fix suggestions (e.g., explicit `bound: L` for `warp(...)`, budget guidance).
+- [x] Update `kiseki-lsp` completions, hover (trajectory kind + Lipschitz bound), and go-to-definition for `spell`, `emitter`, `bindings`, `fan`, `spiral`, `arc`, and `spline`.
+- [x] Add a rich `.dmk` spell demo and verify `kiseki-wgpu` end-to-end showcase compilation and extraction.
+- [x] **Exit Gate**:
+  - [x] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
+  - [x] `compiler_smoke`, `dsl_full_smoke`, `lsp_smoke`, and `e2e_showcase_smoke` all pass.

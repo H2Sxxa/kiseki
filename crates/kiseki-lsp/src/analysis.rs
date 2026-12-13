@@ -1,7 +1,7 @@
 //! Stateless `.dmk` analysis helpers powering `kiseki-lsp` diagnostics, completions,
 //! hover info, and go-to-definition.
 
-use kiseki_dsl::ast::{DmkModule, ShotDecl, TrajectoryExpr};
+use kiseki_dsl::ast::{DmkModule, EmitterDecl, ShotDecl, TrajectoryExpr};
 use kiseki_dsl::{DslError, compile_dmk_to_program, lower_and_validate_sdf, parse_dmk};
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, Documentation, Hover,
@@ -20,11 +20,15 @@ pub fn diagnose_dmk(source: &str) -> Vec<Diagnostic> {
                 .nth(line_0 as usize)
                 .map_or(1, |l| l.len() as u32)
                 .max(1);
+            let message = match err.hint() {
+                Some(hint) => format!("{err}\n{hint}"),
+                None => err.to_string(),
+            };
             vec![Diagnostic {
                 range: Range::new(Position::new(line_0, 0), Position::new(line_0, line_len)),
                 severity: Some(DiagnosticSeverity::ERROR),
                 source: Some("kiseki-dsl".to_string()),
-                message: err.to_string(),
+                message,
                 ..Diagnostic::default()
             }]
         }
@@ -56,6 +60,16 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 "static",
                 "static(${1:0}, ${2:0}, ${3:0})",
                 "Stationary point trajectory",
+            ),
+            snippet_item(
+                "arc",
+                "arc(${1:0}, ${2:0}, ${3:0}; ${4:3.0}; ${5:0.0}; ${6:90.0}; ${7:0.0})",
+                "Closed-form circular/helical orbital arc trajectory",
+            ),
+            snippet_item(
+                "spline",
+                "spline((${1:0}, ${2:0}, ${3:0}), (${4:2}, ${5:1.5}, ${6:0}), (${7:4}, ${8:0}, ${9:0}); ${10:2.0})",
+                "Controlled short-horizon C1 cubic Hermite spline chain",
             ),
         ];
     }
@@ -110,6 +124,19 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             .collect();
     }
 
+    // Inside `emit <emitter>` inside a spell phase -> offer declared emitter names
+    if prefix.starts_with("emit ") {
+        return extract_block_names(source, "emitter")
+            .into_iter()
+            .map(|name| CompletionItem {
+                label: name,
+                kind: Some(CompletionItemKind::REFERENCE),
+                detail: Some("Declared emitter".to_string()),
+                ..CompletionItem::default()
+            })
+            .collect();
+    }
+
     match enclosing_block_kind(source, position.line as usize) {
         BlockKind::Shot => vec![
             snippet_item(
@@ -154,9 +181,44 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 "Declare a reusable shot template",
             ),
             snippet_item(
+                "emitter",
+                "emitter ${1:ring_burst} {\n    repeat ${2:24} ring(radius: ${3:1.2}, phase: 0.0) {\n        emit(${4:orb})\n    }\n}",
+                "Declare a reusable timed emission unit",
+            ),
+            snippet_item(
+                "spell",
+                "spell ${1:boss_card} {\n    duration: ${2:12.0}\n    phase ${3:opening} {\n        emit ${4:ring_burst}(at: 0.0, repeat: 4, every: 0.5, phase_step: 7.5)\n    }\n}",
+                "Declare a top-level spell timeline",
+            ),
+            snippet_item(
+                "bindings",
+                "bindings {\n    required asset ${1:bullet_mesh}\n    optional parameter ${2:difficulty} = 1.0\n}",
+                "Declare static resource and parameter contracts",
+            ),
+            snippet_item(
+                "requires",
+                "requires {\n    tag(${1:player})\n}",
+                "Declare required host snapshot entity tags",
+            ),
+            snippet_item(
                 "repeat ring",
-                "repeat ${1:32} ring(radius: ${2:1.2}, t_birth: ${3:0.0}, group: 1, mask: 2) {\n    alt(${4:orb})\n}",
+                "repeat ${1:32} ring(radius: ${2:1.2}, phase: 0.0, t_birth: ${3:0.0}, group: 1, mask: 2) {\n    alt(${4:orb})\n}",
                 "Emit a folded circular ring pattern",
+            ),
+            snippet_item(
+                "repeat fan",
+                "repeat ${1:9} fan(spread: ${2:90.0}, radius: ${3:1.0}, phase: ${4:-45.0}, t_birth: 0.0) {\n    emit(${5:orb})\n}",
+                "Emit an angular fan pattern",
+            ),
+            snippet_item(
+                "repeat spiral",
+                "repeat ${1:32} spiral(turns: ${2:2.0}, radius_start: 0.5, radius_end: 3.0, dt: 0.04, t_birth: 0.0) {\n    emit(${3:orb})\n}",
+                "Emit a time-staggered spiral pattern",
+            ),
+            snippet_item(
+                "repeat point",
+                "repeat 1 point(x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, t_birth: 0.0) {\n    emit(${1:orb})\n}",
+                "Emit a single point shot",
             ),
         ],
     }
@@ -166,43 +228,73 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
 pub fn hover_dmk(source: &str, position: Position) -> Option<Hover> {
     let word = word_at_position(source, position)?;
     let module = parse_dmk(source).ok()?;
-    let shot = find_shot(&module, &word)?;
 
-    let lipschitz_str = match lower_and_validate_sdf(&shot.sdf) {
-        Ok(validated) => format!("`L <= {:.4}` (statically proven)", validated.lipschitz_bound().value()),
-        Err(err) => format!("**invalid** ({err})"),
-    };
-    let traj_kind = match shot.trajectory {
-        TrajectoryExpr::Static { .. } => "Static",
-        TrajectoryExpr::Linear { .. } => "Linear",
-        TrajectoryExpr::ConstantAcceleration { .. } => "ConstantAcceleration",
-        TrajectoryExpr::CircularArc { .. } => "CircularArc",
-        TrajectoryExpr::Spline { .. } => "CubicHermite Spline",
-    };
+    if let Some(shot) = find_shot(&module, &word) {
+        let lipschitz_str = match lower_and_validate_sdf(&shot.sdf) {
+            Ok(validated) => {
+                format!(
+                    "`L <= {:.4}` (statically proven)",
+                    validated.lipschitz_bound().value()
+                )
+            }
+            Err(err) => format!("**invalid** ({err})"),
+        };
+        let traj_kind = match shot.trajectory {
+            TrajectoryExpr::Static { .. } => "Static",
+            TrajectoryExpr::Linear { .. } => "Linear",
+            TrajectoryExpr::ConstantAcceleration { .. } => "ConstantAcceleration",
+            TrajectoryExpr::CircularArc { .. } => "CircularArc",
+            TrajectoryExpr::Spline { .. } => "CubicHermite Spline",
+        };
 
-    let markdown = format!(
-        "### shot `{}`\n\n- **Trajectory**: `{}`\n- **Lipschitz Bound**: {}\n- **Lifetime**: `{:.2}s`\n- **Emissive**: `{:.2}` (atlas `{}`)",
-        shot.name, traj_kind, lipschitz_str, shot.lifetime, shot.emissive, shot.atlas_id
-    );
+        let markdown = format!(
+            "### shot `{}`\n\n- **Trajectory**: `{}`\n- **Lipschitz Bound**: {}\n- **Lifetime**: `{:.2}s`\n- **Emissive**: `{:.2}` (atlas `{}`)",
+            shot.name, traj_kind, lipschitz_str, shot.lifetime, shot.emissive, shot.atlas_id
+        );
 
-    Some(Hover {
-        contents: HoverContents::Markup(MarkupContent {
-            kind: MarkupKind::Markdown,
-            value: markdown,
-        }),
-        range: None,
-    })
+        return Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: markdown,
+            }),
+            range: None,
+        });
+    }
+
+    if let Some(emitter) = find_emitter(&module, &word) {
+        let total_per_wave: u32 = emitter.emissions.iter().map(|e| e.count).sum();
+        let markdown = format!(
+            "### emitter `{}`\n\n- **Patterns**: `{}`\n- **Instances per wave**: `{}`",
+            emitter.name,
+            emitter.emissions.len(),
+            total_per_wave
+        );
+        return Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: markdown,
+            }),
+            range: None,
+        });
+    }
+
+    None
 }
 
-/// Resolves Go-to-Definition for a `shot` identifier at `position`.
+/// Resolves Go-to-Definition for a `shot` or `emitter` identifier at `position`.
 pub fn goto_definition_dmk(source: &str, uri: &Url, position: Position) -> Option<Location> {
     let word = word_at_position(source, position)?;
     let module = parse_dmk(source).ok()?;
-    let shot = find_shot(&module, &word)?;
-    let line_0 = shot.line.saturating_sub(1) as u32;
+    let (decl_line, decl_name) = if let Some(shot) = find_shot(&module, &word) {
+        (shot.line, shot.name.as_str())
+    } else {
+        let emitter = find_emitter(&module, &word)?;
+        (emitter.line, emitter.name.as_str())
+    };
+    let line_0 = decl_line.saturating_sub(1) as u32;
     let line_text = source.lines().nth(line_0 as usize).unwrap_or("");
-    let col_start = line_text.find(&shot.name).unwrap_or(0) as u32;
-    let col_end = col_start + shot.name.len() as u32;
+    let col_start = line_text.find(decl_name).unwrap_or(0) as u32;
+    let col_end = col_start + decl_name.len() as u32;
     Some(Location {
         uri: uri.clone(),
         range: Range::new(Position::new(line_0, col_start), Position::new(line_0, col_end)),
@@ -235,10 +327,15 @@ fn enclosing_block_kind(source: &str, target_line: usize) -> BlockKind {
 }
 
 fn extract_shot_names(source: &str) -> Vec<String> {
+    extract_block_names(source, "shot")
+}
+
+fn extract_block_names(source: &str, keyword: &str) -> Vec<String> {
+    let prefix = format!("{keyword} ");
     let mut names = Vec::new();
     for raw in source.lines() {
         let trimmed = raw.trim();
-        if let Some(rest) = trimmed.strip_prefix("shot ").and_then(|s| s.strip_suffix('{')) {
+        if let Some(rest) = trimmed.strip_prefix(&prefix).and_then(|s| s.strip_suffix('{')) {
             let name = rest.trim();
             if !name.is_empty() && !name.contains(char::is_whitespace) {
                 names.push(name.to_string());
@@ -250,6 +347,10 @@ fn extract_shot_names(source: &str) -> Vec<String> {
 
 fn find_shot<'a>(module: &'a DmkModule, name: &str) -> Option<&'a ShotDecl> {
     module.shots.iter().find(|s| s.name == name)
+}
+
+fn find_emitter<'a>(module: &'a DmkModule, name: &str) -> Option<&'a EmitterDecl> {
+    module.emitters.iter().find(|e| e.name == name)
 }
 
 fn word_at_position(source: &str, position: Position) -> Option<String> {
