@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use kiseki_core::{
     AdvancementConfig, AnalyticSolid, BindingKind, CompositeEnvironmentSnapshot, EnvironmentField,
-    HostBindings, HostEvent, ReplayLog, SimulationWorld, Vec3, WallBarrier,
+    HostBindings, ReplayLog, SimulationWorld, Vec3, WallBarrier,
 };
 use kiseki_dsl::compile_dmk_to_kir;
 use kiseki_ir::CURRENT_SCHEMA_VERSION;
@@ -414,16 +414,7 @@ impl StudioSession {
         self.replay_log
             .events()
             .iter()
-            .map(|ev| {
-                let label = match ev {
-                    HostEvent::KillUnit { .. } => "KillUnit",
-                    HostEvent::SplitUnit { .. } => "SplitUnit",
-                    HostEvent::VoxelBatch { .. } => "VoxelBatch",
-                    HostEvent::SolidBatch { .. } => "SolidBatch",
-                    HostEvent::EntitySnapshot { .. } => "EntitySnapshot",
-                };
-                (ev.timestamp(), label)
-            })
+            .map(|ev| (ev.timestamp(), ev.label()))
             .collect()
     }
 

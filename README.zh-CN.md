@@ -15,7 +15,7 @@ Kiseki 摒弃传统的逐帧运动学积分（`pos += vel * dt`），改用不�
 - **Lipschitz 有界连续 3D SDF 碰撞**：基于 Conservative Advancement 对体素网格与解析 3D 刚体（`box`、`sphere`、`capsule`、`plane`）执行连续扫掠，静态验证 Lipschitz 上界 `L`，并按 `RegionVersion` 局部失效缓存。
 - **声明式 `.dmk` DSL 与版本化 `.kir` 字节码**：支持符号化契约 `import asset` / `import anchor`、单 `shot` 粒度挂载策略（`follow` / `spawn` / `world`）、编译期分布折叠（`ring`、`fan`、`spiral`、`point`）以及确定性触发器（`on wall_hit: reflect`、`on time(t): homing`）。
 - **双层渲染无关提取管道**：内核全程采用世界空间 `f64` 精度，仅在渲染边界转换为相机相对 `f32`——提供 Tier-1 `repr(Rust)` 语义帧 `SemanticRenderFrame` 与 Tier-2 `#[repr(C)] + bytemuck::Pod` 零拷贝导出批 `ExportBatch`。
-- **确定性事件回放**：所有外部宿主输入（`KillUnit`、`SplitUnit`、`VoxelBatch`、`SolidBatch`、`EntitySnapshot`）按时间序写入 `ReplayLog`，在新世界中可逐位无损复现。
+- **确定性事件回放**：外部输入 `HostEvent` 按三个正交域清晰分层——`Unit`（消弹与时间切分变轨）、`Environment`（地形/碰撞体批量补丁）、`Entity`（宿主实体位姿快照），统一按时间序写入 `ReplayLog` 实现逐位无损复现。
 
 ---
 

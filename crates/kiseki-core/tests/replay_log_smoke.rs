@@ -62,15 +62,15 @@ fn replay_log_reproduces_bit_exact_world_and_environment_state() {
 
     // t = 1.0: place a voxel wall at (10, 5, 0).
     log.apply_and_record(
-        HostEvent::VoxelBatch {
-            t: 1.0,
-            deltas: vec![VoxelDelta {
+        HostEvent::voxel_patch(
+            1.0,
+            vec![VoxelDelta {
                 x: 10,
                 y: 5,
                 z: 0,
                 solid: true,
             }],
-        },
+        ),
         &mut live_world,
         &mut live_env,
     )
@@ -78,21 +78,21 @@ fn replay_log_reproduces_bit_exact_world_and_environment_state() {
 
     // t = 1.5: split unit 0 onto a reflected trajectory.
     log.apply_and_record(
-        HostEvent::SplitUnit {
-            t: 1.5,
-            unit: live_units[0],
-            next_trajectory: TrajectoryPrimitive::linear(
+        HostEvent::split_unit(
+            1.5,
+            live_units[0],
+            TrajectoryPrimitive::linear(
                 Vec3::new(6.0, 2.0, 0.0),
                 Vec3::new(-4.0, 1.0, 0.0),
             )
             .expect("split traj"),
-            next_header: Box::new(SegmentHeader {
+            SegmentHeader {
                 bounce_count: 1,
                 trigger_generation: 1,
                 bounding_radius: 0.25,
                 appearance: AppearanceProgram::solid([0.2, 0.9, 1.0, 1.0], 2.0, 2),
-            }),
-        },
+            },
+        ),
         &mut live_world,
         &mut live_env,
     )
@@ -100,10 +100,7 @@ fn replay_log_reproduces_bit_exact_world_and_environment_state() {
 
     // t = 3.0: kill unit 0.
     log.apply_and_record(
-        HostEvent::KillUnit {
-            t: 3.0,
-            unit: live_units[0],
-        },
+        HostEvent::kill_unit(3.0, live_units[0]),
         &mut live_world,
         &mut live_env,
     )
@@ -111,10 +108,7 @@ fn replay_log_reproduces_bit_exact_world_and_environment_state() {
 
     // Out-of-order event must be rejected atomically.
     let err = log
-        .record(HostEvent::KillUnit {
-            t: 2.0,
-            unit: live_units[1],
-        })
+        .record(HostEvent::kill_unit(2.0, live_units[1]))
         .expect_err("must reject non-monotonic event");
     assert!(matches!(
         err,
@@ -263,14 +257,14 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
 
     let mut log = ReplayLog::new();
     log.apply_and_record(
-        HostEvent::EntitySnapshot {
-            t: 0.25,
-            snapshot: EntitySnapshot {
+        HostEvent::entity_snapshot(
+            0.25,
+            EntitySnapshot {
                 tag: "player".to_owned(),
                 position: Vec3::new(0.0, 10.0, 2.0),
                 velocity: Vec3::ZERO,
             },
-        },
+        ),
         &mut live_world,
         &mut env,
     )

@@ -32,7 +32,10 @@ pub use environment::{
 pub use error::CoreError;
 pub use kiseki_ir::{AttachMode, BindingKind, TrajectoryPrimitive, TriggerRule, Vec3};
 pub use math::SimTime;
-pub use replay::{EntitySnapshot, ExternalInputEvent, HostEvent, ReplayEnvironment, ReplayLog};
+pub use replay::{
+    EntitySnapshot, EnvironmentPatch, ExternalInputEvent, HostEvent, HostEventKind,
+    ReplayEnvironment, ReplayLog, UnitEvent,
+};
 pub use simulation::{
     ActiveUnitSample, HostBindings, ProgramHeader, ProgramOrigin, SequentialCursor,
     SimulationWorld, SpawnUnitSpec,

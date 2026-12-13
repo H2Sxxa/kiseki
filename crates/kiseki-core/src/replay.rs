@@ -28,59 +28,120 @@ pub struct EntitySnapshot {
 /// Canonical alias matching `ARCHITECTURE.md` Corollary 7.2 (`ExternalInputEvent` replay log).
 pub type ExternalInputEvent = HostEvent;
 
-/// Discrete, timestamped external host input recorded in a [`ReplayLog`].
+/// Discrete unit lifecycle or Copy-on-Time-Split command inside [`HostEventKind::Unit`].
 #[derive(Clone, Debug, PartialEq)]
-pub enum HostEvent {
+pub enum UnitEvent {
     /// Writes a monotonic kill timestamp (`t_kill`) for `unit`.
-    KillUnit {
-        /// Event timestamp in global simulation seconds.
-        t: SimTime,
+    Kill {
         /// Target unit handle.
         unit: UnitId,
     },
-    /// Performs Copy-on-Time-Split on `unit` at timestamp `t`, appending an immutable segment.
-    SplitUnit {
-        /// Split timestamp in global simulation seconds.
-        t: SimTime,
+    /// Performs Copy-on-Time-Split on `unit`, appending an immutable trajectory segment.
+    Split {
         /// Target unit handle.
         unit: UnitId,
-        /// New closed-form trajectory active from `t`.
+        /// New closed-form trajectory active from the event timestamp.
         next_trajectory: TrajectoryPrimitive,
         /// Event-baked segment metadata and appearance program.
         next_header: Box<SegmentHeader>,
     },
-    /// Applies a batched voxel terrain edit at timestamp `t`, incrementing `world_epoch` once.
-    VoxelBatch {
-        /// Event timestamp in global simulation seconds.
-        t: SimTime,
-        /// Voxel edits applied atomically in this batch.
-        deltas: Vec<VoxelDelta>,
-    },
-    /// Applies a batched analytical solid collider edit at timestamp `t`.
-    SolidBatch {
-        /// Event timestamp in global simulation seconds.
-        t: SimTime,
-        /// Analytical solid insert/update/remove operations applied atomically.
-        ops: Vec<AnalyticSolidOp>,
-    },
-    /// Records an external host entity pose snapshot at timestamp `t` for deterministic triggers.
-    EntitySnapshot {
-        /// Event timestamp in global simulation seconds.
-        t: SimTime,
-        /// Recorded entity pose and velocity.
-        snapshot: EntitySnapshot,
-    },
+}
+
+/// Batched SDF terrain or analytical collider patch inside [`HostEventKind::Environment`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum EnvironmentPatch {
+    /// Voxel terrain edits applied atomically, incrementing `world_epoch` once.
+    Voxels(Vec<VoxelDelta>),
+    /// Analytical 3D solid collider insert/update/remove operations applied atomically.
+    Solids(Vec<AnalyticSolidOp>),
+}
+
+/// Orthogonal domain payload of a timestamped [`HostEvent`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum HostEventKind {
+    /// Unit lifecycle (`Kill`) or trajectory split (`Split`).
+    Unit(UnitEvent),
+    /// Batched SDF terrain or collider patch (`Voxels` / `Solids`).
+    Environment(EnvironmentPatch),
+    /// External host entity pose observation (`EntitySnapshot`).
+    Entity(EntitySnapshot),
+}
+
+/// Discrete, timestamped external host input recorded in a [`ReplayLog`] (Axiom VII / Corollary 7.2).
+///
+/// Events are grouped into three orthogonal domains via [`HostEventKind`]:
+/// `Unit` (lifecycle/splits), `Environment` (terrain/collider patches), and `Entity` (pose snapshots).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostEvent {
+    /// Event timestamp in global simulation seconds (`f64`).
+    pub t: SimTime,
+    /// Structured event payload grouped by domain.
+    pub kind: HostEventKind,
 }
 
 impl HostEvent {
+    /// Creates a unit-kill event at timestamp `t`.
+    pub const fn kill_unit(t: SimTime, unit: UnitId) -> Self {
+        Self {
+            t,
+            kind: HostEventKind::Unit(UnitEvent::Kill { unit }),
+        }
+    }
+
+    /// Creates a Copy-on-Time-Split unit event at timestamp `t`.
+    pub fn split_unit(
+        t: SimTime,
+        unit: UnitId,
+        next_trajectory: TrajectoryPrimitive,
+        next_header: SegmentHeader,
+    ) -> Self {
+        Self {
+            t,
+            kind: HostEventKind::Unit(UnitEvent::Split {
+                unit,
+                next_trajectory,
+                next_header: Box::new(next_header),
+            }),
+        }
+    }
+
+    /// Creates a batched voxel terrain patch event at timestamp `t`.
+    pub const fn voxel_patch(t: SimTime, deltas: Vec<VoxelDelta>) -> Self {
+        Self {
+            t,
+            kind: HostEventKind::Environment(EnvironmentPatch::Voxels(deltas)),
+        }
+    }
+
+    /// Creates a batched analytical solid collider patch event at timestamp `t`.
+    pub const fn solid_patch(t: SimTime, ops: Vec<AnalyticSolidOp>) -> Self {
+        Self {
+            t,
+            kind: HostEventKind::Environment(EnvironmentPatch::Solids(ops)),
+        }
+    }
+
+    /// Creates an external host entity pose snapshot event at timestamp `t`.
+    pub const fn entity_snapshot(t: SimTime, snapshot: EntitySnapshot) -> Self {
+        Self {
+            t,
+            kind: HostEventKind::Entity(snapshot),
+        }
+    }
+
     /// Returns the global simulation timestamp of this event.
     pub const fn timestamp(&self) -> SimTime {
-        match *self {
-            Self::KillUnit { t, .. }
-            | Self::SplitUnit { t, .. }
-            | Self::VoxelBatch { t, .. }
-            | Self::SolidBatch { t, .. }
-            | Self::EntitySnapshot { t, .. } => t,
+        self.t
+    }
+
+    /// Returns a concise human-readable category tag for inspection and UI timelines.
+    pub const fn label(&self) -> &'static str {
+        match &self.kind {
+            HostEventKind::Unit(UnitEvent::Kill { .. }) => "Unit::Kill",
+            HostEventKind::Unit(UnitEvent::Split { .. }) => "Unit::Split",
+            HostEventKind::Environment(EnvironmentPatch::Voxels(_)) => "Env::Voxels",
+            HostEventKind::Environment(EnvironmentPatch::Solids(_)) => "Env::Solids",
+            HostEventKind::Entity(_) => "Entity::Snapshot",
         }
     }
 }
@@ -226,27 +287,25 @@ fn apply_event<E: ReplayEnvironment>(
     world: &mut SimulationWorld,
     env: &mut E,
 ) -> Result<(), CoreError> {
-    match event {
-        HostEvent::KillUnit { t, unit } => world.kill_unit(*unit, *t),
-        HostEvent::SplitUnit {
-            t,
+    let t = event.t;
+    match &event.kind {
+        HostEventKind::Unit(UnitEvent::Kill { unit }) => world.kill_unit(*unit, t),
+        HostEventKind::Unit(UnitEvent::Split {
             unit,
             next_trajectory,
             next_header,
-        } => {
-            world.split_unit(*unit, *t, *next_trajectory, **next_header)?;
+        }) => {
+            world.split_unit(*unit, t, *next_trajectory, **next_header)?;
             Ok(())
         }
-        HostEvent::VoxelBatch { deltas, .. } => {
+        HostEventKind::Environment(EnvironmentPatch::Voxels(deltas)) => {
             env.apply_replay_voxels(deltas);
             Ok(())
         }
-        HostEvent::SolidBatch { ops, .. } => {
+        HostEventKind::Environment(EnvironmentPatch::Solids(ops)) => {
             env.apply_replay_solids(ops);
             Ok(())
         }
-        HostEvent::EntitySnapshot { t, snapshot } => {
-            world.record_entity_snapshot(*t, snapshot.clone())
-        }
+        HostEventKind::Entity(snapshot) => world.record_entity_snapshot(t, snapshot.clone()),
     }
 }

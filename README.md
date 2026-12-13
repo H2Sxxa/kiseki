@@ -15,7 +15,7 @@ Kiseki replaces traditional per-tick kinematic integration (`pos += vel * dt`) w
 - **Lipschitz-Bounded Continuous 3D SDF Collision**: Conservative Advancement sweeps against voxel grids and analytical 3D solids (`box`, `sphere`, `capsule`, `plane`) with statically verified Lipschitz bounds (`L`) and localized `RegionVersion` cache invalidation.
 - **Declarative `.dmk` DSL & Versioned `.kir` Bytecode**: Author spell cards with symbolic `import asset` / `import anchor` contracts, per-shot attachment modes (`follow` / `spawn` / `world`), compile-time pattern folding (`ring`, `fan`, `spiral`, `point`), and deterministic triggers (`on wall_hit: reflect`, `on time(t): homing`).
 - **Two-Tier Render-Agnostic Extraction**: World-space `f64` simulation converts to camera-relative `f32` only at the render boundary — yielding either Tier-1 `repr(Rust)` `SemanticRenderFrame` or Tier-2 `#[repr(C)] + bytemuck::Pod` `ExportBatch` for zero-copy GPU upload.
-- **Deterministic Replay**: External host events (`KillUnit`, `SplitUnit`, `VoxelBatch`, `SolidBatch`, `EntitySnapshot`) are recorded chronologically in `ReplayLog` for bit-identical replay.
+- **Deterministic Replay**: Chronological `HostEvent`s are cleanly organized into three orthogonal domains — `Unit` (lifecycle kills & Copy-on-Time-Split), `Environment` (batched terrain/collider patches), and `Entity` (host pose snapshots) — and replayed bit-identically through `ReplayLog`.
 
 ---
 

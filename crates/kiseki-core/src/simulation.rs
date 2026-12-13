@@ -1135,12 +1135,7 @@ impl SimulationWorld {
                 break;
             };
             replay.apply_and_record(
-                HostEvent::SplitUnit {
-                    t: t_ev,
-                    unit,
-                    next_trajectory: next_traj,
-                    next_header: Box::new(next_header),
-                },
+                HostEvent::split_unit(t_ev, unit, next_traj, next_header),
                 self,
                 env,
             )?;

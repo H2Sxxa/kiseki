@@ -548,7 +548,7 @@ impl CompiledWorld {
                         id: solid_id_from_name(name),
                         solid: *solid,
                     }];
-                    let host_ev = HostEvent::SolidBatch { t, ops };
+                    let host_ev = HostEvent::solid_patch(t, ops);
                     if replay.record(host_ev).is_ok() {
                         let _ = replay.replay_up_to(&mut sim_clone, &mut env, t);
                     }
@@ -557,14 +557,14 @@ impl CompiledWorld {
                     let ops = vec![AnalyticSolidOp::Remove {
                         id: solid_id_from_name(name),
                     }];
-                    let host_ev = HostEvent::SolidBatch { t, ops };
+                    let host_ev = HostEvent::solid_patch(t, ops);
                     if replay.record(host_ev).is_ok() {
                         let _ = replay.replay_up_to(&mut sim_clone, &mut env, t);
                     }
                 }
                 WorldAction::VoxelBox { min, max, solid } => {
                     let deltas = expand_box_deltas(*min, *max, *solid);
-                    let host_ev = HostEvent::VoxelBatch { t, deltas };
+                    let host_ev = HostEvent::voxel_patch(t, deltas);
                     if replay.record(host_ev).is_ok() {
                         let _ = replay.replay_up_to(&mut sim_clone, &mut env, t);
                     }
@@ -589,32 +589,20 @@ impl CompiledWorld {
                         };
                         next_header.trigger_generation =
                             next_header.trigger_generation.saturating_add(1);
-                        let host_ev = HostEvent::SplitUnit {
-                            t,
-                            unit,
-                            next_header: Box::new(next_header),
-                            next_trajectory: TrajectoryPrimitive::Linear {
-                                origin: pos,
-                                velocity: vel,
-                            },
+                        let next_traj = TrajectoryPrimitive::Linear {
+                            origin: pos,
+                            velocity: vel,
                         };
+                        let host_ev = HostEvent::split_unit(t, unit, next_traj, next_header);
                         if replay.record(host_ev).is_ok() {
-                            let _ = sim_clone.split_unit(
-                                unit,
-                                t,
-                                TrajectoryPrimitive::Linear {
-                                    origin: pos,
-                                    velocity: vel,
-                                },
-                                next_header,
-                            );
+                            let _ = sim_clone.split_unit(unit, t, next_traj, next_header);
                         }
                     }
                 }
                 WorldAction::KillNearest { entity } => {
                     let center = self.entity_pose(entity, t);
                     if let Some((unit, _, _)) = pick_nearest_unit(&sim_clone, t, center) {
-                        let host_ev = HostEvent::KillUnit { t, unit };
+                        let host_ev = HostEvent::kill_unit(t, unit);
                         if replay.record(host_ev).is_ok() {
                             let _ = sim_clone.kill_unit(unit, t);
                         }
@@ -633,7 +621,7 @@ impl CompiledWorld {
                         }
                     });
                     for unit in to_kill {
-                        let host_ev = HostEvent::KillUnit { t, unit };
+                        let host_ev = HostEvent::kill_unit(t, unit);
                         if replay.record(host_ev).is_ok() {
                             let _ = sim_clone.kill_unit(unit, t);
                         }
