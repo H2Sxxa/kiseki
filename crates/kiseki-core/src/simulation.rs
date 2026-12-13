@@ -13,8 +13,8 @@ use crate::appearance::{AppearanceProgram, AppearanceState, eval_appearance};
 use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::storage::{
-    AnchorId, AnchorTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId, SegmentPool,
-    SegmentRecord, UnitId, UnitTable,
+    AnchorId, AnchorTable, AppearanceTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId,
+    SegmentPool, SegmentRecord, UnitId, UnitTable,
 };
 
 /// Parameters required to spawn a new analytical simulation unit.
@@ -128,6 +128,7 @@ pub struct SimulationWorld {
     units: UnitTable,
     segments: SegmentPool,
     anchors: AnchorTable,
+    appearances: AppearanceTable,
     cold: ColdSideTable,
 }
 
@@ -150,6 +151,11 @@ impl SimulationWorld {
     /// Returns read-only access to the anchor table.
     pub fn anchors(&self) -> &AnchorTable {
         &self.anchors
+    }
+
+    /// Returns read-only access to the deduplicated appearance program table.
+    pub fn appearances(&self) -> &AppearanceTable {
+        &self.appearances
     }
 
     /// Returns read-only access to the isolated cold side-table.
@@ -185,6 +191,7 @@ impl SimulationWorld {
             let _depth = self.anchors.depth(anchor_id)?;
         }
 
+        let _appearance_id = self.appearances.intern(spec.header.appearance);
         let seg_id = self.segments.push(SegmentRecord {
             t_start: spec.t_birth,
             t_end: spec.t_raw_death,
@@ -255,6 +262,7 @@ impl SimulationWorld {
             });
         }
 
+        let _appearance_id = self.appearances.intern(next_header.appearance);
         // Copy-on-Time-Split: never mutate existing SegmentPool entries in place.
         let mut updated = existing;
         let last_idx = updated.len() - 1;

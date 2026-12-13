@@ -13,7 +13,7 @@ pub mod simulation;
 pub mod spatial;
 pub mod storage;
 
-pub use appearance::{AppearanceProgram, AppearanceState, eval_appearance};
+pub use appearance::{AppearanceProgram, AppearanceState, eval_appearance, eval_appearance_program};
 pub use collision::{
     AdvancementConfig, ContactHit, PairContact, WallBarrier, WallHitCacheEntry,
     resolve_pair_interactions, sweep_environment,
@@ -31,6 +31,6 @@ pub use simulation::{
 };
 pub use spatial::{CellCoord, SlidingSpatialHash, SpatialIndexEntry, SpatialQueryScratch};
 pub use storage::{
-    AnchorId, AnchorRecord, AnchorTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId,
-    SegmentPool, SegmentRecord, UnitId, UnitTable,
+    AnchorId, AnchorRecord, AnchorTable, AppearanceId, AppearanceTable, ColdPayload,
+    ColdSideTable, SegmentHeader, SegmentId, SegmentPool, SegmentRecord, UnitId, UnitTable,
 };

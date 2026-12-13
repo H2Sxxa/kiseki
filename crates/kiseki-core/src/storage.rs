@@ -1,5 +1,7 @@
 //! SoA hot control tables, append-only segment pool, anchor table, and cold side-tables.
 
+use std::collections::HashMap;
+
 use kiseki_ir::{TrajectoryPrimitive, Vec3, validate_anchor_depth};
 
 use crate::appearance::AppearanceProgram;
@@ -17,6 +19,83 @@ pub struct SegmentId(pub u32);
 /// Opaque handle identifying an immutable transform anchor in [`AnchorTable`].
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct AnchorId(pub u32);
+
+/// Opaque handle identifying a deduplicated [`AppearanceProgram`] in [`AppearanceTable`].
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct AppearanceId(pub u32);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct AppearanceKey {
+    base_color: [u32; 4],
+    color_rate: [u32; 4],
+    base_emissive: u32,
+    emissive_per_bounce: u32,
+    dissolve_start: u64,
+    dissolve_duration: u64,
+    atlas_id: u32,
+    base_params: [u32; 4],
+}
+
+impl From<&AppearanceProgram> for AppearanceKey {
+    fn from(p: &AppearanceProgram) -> Self {
+        Self {
+            base_color: p.base_color.map(f32::to_bits),
+            color_rate: p.color_rate.map(f32::to_bits),
+            base_emissive: p.base_emissive.to_bits(),
+            emissive_per_bounce: p.emissive_per_bounce.to_bits(),
+            dissolve_start: p.dissolve_start.to_bits(),
+            dissolve_duration: p.dissolve_duration.to_bits(),
+            atlas_id: p.atlas_id,
+            base_params: p.base_params.map(f32::to_bits),
+        }
+    }
+}
+
+/// Append-only deduplicated table of immutable [`AppearanceProgram`] descriptors.
+///
+/// Separates material programs from hot kinematic columns so position evaluation
+/// and frustum culling never load 80-byte appearance structs into L1/L2 cache.
+#[derive(Clone, Debug, Default)]
+pub struct AppearanceTable {
+    programs: Vec<AppearanceProgram>,
+    index: HashMap<AppearanceKey, AppearanceId>,
+}
+
+impl AppearanceTable {
+    /// Creates an empty appearance table.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Interns `program` in amortized `O(1)` time, returning an existing [`AppearanceId`]
+    /// if a bit-identical program was already registered.
+    pub fn intern(&mut self, program: AppearanceProgram) -> AppearanceId {
+        let key = AppearanceKey::from(&program);
+        if let Some(&id) = self.index.get(&key) {
+            return id;
+        }
+        let id = AppearanceId(self.programs.len() as u32);
+        self.programs.push(program);
+        self.index.insert(key, id);
+        id
+    }
+
+    /// Returns the immutable [`AppearanceProgram`] for `id`.
+    #[inline]
+    pub fn get(&self, id: AppearanceId) -> Option<&AppearanceProgram> {
+        self.programs.get(id.0 as usize)
+    }
+
+    /// Returns the number of unique appearance programs stored.
+    pub fn len(&self) -> usize {
+        self.programs.len()
+    }
+
+    /// Returns `true` if no appearance programs have been registered.
+    pub fn is_empty(&self) -> bool {
+        self.programs.is_empty()
+    }
+}
 
 /// Immutable event-baked metadata stored alongside each trajectory segment.
 ///

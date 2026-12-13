@@ -60,14 +60,16 @@ impl AppearanceProgram {
     }
 }
 
-/// Pure `O(1)` appearance evaluation bound to a located segment and its local elapsed time `dt`.
-///
-/// Uses only immutable segment data and event-baked counters (`bounce_count`,
-/// `trigger_generation`) in `segment.header`—never walks event history.
-pub fn eval_appearance(segment: &SegmentRecord, dt: SimTime) -> AppearanceState {
+/// Pure `O(1)` appearance evaluation from a deduplicated [`AppearanceProgram`],
+/// event-baked segment counters, and local elapsed time `dt`.
+pub fn eval_appearance_program(
+    prog: &AppearanceProgram,
+    bounce_count: u32,
+    trigger_generation: u32,
+    dt: SimTime,
+) -> AppearanceState {
     let clamped_dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
     let dt_f32 = clamped_dt as f32;
-    let prog = &segment.header.appearance;
 
     let color_rgba = [
         (prog.base_color[0] + prog.color_rate[0] * dt_f32).clamp(0.0, 1.0),
@@ -76,7 +78,7 @@ pub fn eval_appearance(segment: &SegmentRecord, dt: SimTime) -> AppearanceState 
         (prog.base_color[3] + prog.color_rate[3] * dt_f32).clamp(0.0, 1.0),
     ];
 
-    let bounces = segment.header.bounce_count as f32;
+    let bounces = bounce_count as f32;
     let emissive = (prog.base_emissive + prog.emissive_per_bounce * bounces).max(0.0);
 
     let dissolve = if prog.dissolve_duration > 0.0 && clamped_dt > prog.dissolve_start {
@@ -86,8 +88,8 @@ pub fn eval_appearance(segment: &SegmentRecord, dt: SimTime) -> AppearanceState 
     };
 
     let mut params = prog.base_params;
-    params[0] = segment.header.bounce_count as f32;
-    params[1] = segment.header.trigger_generation as f32;
+    params[0] = bounce_count as f32;
+    params[1] = trigger_generation as f32;
 
     AppearanceState {
         color_rgba,
@@ -96,4 +98,17 @@ pub fn eval_appearance(segment: &SegmentRecord, dt: SimTime) -> AppearanceState 
         atlas_id: prog.atlas_id,
         params,
     }
+}
+
+/// Pure `O(1)` appearance evaluation bound to a located segment and its local elapsed time `dt`.
+///
+/// Uses only immutable segment data and event-baked counters (`bounce_count`,
+/// `trigger_generation`) in `segment.header`—never walks event history.
+pub fn eval_appearance(segment: &SegmentRecord, dt: SimTime) -> AppearanceState {
+    eval_appearance_program(
+        &segment.header.appearance,
+        segment.header.bounce_count,
+        segment.header.trigger_generation,
+        dt,
+    )
 }
