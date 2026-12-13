@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use kiseki_lsp::{complete_dmk, diagnose_dmk, goto_definition_dmk, hover_dmk};
+use kiseki_lsp::{
+    complete_dmk, complete_world, diagnose_dmk, diagnose_world, goto_definition_dmk, hover_dmk,
+    hover_world,
+};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
@@ -28,7 +31,11 @@ impl KisekiLspBackend {
     }
 
     async fn publish_for(&self, uri: Url, text: &str) {
-        let diagnostics = diagnose_dmk(text);
+        let diagnostics = if uri.path().ends_with(".world") {
+            diagnose_world(text)
+        } else {
+            diagnose_dmk(text)
+        };
         self.client.publish_diagnostics(uri, diagnostics, None).await;
     }
 
@@ -110,7 +117,11 @@ impl LanguageServer for KisekiLspBackend {
         let Some(text) = self.get_doc(uri) else {
             return Ok(None);
         };
-        let items = complete_dmk(&text, pos);
+        let items = if uri.path().ends_with(".world") {
+            complete_world(&text, pos)
+        } else {
+            complete_dmk(&text, pos)
+        };
         Ok(Some(CompletionResponse::Array(items)))
     }
 
@@ -120,7 +131,11 @@ impl LanguageServer for KisekiLspBackend {
         let Some(text) = self.get_doc(uri) else {
             return Ok(None);
         };
-        Ok(hover_dmk(&text, pos))
+        if uri.path().ends_with(".world") {
+            Ok(hover_world(&text, pos))
+        } else {
+            Ok(hover_dmk(&text, pos))
+        }
     }
 
     async fn goto_definition(
