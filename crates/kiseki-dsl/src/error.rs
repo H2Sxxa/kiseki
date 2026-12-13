@@ -45,4 +45,44 @@ pub enum DslError {
         /// Missing field name.
         field: &'static str,
     },
+
+    /// Reference to an undeclared `emitter` name inside a `spell` phase.
+    #[error("unknown emitter '{name}' referenced at line {line}")]
+    UnknownEmitter {
+        /// Undeclared emitter identifier.
+        name: String,
+        /// 1-based line number of the reference.
+        line: usize,
+    },
+
+    /// Duplicate `emitter` declaration.
+    #[error("duplicate emitter '{name}' at line {line}")]
+    DuplicateEmitter {
+        /// Duplicate emitter identifier.
+        name: String,
+        /// 1-based line number of the redeclaration.
+        line: usize,
+    },
+
+    /// Duplicate `spell` declaration.
+    #[error("duplicate spell '{name}' at line {line}")]
+    DuplicateSpell {
+        /// Duplicate spell identifier.
+        name: String,
+        /// 1-based line number of the redeclaration.
+        line: usize,
+    },
+
+    /// Compile-time resource budget exceeded (prevents pattern or spline explosion).
+    #[error("compile-time {resource} budget exceeded at line {line}: {actual} > max {limit}")]
+    BudgetExceeded {
+        /// Budget category name (e.g. `"instance"` or `"spline_segment"`).
+        resource: &'static str,
+        /// Actual requested count.
+        actual: usize,
+        /// Enforced compile-time maximum.
+        limit: usize,
+        /// 1-based line number triggering the overflow.
+        line: usize,
+    },
 }

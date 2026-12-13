@@ -176,6 +176,8 @@ pub fn hover_dmk(source: &str, position: Position) -> Option<Hover> {
         TrajectoryExpr::Static { .. } => "Static",
         TrajectoryExpr::Linear { .. } => "Linear",
         TrajectoryExpr::ConstantAcceleration { .. } => "ConstantAcceleration",
+        TrajectoryExpr::CircularArc { .. } => "CircularArc",
+        TrajectoryExpr::Spline { .. } => "CubicHermite Spline",
     };
 
     let markdown = format!(
@@ -279,7 +281,11 @@ fn error_line_zero_based(err: &DslError, source: &str) -> u32 {
     match err {
         DslError::Parse { line, .. }
         | DslError::UnknownShot { line, .. }
-        | DslError::DuplicateShot { line, .. } => line.saturating_sub(1) as u32,
+        | DslError::DuplicateShot { line, .. }
+        | DslError::UnknownEmitter { line, .. }
+        | DslError::DuplicateEmitter { line, .. }
+        | DslError::DuplicateSpell { line, .. }
+        | DslError::BudgetExceeded { line, .. } => line.saturating_sub(1) as u32,
         DslError::MissingField { shot, .. } => find_shot_line(source, shot).unwrap_or(0),
         DslError::Ir(_) => {
             // Anchor IR/Lipschitz failures on the first `sdf:` line when possible.

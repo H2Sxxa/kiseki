@@ -1,0 +1,114 @@
+//! Smoke tests for full `.dmk` authoring hierarchy (`spell`, `emitter`, `shot`),
+//! multi-pattern lowering (`point`, `ring`, `fan`, `spiral`), `arc` and `spline` curves,
+//! and compile-time resource budget enforcement.
+
+use kiseki_dsl::{DslError, MAX_COMPILED_INSTANCES, compile_dmk_to_kir, compile_dmk_to_program};
+use kiseki_ir::{CURRENT_SCHEMA_VERSION, KirProgram, TrajectoryPrimitive};
+
+#[test]
+fn spell_emitter_multi_pattern_and_arc_spline_lowering() {
+    let src = r#"
+        shot orbit_orb {
+            trajectory: arc(0.0, 1.0, 0.0; 2.5; 0.0; 120.0; 0.4)
+            sdf: sphere(0.2)
+            lifetime: 6.0
+            color: 0.2, 0.9, 1.0, 1.0
+            emissive: 1.5
+            atlas: 1
+        }
+
+        shot spline_dart {
+            trajectory: spline((0.0, 0.0, 0.0), (2.0, 1.5, 0.0), (4.0, 0.0, 1.0); 2.0)
+            sdf: sphere(0.15)
+            color: 1.0, 0.4, 0.2, 1.0
+            emissive: 1.8
+            atlas: 2
+        }
+
+        emitter fan_burst {
+            repeat 5 fan(spread: 60.0, radius: 1.0, phase: -30.0) {
+                emit(orbit_orb)
+            }
+        }
+
+        emitter spiral_stream {
+            repeat 8 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.5, dt: 0.1) {
+                emit(spline_dart)
+            }
+        }
+
+        emitter single_sniper {
+            repeat 1 point(x: 0.0, y: 2.0, z: 0.0, yaw: 90.0) {
+                emit(orbit_orb)
+            }
+        }
+
+        spell boss_card {
+            duration: 12.0
+            phase opening {
+                emit fan_burst(at: 0.0, repeat: 2, every: 0.5, phase_step: 15.0)
+                emit single_sniper(at: 0.25)
+            }
+            phase climax {
+                emit spiral_stream(at: 1.0)
+            }
+        }
+    "#;
+
+    let program = compile_dmk_to_program(src).expect("compile full spell");
+
+    // Isomorphic template folding:
+    // 1 CircularArc template (orbit_orb) + 2 CubicHermite segments (spline_dart) = 3 shared templates!
+    assert_eq!(program.templates.len(), 3);
+    assert!(matches!(
+        program.templates[0].trajectory,
+        TrajectoryPrimitive::CircularArc { .. }
+    ));
+    assert!(matches!(
+        program.templates[1].trajectory,
+        TrajectoryPrimitive::CubicHermite { .. }
+    ));
+    assert!(matches!(
+        program.templates[2].trajectory,
+        TrajectoryPrimitive::CubicHermite { .. }
+    ));
+
+    // Spawns:
+    // fan_burst: 5 * 2 waves = 10
+    // single_sniper: 1
+    // spiral_stream: 8 instances * 2 spline segments = 16
+    // Total = 27 spawns.
+    assert_eq!(program.spawns.len(), 27);
+
+    // Binary .kir round-trip must be bit-identical.
+    let bytes = compile_dmk_to_kir(src).expect("compile to kir");
+    let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode kir");
+    assert_eq!(decoded, program);
+}
+
+#[test]
+fn compile_time_instance_budget_rejects_pattern_explosion() {
+    let overflow_count = (MAX_COMPILED_INSTANCES as u32) + 1;
+    let src = format!(
+        r#"
+        shot tiny {{
+            trajectory: static(0.0, 0.0, 0.0)
+            sdf: sphere(0.1)
+        }}
+
+        repeat {overflow_count} ring(radius: 1.0) {{
+            emit(tiny)
+        }}
+        "#
+    );
+
+    let err = compile_dmk_to_program(&src).expect_err("must reject instance explosion");
+    assert!(matches!(
+        err,
+        DslError::BudgetExceeded {
+            resource: "instance",
+            limit,
+            ..
+        } if limit == MAX_COMPILED_INSTANCES
+    ));
+}

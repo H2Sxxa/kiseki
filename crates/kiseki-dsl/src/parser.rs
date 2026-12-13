@@ -1,8 +1,12 @@
-//! Minimal line-structured parser for `.dmk` shot and `repeat ring` declarations.
+//! Line-structured parser for `.dmk` spells, emitters, shots, multi-pattern emissions,
+//! analytical curves, splines, and SDF expressions.
 
 use kiseki_ir::Vec3;
 
-use crate::ast::{DmkModule, RepeatRingDecl, SdfExpr, ShotDecl, TrajectoryExpr};
+use crate::ast::{
+    DmkModule, EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SdfExpr, ShotDecl,
+    SpawnPattern, SpellDecl, TrajectoryExpr,
+};
 use crate::error::DslError;
 
 /// Parses a `.dmk` source string into a [`DmkModule`] AST.
@@ -15,6 +19,8 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
 
     let mut idx = 0;
     let mut shots = Vec::new();
+    let mut emitters = Vec::new();
+    let mut spells = Vec::new();
     let mut emissions = Vec::new();
 
     while idx < lines.len() {
@@ -26,6 +32,14 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
         if text.starts_with("shot ") {
             let (shot, next_idx) = parse_shot_block(&lines, idx)?;
             shots.push(shot);
+            idx = next_idx;
+        } else if text.starts_with("emitter ") {
+            let (emitter, next_idx) = parse_emitter_block(&lines, idx)?;
+            emitters.push(emitter);
+            idx = next_idx;
+        } else if text.starts_with("spell ") {
+            let (spell, next_idx) = parse_spell_block(&lines, idx)?;
+            spells.push(spell);
             idx = next_idx;
         } else if text.starts_with("repeat ") {
             let (repeat, next_idx) = parse_repeat_block(&lines, idx)?;
@@ -39,7 +53,12 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
         }
     }
 
-    Ok(DmkModule { shots, emissions })
+    Ok(DmkModule {
+        shots,
+        emitters,
+        spells,
+        emissions,
+    })
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -49,23 +68,35 @@ fn strip_comment(line: &str) -> &str {
     }
 }
 
-fn parse_shot_block(lines: &[(usize, &str)], start_idx: usize) -> Result<(ShotDecl, usize), DslError> {
-    let (header_line, header) = lines[start_idx];
+fn parse_named_block_header<'a>(
+    header: &'a str,
+    keyword: &str,
+    line: usize,
+) -> Result<&'a str, DslError> {
+    let prefix = format!("{keyword} ");
     let rest = header
-        .strip_prefix("shot ")
+        .strip_prefix(&prefix)
         .and_then(|s| s.strip_suffix('{'))
         .map(str::trim)
         .ok_or_else(|| DslError::Parse {
-            line: header_line,
-            message: "expected 'shot <name> {'".to_string(),
+            line,
+            message: format!("expected '{keyword} <name> {{'"),
         })?;
     if rest.is_empty() || rest.contains(char::is_whitespace) {
         return Err(DslError::Parse {
-            line: header_line,
-            message: format!("invalid shot identifier '{rest}'"),
+            line,
+            message: format!("invalid {keyword} identifier '{rest}'"),
         });
     }
-    let name = rest.to_string();
+    Ok(rest)
+}
+
+fn parse_shot_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(ShotDecl, usize), DslError> {
+    let (header_line, header) = lines[start_idx];
+    let name = parse_named_block_header(header, "shot", header_line)?.to_string();
 
     let mut trajectory: Option<TrajectoryExpr> = None;
     let mut sdf: Option<SdfExpr> = None;
@@ -142,10 +173,235 @@ fn parse_shot_block(lines: &[(usize, &str)], start_idx: usize) -> Result<(ShotDe
     ))
 }
 
+fn parse_emitter_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(EmitterDecl, usize), DslError> {
+    let (header_line, header) = lines[start_idx];
+    let name = parse_named_block_header(header, "emitter", header_line)?.to_string();
+
+    let mut emissions = Vec::new();
+    let mut idx = start_idx + 1;
+    let mut closed = false;
+    while idx < lines.len() {
+        let (line_no, text) = lines[idx];
+        if text.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if text == "}" {
+            closed = true;
+            idx += 1;
+            break;
+        }
+        if text.starts_with("repeat ") {
+            let (emission, next_idx) = parse_repeat_block(lines, idx)?;
+            emissions.push(emission);
+            idx = next_idx;
+        } else {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "expected 'repeat <count> <pattern>(...) {{' inside emitter '{name}', found '{text}'"
+                ),
+            });
+        }
+    }
+
+    if !closed {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!("unclosed emitter block '{name}'"),
+        });
+    }
+
+    Ok((
+        EmitterDecl {
+            name,
+            line: header_line,
+            emissions,
+        },
+        idx,
+    ))
+}
+
+fn parse_spell_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(SpellDecl, usize), DslError> {
+    let (header_line, header) = lines[start_idx];
+    let name = parse_named_block_header(header, "spell", header_line)?.to_string();
+
+    let mut duration = 10.0;
+    let mut phases = Vec::new();
+    let mut idx = start_idx + 1;
+    let mut closed = false;
+
+    while idx < lines.len() {
+        let (line_no, text) = lines[idx];
+        if text.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if text == "}" {
+            closed = true;
+            idx += 1;
+            break;
+        }
+        if text.starts_with("phase ") {
+            let (phase, next_idx) = parse_phase_block(lines, idx)?;
+            phases.push(phase);
+            idx = next_idx;
+        } else if let Some((k, v)) = text.split_once(':') {
+            match k.trim() {
+                "duration" => {
+                    duration = parse_f64(v.trim(), line_no)?;
+                    idx += 1;
+                }
+                other => {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!("unknown spell field '{other}'"),
+                    });
+                }
+            }
+        } else {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("unexpected statement inside spell '{name}': '{text}'"),
+            });
+        }
+    }
+
+    if !closed {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!("unclosed spell block '{name}'"),
+        });
+    }
+
+    Ok((
+        SpellDecl {
+            name,
+            line: header_line,
+            duration,
+            phases,
+        },
+        idx,
+    ))
+}
+
+fn parse_phase_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(PhaseDecl, usize), DslError> {
+    let (header_line, header) = lines[start_idx];
+    let name = parse_named_block_header(header, "phase", header_line)?.to_string();
+
+    let mut emits = Vec::new();
+    let mut idx = start_idx + 1;
+    let mut closed = false;
+
+    while idx < lines.len() {
+        let (line_no, text) = lines[idx];
+        idx += 1;
+        if text.is_empty() {
+            continue;
+        }
+        if text == "}" {
+            closed = true;
+            break;
+        }
+        if let Some(rest) = text.strip_prefix("emit ") {
+            emits.push(parse_phase_emit(rest.trim(), line_no)?);
+        } else {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("expected 'emit <emitter>(...)' inside phase '{name}', found '{text}'"),
+            });
+        }
+    }
+
+    if !closed {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!("unclosed phase block '{name}'"),
+        });
+    }
+
+    Ok((
+        PhaseDecl {
+            name,
+            line: header_line,
+            emits,
+        },
+        idx,
+    ))
+}
+
+fn parse_phase_emit(text: &str, line: usize) -> Result<PhaseEmitDecl, DslError> {
+    let mut t_start = 0.0;
+    let mut repeat_count = 1u32;
+    let mut every = 0.0;
+    let mut phase_step_deg = 0.0;
+
+    let emitter = if let Some((name, rest)) = text.split_once('(') {
+        let args = rest.strip_suffix(')').ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("missing closing ')' in phase emit '{text}'"),
+        })?;
+        if !args.trim().is_empty() {
+            for arg in split_top_level(args, ',') {
+                let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
+                    line,
+                    message: format!("expected 'key: value' in emit args, found '{arg}'"),
+                })?;
+                match k.trim() {
+                    "at" => t_start = parse_f64(v.trim(), line)?,
+                    "repeat" => repeat_count = parse_u32(v.trim(), line)?,
+                    "every" => every = parse_f64(v.trim(), line)?,
+                    "phase_step" => phase_step_deg = parse_f64(v.trim(), line)?,
+                    other => {
+                        return Err(DslError::Parse {
+                            line,
+                            message: format!("unknown phase emit argument '{other}'"),
+                        });
+                    }
+                }
+            }
+        }
+        name.trim().to_string()
+    } else {
+        text.trim().to_string()
+    };
+
+    if emitter.is_empty() || emitter.contains(char::is_whitespace) {
+        return Err(DslError::Parse {
+            line,
+            message: format!("invalid emitter reference '{emitter}'"),
+        });
+    }
+    if repeat_count == 0 {
+        return Err(DslError::Parse {
+            line,
+            message: "phase emit 'repeat' count must be >= 1".to_string(),
+        });
+    }
+
+    Ok(PhaseEmitDecl {
+        line,
+        emitter,
+        t_start,
+        repeat_count,
+        every,
+        phase_step_deg,
+    })
+}
+
 fn parse_repeat_block(
     lines: &[(usize, &str)],
     start_idx: usize,
-) -> Result<(RepeatRingDecl, usize), DslError> {
+) -> Result<(EmissionDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let rest = header
         .strip_prefix("repeat ")
@@ -153,48 +409,18 @@ fn parse_repeat_block(
         .map(str::trim)
         .ok_or_else(|| DslError::Parse {
             line: header_line,
-            message: "expected 'repeat <count> ring(...) {'".to_string(),
+            message: "expected 'repeat <count> <pattern>(...) {'".to_string(),
         })?;
 
-    let (count_str, ring_part) = rest.split_once(char::is_whitespace).ok_or_else(|| DslError::Parse {
-        line: header_line,
-        message: "expected repeat count followed by 'ring(...)'".to_string(),
-    })?;
-    let count = parse_u32(count_str.trim(), header_line)?;
-    let ring_args = ring_part
-        .trim()
-        .strip_prefix("ring(")
-        .and_then(|s| s.strip_suffix(')'))
-        .ok_or_else(|| DslError::Parse {
-            line: header_line,
-            message: "expected 'ring(radius: ..., t_birth: ...)'".to_string(),
-        })?;
-
-    let mut radius = 0.0;
-    let mut t_birth = 0.0;
-    let mut collision_group = 1u32;
-    let mut collision_mask = 0u32;
-
-    if !ring_args.trim().is_empty() {
-        for arg in split_top_level(ring_args, ',') {
-            let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
+    let (count_str, pattern_part) =
+        rest.split_once(char::is_whitespace)
+            .ok_or_else(|| DslError::Parse {
                 line: header_line,
-                message: format!("expected 'key: value' in ring args, found '{arg}'"),
+                message: "expected repeat count followed by '<pattern>(...)'".to_string(),
             })?;
-            match k.trim() {
-                "radius" => radius = parse_f64(v.trim(), header_line)?,
-                "t_birth" => t_birth = parse_f64(v.trim(), header_line)?,
-                "group" => collision_group = parse_u32(v.trim(), header_line)?,
-                "mask" => collision_mask = parse_u32(v.trim(), header_line)?,
-                other => {
-                    return Err(DslError::Parse {
-                        line: header_line,
-                        message: format!("unknown ring argument '{other}'"),
-                    });
-                }
-            }
-        }
-    }
+    let count = parse_u32(count_str.trim(), header_line)?;
+    let (pattern, t_birth, collision_group, collision_mask) =
+        parse_pattern_call(pattern_part.trim(), header_line)?;
 
     let mut branches = Vec::new();
     let mut idx = start_idx + 1;
@@ -224,7 +450,9 @@ fn parse_repeat_block(
         } else {
             return Err(DslError::Parse {
                 line: line_no,
-                message: format!("expected 'alt(...)' or 'emit(...)' inside repeat block, found '{text}'"),
+                message: format!(
+                    "expected 'alt(...)' or 'emit(...)' inside repeat block, found '{text}'"
+                ),
             });
         }
     }
@@ -243,10 +471,10 @@ fn parse_repeat_block(
     }
 
     Ok((
-        RepeatRingDecl {
+        EmissionDecl {
             line: header_line,
             count,
-            radius,
+            pattern,
             t_birth,
             collision_group,
             collision_mask,
@@ -254,6 +482,148 @@ fn parse_repeat_block(
         },
         idx,
     ))
+}
+
+fn parse_pattern_call(
+    text: &str,
+    line: usize,
+) -> Result<(SpawnPattern, f64, u32, u32), DslError> {
+    let (kind, rest) = text.split_once('(').ok_or_else(|| DslError::Parse {
+        line,
+        message: format!("expected pattern call '<point|ring|fan|spiral>(...)', found '{text}'"),
+    })?;
+    let args_str = rest.strip_suffix(')').ok_or_else(|| DslError::Parse {
+        line,
+        message: format!("missing closing ')' in pattern '{text}'"),
+    })?;
+
+    let mut t_birth = 0.0;
+    let mut collision_group = 1u32;
+    let mut collision_mask = 0u32;
+
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    if !args_str.trim().is_empty() {
+        for arg in split_top_level(args_str, ',') {
+            let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
+                line,
+                message: format!("expected 'key: value' in pattern args, found '{arg}'"),
+            })?;
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "t_birth" => t_birth = parse_f64(val, line)?,
+                "group" => collision_group = parse_u32(val, line)?,
+                "mask" => collision_mask = parse_u32(val, line)?,
+                _ => pairs.push((key, val)),
+            }
+        }
+    }
+
+    let pattern = match kind.trim() {
+        "point" => {
+            let mut x = 0.0;
+            let mut y = 0.0;
+            let mut z = 0.0;
+            let mut yaw_deg = 0.0;
+            for (k, v) in pairs {
+                match k {
+                    "x" => x = parse_f64(v, line)?,
+                    "y" => y = parse_f64(v, line)?,
+                    "z" => z = parse_f64(v, line)?,
+                    "yaw" => yaw_deg = parse_f64(v, line)?,
+                    other => {
+                        return Err(DslError::Parse {
+                            line,
+                            message: format!("unknown point argument '{other}'"),
+                        });
+                    }
+                }
+            }
+            SpawnPattern::Point {
+                origin: Vec3::new(x, y, z),
+                yaw_deg,
+            }
+        }
+        "ring" => {
+            let mut radius = 0.0;
+            let mut phase_deg = 0.0;
+            for (k, v) in pairs {
+                match k {
+                    "radius" => radius = parse_f64(v, line)?,
+                    "phase" => phase_deg = parse_f64(v, line)?,
+                    other => {
+                        return Err(DslError::Parse {
+                            line,
+                            message: format!("unknown ring argument '{other}'"),
+                        });
+                    }
+                }
+            }
+            SpawnPattern::Ring { radius, phase_deg }
+        }
+        "fan" => {
+            let mut spread_deg = 90.0;
+            let mut radius = 0.0;
+            let mut phase_deg = 0.0;
+            for (k, v) in pairs {
+                match k {
+                    "spread" => spread_deg = parse_f64(v, line)?,
+                    "radius" => radius = parse_f64(v, line)?,
+                    "phase" => phase_deg = parse_f64(v, line)?,
+                    other => {
+                        return Err(DslError::Parse {
+                            line,
+                            message: format!("unknown fan argument '{other}'"),
+                        });
+                    }
+                }
+            }
+            SpawnPattern::Fan {
+                spread_deg,
+                radius,
+                phase_deg,
+            }
+        }
+        "spiral" => {
+            let mut turns = 1.0;
+            let mut radius_start = 0.0;
+            let mut radius_end = 1.0;
+            let mut dt = 0.05;
+            let mut phase_deg = 0.0;
+            for (k, v) in pairs {
+                match k {
+                    "turns" => turns = parse_f64(v, line)?,
+                    "radius_start" => radius_start = parse_f64(v, line)?,
+                    "radius_end" => radius_end = parse_f64(v, line)?,
+                    "dt" => dt = parse_f64(v, line)?,
+                    "phase" => phase_deg = parse_f64(v, line)?,
+                    other => {
+                        return Err(DslError::Parse {
+                            line,
+                            message: format!("unknown spiral argument '{other}'"),
+                        });
+                    }
+                }
+            }
+            SpawnPattern::Spiral {
+                turns,
+                radius_start,
+                radius_end,
+                dt,
+                phase_deg,
+            }
+        }
+        other => {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "unknown spawn pattern '{other}' (expected point, ring, fan, or spiral)"
+                ),
+            });
+        }
+    };
+
+    Ok((pattern, t_birth, collision_group, collision_mask))
 }
 
 fn parse_trajectory_expr(text: &str, line: usize) -> Result<TrajectoryExpr, DslError> {
@@ -286,6 +656,54 @@ fn parse_trajectory_expr(text: &str, line: usize) -> Result<TrajectoryExpr, DslE
             origin: parse_vec3(parts[0], line)?,
             velocity: parse_vec3(parts[1], line)?,
             acceleration: parse_vec3(parts[2], line)?,
+        });
+    }
+    if let Some(inner) = text.strip_prefix("arc(").and_then(|s| s.strip_suffix(')')) {
+        let parts = split_top_level(inner, ';');
+        if parts.len() != 4 && parts.len() != 5 {
+            return Err(DslError::Parse {
+                line,
+                message: "arc(...) requires 'center; radius; angle_deg; omega_deg [; vy]'"
+                    .to_string(),
+            });
+        }
+        let axial_velocity = if parts.len() == 5 {
+            parse_f64(parts[4].trim(), line)?
+        } else {
+            0.0
+        };
+        return Ok(TrajectoryExpr::CircularArc {
+            center: parse_vec3(parts[0], line)?,
+            radius: parse_f64(parts[1].trim(), line)?,
+            initial_angle_deg: parse_f64(parts[2].trim(), line)?,
+            angular_velocity_deg: parse_f64(parts[3].trim(), line)?,
+            axial_velocity,
+        });
+    }
+    if let Some(inner) = text.strip_prefix("spline(").and_then(|s| s.strip_suffix(')')) {
+        let parts = split_top_level(inner, ';');
+        if parts.len() != 2 {
+            return Err(DslError::Parse {
+                line,
+                message: "spline(...) requires '(x0,y0,z0), (x1,y1,z1), ...; duration'".to_string(),
+            });
+        }
+        let mut waypoints = Vec::new();
+        for raw_pt in split_top_level(parts[0], ',') {
+            let trimmed = raw_pt.trim();
+            let coords = trimmed
+                .strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .ok_or_else(|| DslError::Parse {
+                    line,
+                    message: format!("expected parenthesized spline waypoint '(x, y, z)', found '{trimmed}'"),
+                })?;
+            waypoints.push(parse_vec3(coords, line)?);
+        }
+        let duration = parse_f64(parts[1].trim(), line)?;
+        return Ok(TrajectoryExpr::Spline {
+            waypoints,
+            duration,
         });
     }
     Err(DslError::Parse {

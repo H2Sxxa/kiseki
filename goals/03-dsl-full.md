@@ -16,14 +16,14 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 2: Full `.dmk` Authoring Hierarchy & Multi-Pattern Lowering (`kiseki-dsl`)
-- [ ] Extend `kiseki-dsl` AST, parser, and compiler (preserving 100% compatibility with existing `shot` + `repeat N ring` syntax):
-  - [ ] Add `arc(...)` and `spline(...)` trajectory expressions in `shot` blocks.
-  - [ ] Add `point(...)`, `fan(...)`, and `spiral(...)` spawn distribution patterns alongside `ring(...)` (with optional `phase` in degrees).
-  - [ ] Add `emitter <name> { ... }` and `spell <name> { duration: ...; phase <name> { emit ... } }` authoring hierarchy blocks.
-  - [ ] Enforce compile-time resource budgets (max instance count and max spline segment count) to prevent pattern explosion.
-- [ ] **Exit Gate**:
-  - [ ] `cargo test -p kiseki-dsl --test compiler_smoke` and new `dsl_full_smoke` test pass.
-  - [ ] `cargo clippy -p kiseki-dsl --all-targets -- -D warnings` passes with 0 warnings.
+- [x] Extend `kiseki-dsl` AST, parser, and compiler (preserving 100% compatibility with existing `shot` + `repeat N ring` syntax):
+  - [x] Add `arc(...)` and `spline(...)` trajectory expressions in `shot` blocks.
+  - [x] Add `point(...)`, `fan(...)`, and `spiral(...)` spawn distribution patterns alongside `ring(...)` (with optional `phase` in degrees).
+  - [x] Add `emitter <name> { ... }` and `spell <name> { duration: ...; phase <name> { emit ... } }` authoring hierarchy blocks.
+  - [x] Enforce compile-time resource budgets (max instance count and max spline segment count) to prevent pattern explosion.
+- [x] **Exit Gate**:
+  - [x] `cargo test -p kiseki-dsl --test compiler_smoke` and new `dsl_full_smoke` test pass.
+  - [x] `cargo clippy -p kiseki-dsl --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 3: Static `BindingManifest` & Load-Time Capability Validation (`kiseki-ir` + `kiseki-dsl` + `kiseki-core`)
 - [ ] Add `BindingManifest` (`BindingEntry`, `BindingKind`, required/optional status, explicit deterministic defaults, required entity tags) to `kiseki-ir` and encode/decode it in `.kir`.
