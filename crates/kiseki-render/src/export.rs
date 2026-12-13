@@ -98,3 +98,35 @@ impl LodExportBatches {
         self.high.instances.len() + self.medium.instances.len() + self.low.instances.len()
     }
 }
+
+/// Reusable per-chunk export buffers enabling zero-allocation 1M-scale parallel render extraction.
+///
+/// GPU backends that support chunked uploads (for example `wgpu::Queue::write_buffer` per chunk)
+/// can iterate [`Self::chunk_bytes`] directly with zero intermediate merge copy.
+#[derive(Clone, Debug, Default)]
+pub struct ParallelExtractScratch {
+    pub(crate) chunk_buffers: Vec<Vec<ExportInstanceAbi>>,
+    pub(crate) fallback_buffer: Vec<ExportInstanceAbi>,
+}
+
+impl ParallelExtractScratch {
+    /// Creates an empty reusable parallel extraction scratch buffer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the total number of visible instances produced in the most recent extraction.
+    pub fn total_instances(&self) -> usize {
+        self.chunk_buffers.iter().map(Vec::len).sum::<usize>() + self.fallback_buffer.len()
+    }
+
+    /// Iterates non-empty zero-copy byte slices per chunk (plus fallback) for direct GPU upload
+    /// without a flat merge copy.
+    pub fn chunk_bytes(&self) -> impl Iterator<Item = &[u8]> {
+        self.chunk_buffers
+            .iter()
+            .chain(core::iter::once(&self.fallback_buffer))
+            .filter(|buf| !buf.is_empty())
+            .map(|buf| bytemuck::cast_slice(buf.as_slice()))
+    }
+}

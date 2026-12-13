@@ -263,30 +263,33 @@ impl<'a> ColumnChunkRef<'a> {
         }
     }
 
-    /// Evaluates world positions for every slot in this chunk into `scratch` using
-    /// branchless contiguous column loops (enabling LLVM SIMD auto-vectorization).
-    pub fn eval_positions_into(&self, t: SimTime, scratch: &mut ChunkPositionScratch) {
-        let n = self.meta().len();
-        scratch.resize_for(n);
-        let out_x = &mut scratch.x[..n];
-        let out_y = &mut scratch.y[..n];
-        let out_z = &mut scratch.z[..n];
-
+/// Evaluates a sub-range `[base..base+len]` of this chunk into stack-local L1 tile slices.
+    #[inline]
+    fn eval_tile_into(
+        &self,
+        t: SimTime,
+        base: usize,
+        len: usize,
+        out_x: &mut [f64],
+        out_y: &mut [f64],
+        out_z: &mut [f64],
+    ) {
+        let end = base + len;
         match *self {
             Self::Static(c) => {
-                out_x.copy_from_slice(&c.ox[..n]);
-                out_y.copy_from_slice(&c.oy[..n]);
-                out_z.copy_from_slice(&c.oz[..n]);
+                out_x[..len].copy_from_slice(&c.ox[base..end]);
+                out_y[..len].copy_from_slice(&c.oy[base..end]);
+                out_z[..len].copy_from_slice(&c.oz[base..end]);
             }
             Self::Linear(c) => {
-                let t_start = &c.meta.t_start[..n];
-                let ox = &c.ox[..n];
-                let oy = &c.oy[..n];
-                let oz = &c.oz[..n];
-                let vx = &c.vx[..n];
-                let vy = &c.vy[..n];
-                let vz = &c.vz[..n];
-                for i in 0..n {
+                let t_start = &c.meta.t_start[base..end];
+                let ox = &c.ox[base..end];
+                let oy = &c.oy[base..end];
+                let oz = &c.oz[base..end];
+                let vx = &c.vx[base..end];
+                let vy = &c.vy[base..end];
+                let vz = &c.vz[base..end];
+                for i in 0..len {
                     let tau = t - t_start[i];
                     out_x[i] = ox[i] + vx[i] * tau;
                     out_y[i] = oy[i] + vy[i] * tau;
@@ -294,17 +297,17 @@ impl<'a> ColumnChunkRef<'a> {
                 }
             }
             Self::Accel(c) => {
-                let t_start = &c.meta.t_start[..n];
-                let ox = &c.ox[..n];
-                let oy = &c.oy[..n];
-                let oz = &c.oz[..n];
-                let vx = &c.vx[..n];
-                let vy = &c.vy[..n];
-                let vz = &c.vz[..n];
-                let ax = &c.ax[..n];
-                let ay = &c.ay[..n];
-                let az = &c.az[..n];
-                for i in 0..n {
+                let t_start = &c.meta.t_start[base..end];
+                let ox = &c.ox[base..end];
+                let oy = &c.oy[base..end];
+                let oz = &c.oz[base..end];
+                let vx = &c.vx[base..end];
+                let vy = &c.vy[base..end];
+                let vz = &c.vz[base..end];
+                let ax = &c.ax[base..end];
+                let ay = &c.ay[base..end];
+                let az = &c.az[base..end];
+                for i in 0..len {
                     let tau = t - t_start[i];
                     let half_t2 = 0.5 * tau * tau;
                     out_x[i] = ox[i] + vx[i] * tau + ax[i] * half_t2;
@@ -313,22 +316,24 @@ impl<'a> ColumnChunkRef<'a> {
                 }
             }
             Self::Arc(c) => {
-                let t_start = &c.meta.t_start[..n];
-                for i in 0..n {
+                let t_start = &c.meta.t_start[base..end];
+                for i in 0..len {
+                    let src = base + i;
                     let tau = t - t_start[i];
-                    let theta = c.initial_angle[i] + c.angular_velocity[i] * tau;
+                    let theta = c.initial_angle[src] + c.angular_velocity[src] * tau;
                     let (sin_t, cos_t) = theta.sin_cos();
-                    let r = c.orbit_radius[i];
-                    out_x[i] = c.cx[i] + r * cos_t;
-                    out_y[i] = c.cy[i] + c.axial_velocity[i] * tau;
-                    out_z[i] = c.cz[i] + r * sin_t;
+                    let r = c.orbit_radius[src];
+                    out_x[i] = c.cx[src] + r * cos_t;
+                    out_y[i] = c.cy[src] + c.axial_velocity[src] * tau;
+                    out_z[i] = c.cz[src] + r * sin_t;
                 }
             }
             Self::Hermite(c) => {
-                let t_start = &c.meta.t_start[..n];
-                for i in 0..n {
+                let t_start = &c.meta.t_start[base..end];
+                for i in 0..len {
+                    let src = base + i;
                     let tau = t - t_start[i];
-                    let dur = c.duration[i];
+                    let dur = c.duration[src];
                     let u = tau / dur;
                     let u2 = u * u;
                     let u3 = u2 * u;
@@ -336,53 +341,81 @@ impl<'a> ColumnChunkRef<'a> {
                     let h10 = (u3 - 2.0 * u2 + u) * dur;
                     let h01 = -2.0 * u3 + 3.0 * u2;
                     let h11 = (u3 - u2) * dur;
-                    out_x[i] = c.p0x[i] * h00 + c.v0x[i] * h10 + c.p1x[i] * h01 + c.v1x[i] * h11;
-                    out_y[i] = c.p0y[i] * h00 + c.v0y[i] * h10 + c.p1y[i] * h01 + c.v1y[i] * h11;
-                    out_z[i] = c.p0z[i] * h00 + c.v0z[i] * h10 + c.p1z[i] * h01 + c.v1z[i] * h11;
+                    out_x[i] =
+                        c.p0x[src] * h00 + c.v0x[src] * h10 + c.p1x[src] * h01 + c.v1x[src] * h11;
+                    out_y[i] =
+                        c.p0y[src] * h00 + c.v0y[src] * h10 + c.p1y[src] * h01 + c.v1y[src] * h11;
+                    out_z[i] =
+                        c.p0z[src] * h00 + c.v0z[src] * h10 + c.p1z[src] * h01 + c.v1z[src] * h11;
                 }
             }
         }
     }
 
-    /// Evaluates this chunk into `scratch` and invokes `visitor` for every alive,
-    /// non-split unit in the chunk.
+    /// Evaluates world positions for every slot in this chunk into `scratch` using
+    /// branchless contiguous column loops (enabling LLVM SIMD auto-vectorization).
+    pub fn eval_positions_into(&self, t: SimTime, scratch: &mut ChunkPositionScratch) {
+        let n = self.meta().len();
+        scratch.resize_for(n);
+        self.eval_tile_into(t, 0, n, &mut scratch.x, &mut scratch.y, &mut scratch.z);
+    }
+
+    /// Evaluates this chunk in L1-cache-resident 512-unit stack tiles (12 KB working set)
+    /// and invokes `visitor` for every alive, non-split unit in the chunk.
     pub fn for_each_alive<F>(
         &self,
         ctx: ChunkEvalContext<'_>,
-        scratch: &mut ChunkPositionScratch,
+        _scratch: &mut ChunkPositionScratch,
         mut visitor: F,
     ) where
         F: FnMut(ColumnarSample),
     {
+        const TILE_SIZE: usize = 512;
         let t = ctx.timestamp;
-        self.eval_positions_into(t, scratch);
         let meta = self.meta();
         let n = meta.len();
-        let xs = &scratch.x[..n];
-        let ys = &scratch.y[..n];
-        let zs = &scratch.z[..n];
 
-        for i in 0..n {
-            let t_start = meta.t_start[i];
-            if t < t_start || t >= meta.t_end[i] {
-                continue;
+        let mut tx = [0.0f64; TILE_SIZE];
+        let mut ty = [0.0f64; TILE_SIZE];
+        let mut tz = [0.0f64; TILE_SIZE];
+
+        let mut base = 0usize;
+        while base < n {
+            let len = (n - base).min(TILE_SIZE);
+            self.eval_tile_into(t, base, len, &mut tx, &mut ty, &mut tz);
+
+            let t_start_slice = &meta.t_start[base..base + len];
+            let t_end_slice = &meta.t_end[base..base + len];
+            let uid_slice = &meta.unit_id[base..base + len];
+            let rad_slice = &meta.radius[base..base + len];
+            let app_slice = &meta.appearance_id[base..base + len];
+            let bounce_slice = &meta.bounce_count[base..base + len];
+            let trig_slice = &meta.trigger_generation[base..base + len];
+
+            for i in 0..len {
+                let t_start = t_start_slice[i];
+                if t < t_start || t >= t_end_slice[i] {
+                    continue;
+                }
+                let uid = uid_slice[i];
+                if ctx.has_kills && t >= ctx.t_kill[uid as usize] {
+                    continue;
+                }
+                if ctx.has_splits && ctx.seg_count[uid as usize] != 1 {
+                    continue;
+                }
+                visitor(ColumnarSample {
+                    unit_id: UnitId(uid),
+                    world_position: Vec3::new(tx[i], ty[i], tz[i]),
+                    bounding_radius: rad_slice[i],
+                    appearance_id: app_slice[i],
+                    bounce_count: bounce_slice[i],
+                    trigger_generation: trig_slice[i],
+                    t_start,
+                });
             }
-            let uid = meta.unit_id[i];
-            if ctx.has_kills && t >= ctx.t_kill[uid as usize] {
-                continue;
-            }
-            if ctx.has_splits && ctx.seg_count[uid as usize] != 1 {
-                continue;
-            }
-            visitor(ColumnarSample {
-                unit_id: UnitId(uid),
-                world_position: Vec3::new(xs[i], ys[i], zs[i]),
-                bounding_radius: meta.radius[i],
-                appearance_id: meta.appearance_id[i],
-                bounce_count: meta.bounce_count[i],
-                trigger_generation: meta.trigger_generation[i],
-                t_start,
-            });
+
+            base += len;
         }
     }
 }

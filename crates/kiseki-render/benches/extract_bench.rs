@@ -7,7 +7,9 @@ use kiseki_core::{
     AppearanceProgram, ColdPayload, SegmentHeader, SimulationWorld, SpawnUnitSpec,
     TrajectoryPrimitive, Vec3,
 };
-use kiseki_render::{CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds};
+use kiseki_render::{
+    CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds, ParallelExtractScratch,
+};
 
 fn build_10k_danmaku_world() -> SimulationWorld {
     let mut world = SimulationWorld::new();
@@ -171,18 +173,37 @@ fn bench_extract_1m_units(c: &mut Criterion) {
     group.sample_size(10);
     group.throughput(Throughput::Elements(1_000_000));
 
-    group.bench_function("extract_export_batch_parallel_1m_reused_buf", |b| {
-        let mut batch = ExportBatch::default();
+    group.bench_function("extract_chunked_parallel_1m_zero_copy", |b| {
+        let mut scratch = ParallelExtractScratch::new();
         b.iter(|| {
             engine
-                .extract_export_batch_parallel_into(
+                .extract_chunked_parallel_into(
                     &world,
                     &camera,
                     &lod,
                     black_box(2.5),
+                    &mut scratch,
+                )
+                .expect("extract chunked 1m");
+            let total_bytes: usize = scratch.chunk_bytes().map(|s| s.len()).sum();
+            black_box(total_bytes)
+        });
+    });
+
+    group.bench_function("extract_flat_parallel_1m_reused_scratch", |b| {
+        let mut scratch = ParallelExtractScratch::new();
+        let mut batch = ExportBatch::default();
+        b.iter(|| {
+            engine
+                .extract_export_batch_parallel_with_scratch(
+                    &world,
+                    &camera,
+                    &lod,
+                    black_box(2.5),
+                    &mut scratch,
                     &mut batch,
                 )
-                .expect("extract 1m parallel");
+                .expect("extract flat 1m");
             black_box(batch.as_bytes().len())
         });
     });

@@ -28,6 +28,7 @@ pub struct LodThresholds {
 
 impl LodThresholds {
     /// Classifies a camera-to-unit distance into a visible [`LodTier`], or `None` if beyond `low_max_dist`.
+    #[inline]
     pub fn classify(&self, distance: f64) -> Option<LodTier> {
         if distance <= self.high_max_dist {
             Some(LodTier::High)
@@ -39,18 +40,46 @@ impl LodThresholds {
             None
         }
     }
+
+    /// Classifies a squared camera-to-unit distance without calling `sqrt()`.
+    #[inline]
+    pub fn classify_dist_sq(&self, dist_sq: f64) -> Option<LodTier> {
+        let high_sq = self.high_max_dist * self.high_max_dist;
+        if dist_sq <= high_sq {
+            return Some(LodTier::High);
+        }
+        let med_sq = self.medium_max_dist * self.medium_max_dist;
+        if dist_sq <= med_sq {
+            return Some(LodTier::Medium);
+        }
+        let low_sq = self.low_max_dist * self.low_max_dist;
+        if dist_sq <= low_sq {
+            Some(LodTier::Low)
+        } else {
+            None
+        }
+    }
 }
 
-/// Half-space plane `dot(normal, p - point) >= 0` pointing into the visible view frustum.
+/// Half-space plane `dot(normal, p) + d >= 0` pointing into the visible view frustum.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Plane {
     normal: Vec3,
-    point: Vec3,
+    d: f64,
 }
 
 impl Plane {
+    #[inline]
+    fn from_point_normal(point: Vec3, normal: Vec3) -> Self {
+        Self {
+            normal,
+            d: -dot(normal, point),
+        }
+    }
+
+    #[inline]
     fn signed_distance(&self, p: Vec3) -> f64 {
-        dot(self.normal, p - self.point)
+        self.normal.x * p.x + self.normal.y * p.y + self.normal.z * p.z + self.d
     }
 }
 
@@ -69,14 +98,8 @@ impl ViewFrustum {
         let near_center = camera.position + camera.forward.scale(camera.near);
         let far_center = camera.position + camera.forward.scale(camera.far);
 
-        let near_plane = Plane {
-            normal: normalize(camera.forward),
-            point: near_center,
-        };
-        let far_plane = Plane {
-            normal: normalize(camera.forward.scale(-1.0)),
-            point: far_center,
-        };
+        let near_plane = Plane::from_point_normal(near_center, normalize(camera.forward));
+        let far_plane = Plane::from_point_normal(far_center, normalize(camera.forward.scale(-1.0)));
 
         // Inward normals for left, right, top, bottom planes passing through camera.position.
         let left_normal = normalize(camera.forward.scale(half_h) + camera.right);
@@ -88,31 +111,24 @@ impl ViewFrustum {
             planes: [
                 near_plane,
                 far_plane,
-                Plane {
-                    normal: left_normal,
-                    point: camera.position,
-                },
-                Plane {
-                    normal: right_normal,
-                    point: camera.position,
-                },
-                Plane {
-                    normal: bottom_normal,
-                    point: camera.position,
-                },
-                Plane {
-                    normal: top_normal,
-                    point: camera.position,
-                },
+                Plane::from_point_normal(camera.position, left_normal),
+                Plane::from_point_normal(camera.position, right_normal),
+                Plane::from_point_normal(camera.position, bottom_normal),
+                Plane::from_point_normal(camera.position, top_normal),
             ],
         }
     }
 
     /// Returns `true` if a bounding sphere `(center, radius)` intersects or lies inside the frustum.
+    #[inline]
     pub fn intersects_sphere(&self, center: Vec3, radius: f64) -> bool {
-        self.planes
-            .iter()
-            .all(|plane| plane.signed_distance(center) >= -radius)
+        let neg_r = -radius;
+        self.planes[0].signed_distance(center) >= neg_r
+            && self.planes[1].signed_distance(center) >= neg_r
+            && self.planes[2].signed_distance(center) >= neg_r
+            && self.planes[3].signed_distance(center) >= neg_r
+            && self.planes[4].signed_distance(center) >= neg_r
+            && self.planes[5].signed_distance(center) >= neg_r
     }
 }
 

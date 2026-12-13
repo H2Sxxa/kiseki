@@ -1,14 +1,16 @@
 //! Two-tier render extraction pipeline and top-level engine facade.
 
+use bytemuck::Zeroable;
 use kiseki_core::{
-    COLUMN_CHUNK_CAPACITY, ColumnarSample, CoreError, SimTime, SimulationWorld, eval_appearance,
-    eval_appearance_program,
+    COLUMN_CHUNK_CAPACITY, ChunkPositionScratch, ColumnarSample, CoreError, SimTime,
+    SimulationWorld, eval_appearance, eval_appearance_program,
 };
+use rayon::prelude::*;
 
 use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::camera::CameraSnapshot;
 use crate::culling::{LodThresholds, LodTier, ViewFrustum};
-use crate::export::{ExportBatch, ExportInstanceAbi, LodExportBatches};
+use crate::export::{ExportBatch, ExportInstanceAbi, LodExportBatches, ParallelExtractScratch};
 
 /// Render-backend-independent extraction facade for the kiseki engine.
 #[derive(Clone, Copy, Debug, Default)]
@@ -130,6 +132,127 @@ impl KisekiEngine {
     }
 
     /// Extracts visible units across 32k archetype columnar chunks in parallel via `rayon`
+    /// into reusable per-chunk buffers inside `scratch` (zero per-frame heap allocations and
+    /// zero flat merge copy — ideal for chunked GPU uploads via `scratch.chunk_bytes()`).
+    pub fn extract_chunked_parallel_into(
+        &self,
+        world: &SimulationWorld,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+        scratch: &mut ParallelExtractScratch,
+    ) -> Result<(), CoreError> {
+        let ctx = world.chunk_eval_context(timestamp)?;
+        let frustum = ViewFrustum::from_camera(camera);
+        let appearances = world.appearances();
+        let chunks = world.columns().all_chunks();
+
+        scratch.chunk_buffers.resize_with(chunks.len(), Vec::new);
+        scratch.fallback_buffer.clear();
+
+        if world.units().len() < COLUMN_CHUNK_CAPACITY {
+            let mut pos_scratch = ChunkPositionScratch::new();
+            for (chunk, buf) in chunks.iter().zip(scratch.chunk_buffers.iter_mut()) {
+                buf.clear();
+                chunk.for_each_alive(ctx, &mut pos_scratch, |sample| {
+                    if let Some((_lod, abi)) = Self::cull_and_project_columnar(
+                        sample,
+                        appearances,
+                        &frustum,
+                        camera,
+                        lod_thresholds,
+                        timestamp,
+                    ) {
+                        buf.push(abi);
+                    }
+                });
+            }
+        } else {
+            chunks
+                .par_iter()
+                .zip(scratch.chunk_buffers.par_iter_mut())
+                .for_each_init(ChunkPositionScratch::new, |pos_scratch, (chunk, buf)| {
+                    buf.clear();
+                    chunk.for_each_alive(ctx, pos_scratch, |sample| {
+                        if let Some((_lod, abi)) = Self::cull_and_project_columnar(
+                            sample,
+                            appearances,
+                            &frustum,
+                            camera,
+                            lod_thresholds,
+                            timestamp,
+                        ) {
+                            buf.push(abi);
+                        }
+                    });
+                });
+        }
+
+        world.for_each_alive_fallback(timestamp, |sample| {
+            if let Some((_lod, abi)) = Self::cull_and_project_columnar(
+                sample,
+                appearances,
+                &frustum,
+                camera,
+                lod_thresholds,
+                timestamp,
+            ) {
+                scratch.fallback_buffer.push(abi);
+            }
+        })?;
+
+        Ok(())
+    }
+
+    /// Extracts visible units across 32k archetype columnar chunks in parallel via `rayon`
+    /// into a caller-owned `out` buffer, reusing `scratch` across frames and performing
+    /// parallel scatter copy into `out.instances` (zero `unsafe`, zero per-frame allocations).
+    pub fn extract_export_batch_parallel_with_scratch(
+        &self,
+        world: &SimulationWorld,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+        scratch: &mut ParallelExtractScratch,
+        out: &mut ExportBatch,
+    ) -> Result<(), CoreError> {
+        self.extract_chunked_parallel_into(world, camera, lod_thresholds, timestamp, scratch)?;
+
+        let total_len = scratch.total_instances();
+        out.instances
+            .resize(total_len, ExportInstanceAbi::zeroed());
+
+        if total_len == 0 {
+            return Ok(());
+        }
+
+        // Partition `out.instances` into non-overlapping mutable slices (zero unsafe)
+        // and copy every chunk in parallel across CPU cores.
+        let mut rest: &mut [ExportInstanceAbi] = out.instances.as_mut_slice();
+        let mut dst_slices = Vec::with_capacity(scratch.chunk_buffers.len() + 1);
+        for src in &scratch.chunk_buffers {
+            let (head, tail) = rest.split_at_mut(src.len());
+            dst_slices.push((head, src.as_slice()));
+            rest = tail;
+        }
+        if !scratch.fallback_buffer.is_empty() {
+            dst_slices.push((rest, scratch.fallback_buffer.as_slice()));
+        }
+
+        if total_len < COLUMN_CHUNK_CAPACITY {
+            for (dst, src) in dst_slices {
+                dst.copy_from_slice(src);
+            }
+        } else {
+            dst_slices.into_par_iter().for_each(|(dst, src)| {
+                dst.copy_from_slice(src);
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Extracts visible units across 32k archetype columnar chunks in parallel via `rayon`
     /// into a caller-owned `out` buffer, reusing its heap allocation across frames to
     /// avoid per-frame OS page-fault overhead at 100k–1M unit scale.
     pub fn extract_export_batch_parallel_into(
@@ -140,67 +263,15 @@ impl KisekiEngine {
         timestamp: SimTime,
         out: &mut ExportBatch,
     ) -> Result<(), CoreError> {
-        out.instances.clear();
-        let frustum = ViewFrustum::from_camera(camera);
-        let appearances = world.appearances();
-
-        // Below one 32k chunk, stay on the calling thread to avoid rayon wake-up overhead.
-        if world.units().len() < COLUMN_CHUNK_CAPACITY {
-            world.for_each_alive_columnar(timestamp, |sample| {
-                if let Some((_lod, abi)) = Self::cull_and_project_columnar(
-                    sample,
-                    appearances,
-                    &frustum,
-                    camera,
-                    lod_thresholds,
-                    timestamp,
-                ) {
-                    out.instances.push(abi);
-                }
-            })?;
-            return Ok(());
-        }
-
-        let per_chunk = world.par_map_chunks(timestamp, |chunk, ctx, scratch| {
-            let mut local = Vec::with_capacity(chunk.meta().len() / 2);
-            chunk.for_each_alive(ctx, scratch, |sample| {
-                if let Some((_lod, abi)) = Self::cull_and_project_columnar(
-                    sample,
-                    appearances,
-                    &frustum,
-                    camera,
-                    lod_thresholds,
-                    timestamp,
-                ) {
-                    local.push(abi);
-                }
-            });
-            local
-        })?;
-
-        let mut total_len: usize = per_chunk.iter().map(Vec::len).sum();
-        let mut fallback_instances = Vec::new();
-        world.for_each_alive_fallback(timestamp, |sample| {
-            if let Some((_lod, abi)) = Self::cull_and_project_columnar(
-                sample,
-                appearances,
-                &frustum,
-                camera,
-                lod_thresholds,
-                timestamp,
-            ) {
-                fallback_instances.push(abi);
-            }
-        })?;
-        total_len += fallback_instances.len();
-
-        out.instances.reserve(total_len);
-        for chunk_buf in per_chunk {
-            out.instances.extend_from_slice(&chunk_buf);
-        }
-        out.instances.extend_from_slice(&fallback_instances);
-
-        Ok(())
+        let mut scratch = ParallelExtractScratch::new();
+        self.extract_export_batch_parallel_with_scratch(
+            world,
+            camera,
+            lod_thresholds,
+            timestamp,
+            &mut scratch,
+            out,
+        )
     }
 
     /// Extracts visible units into separate [`LodTier::High`], [`LodTier::Medium`], and
@@ -315,8 +386,9 @@ impl KisekiEngine {
         if !frustum.intersects_sphere(world_pos, radius) {
             return None;
         }
-        let dist = camera.distance_to(world_pos);
-        let lod = lod_thresholds.classify(dist)?;
+        let rel = world_pos - camera.position;
+        let dist_sq = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
+        let lod = lod_thresholds.classify_dist_sq(dist_sq)?;
         let prog = appearances.get(sample.appearance_id)?;
         let appearance = eval_appearance_program(
             prog,
@@ -324,11 +396,10 @@ impl KisekiEngine {
             sample.trigger_generation,
             timestamp - sample.t_start,
         );
-        let rel = camera.world_to_camera_relative_f32(world_pos);
         Some((
             lod,
             ExportInstanceAbi {
-                pos_radius: [rel[0], rel[1], rel[2], radius as f32],
+                pos_radius: [rel.x as f32, rel.y as f32, rel.z as f32, radius as f32],
                 color_rgba: appearance.color_rgba,
                 material_meta: [
                     appearance.emissive,
