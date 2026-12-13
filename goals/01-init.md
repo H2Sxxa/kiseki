@@ -53,5 +53,5 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 - [x] **Exit Gate**: Audit confirms `#[repr(C)]`/`Pod` appears only in export modules; headless simulation runs without invoking `kiseki-render`.
 
 ## Phase 7: External Host Integration
-- [ ] Build external host adapter (preview studio or Minecraft FFI adapter) using batched `EnvironmentSnapshot` deltas and fixed-width dynamic slots (zero per-query FFI callbacks).
-- [ ] **Exit Gate**: End-to-end showcase runs deterministically through `.dmk` -> `.kir` -> `kiseki-core` -> `kiseki-render`.
+- [x] Build external host adapter (preview studio or Minecraft FFI adapter) using batched `EnvironmentSnapshot` deltas and fixed-width dynamic slots (zero per-query FFI callbacks).
+- [x] **Exit Gate**: End-to-end showcase runs deterministically through `.dmk` -> `.kir` -> `kiseki-core` -> `kiseki-render`.

@@ -4,6 +4,7 @@ members = [
     "crates/kiseki-dsl",
     "crates/kiseki-ir",
     "crates/kiseki-render",
+    "crates/kiseki-wgpu",
 ]
 resolver = "3"
 
