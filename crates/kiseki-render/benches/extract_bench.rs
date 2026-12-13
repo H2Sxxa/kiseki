@@ -7,7 +7,7 @@ use kiseki_core::{
     AppearanceProgram, ColdPayload, SegmentHeader, SimulationWorld, SpawnUnitSpec,
     TrajectoryPrimitive, Vec3,
 };
-use kiseki_render::{CameraSnapshot, KisekiEngine, LodThresholds};
+use kiseki_render::{CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds};
 
 fn build_10k_danmaku_world() -> SimulationWorld {
     let mut world = SimulationWorld::new();
@@ -100,11 +100,116 @@ fn bench_extract_10k_units(c: &mut Criterion) {
         });
     });
 
+    group.bench_function("extract_export_batch_parallel_columnar", |b| {
+        b.iter(|| {
+            let batch = engine
+                .extract_export_batch_parallel(&world, &camera, &lod, black_box(2.5))
+                .expect("extract parallel");
+            black_box(batch.as_bytes().len())
+        });
+    });
+
+    group.finish();
+}
+
+fn bench_extract_1m_units(c: &mut Criterion) {
+    let mut world = SimulationWorld::new();
+    let app_a = AppearanceProgram::solid([0.95, 0.35, 0.25, 1.0], 1.4, 1);
+    let app_b = AppearanceProgram::solid([0.2, 0.8, 1.0, 1.0], 1.8, 2);
+
+    for i in 0..1_000_000usize {
+        let angle = (i as f64) * 0.0006283185307179587;
+        let (sin_a, cos_a) = angle.sin_cos();
+        let ring = (i / 10_000) as f64;
+        let origin = Vec3::new(cos_a * 2.0, (ring - 50.0) * 0.4, sin_a * 2.0);
+        let trajectory = if i % 2 == 0 {
+            TrajectoryPrimitive::linear(origin, Vec3::new(cos_a * 8.0, 0.1, sin_a * 8.0))
+                .expect("linear")
+        } else {
+            TrajectoryPrimitive::constant_acceleration(
+                origin,
+                Vec3::new(cos_a * 6.0, 1.0, sin_a * 6.0),
+                Vec3::new(0.0, -0.5, 0.0),
+            )
+            .expect("accel")
+        };
+
+        world
+            .spawn_unit(SpawnUnitSpec {
+                t_birth: 0.0,
+                t_raw_death: 12.0,
+                trajectory,
+                header: SegmentHeader {
+                    bounce_count: 0,
+                    trigger_generation: 0,
+                    bounding_radius: 0.2,
+                    appearance: if i % 2 == 0 { app_a } else { app_b },
+                },
+                anchor: None,
+                collision_group: 1,
+                collision_mask: 2,
+                cold_payload: ColdPayload::default(),
+            })
+            .expect("spawn");
+    }
+
+    let engine = KisekiEngine::new();
+    let camera = CameraSnapshot::looking_neg_z(
+        Vec3::new(0.0, 0.0, 45.0),
+        0.1,
+        200.0,
+        60.0f64.to_radians(),
+        16.0 / 9.0,
+    );
+    let lod = LodThresholds {
+        high_max_dist: 25.0,
+        medium_max_dist: 75.0,
+        low_max_dist: 180.0,
+    };
+
+    let mut group = c.benchmark_group("render_extract_1m_units");
+    group.sample_size(10);
+    group.throughput(Throughput::Elements(1_000_000));
+
+    group.bench_function("extract_export_batch_parallel_1m_reused_buf", |b| {
+        let mut batch = ExportBatch::default();
+        b.iter(|| {
+            engine
+                .extract_export_batch_parallel_into(
+                    &world,
+                    &camera,
+                    &lod,
+                    black_box(2.5),
+                    &mut batch,
+                )
+                .expect("extract 1m parallel");
+            black_box(batch.as_bytes().len())
+        });
+    });
+
+    // Pure parallel 1M columnar position evaluation (no 64 MB GPU buffer copy).
+    group.bench_function("core_par_eval_1m_positions_only", |b| {
+        b.iter(|| {
+            let sums = world
+                .par_map_chunks(black_box(2.5), |chunk, ctx, scratch| {
+                    let mut sum = 0.0f64;
+                    chunk.for_each_alive(ctx, scratch, |s| {
+                        sum += s.world_position.x;
+                    });
+                    sum
+                })
+                .expect("par eval 1m");
+            let total: f64 = sums.into_iter().sum();
+            black_box(total)
+        });
+    });
+
     group.finish();
 }
 
 fn main() {
     let mut criterion = Criterion::default().configure_from_args();
     bench_extract_10k_units(&mut criterion);
+    bench_extract_1m_units(&mut criterion);
     criterion.final_summary();
 }

@@ -1083,6 +1083,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "kiseki-ir",
+ "rayon",
  "thiserror 2.0.21",
 ]
 
@@ -1118,6 +1119,7 @@ dependencies = [
  "bytemuck",
  "criterion",
  "kiseki-core",
+ "rayon",
 ]
 
 [[package]]

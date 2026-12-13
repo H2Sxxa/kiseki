@@ -9,8 +9,10 @@ use kiseki_ir::{
 /// Versioned header of a compiled simulation program.
 pub use kiseki_ir::ProgramHeader;
 
+use rayon::prelude::*;
+
 use crate::appearance::{AppearanceProgram, AppearanceState, eval_appearance};
-use crate::columns::{ChunkEvalContext, ChunkPositionScratch, ColumnarSample, ColumnarStore};
+use crate::columns::{ChunkEvalContext, ChunkPositionScratch, ColumnChunkRef, ColumnarSample, ColumnarStore};
 use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::storage::{
@@ -546,26 +548,49 @@ impl SimulationWorld {
         })
     }
 
+    /// Builds a validated [`ChunkEvalContext`] for scanning columnar chunks at `t`.
+    pub fn chunk_eval_context(&self, t: SimTime) -> Result<ChunkEvalContext<'_>, CoreError> {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::chunk_eval_context",
+            });
+        }
+        Ok(ChunkEvalContext {
+            timestamp: t,
+            t_kill: &self.units.t_kill,
+            seg_count: &self.units.seg_count,
+            has_kills: self.has_kills,
+            has_splits: self.has_splits,
+        })
+    }
+
+    /// Evaluates all archetype columnar chunks in parallel via `rayon`, reusing one
+    /// [`ChunkPositionScratch`] per worker thread and returning per-chunk results in
+    /// deterministic chunk order.
+    pub fn par_map_chunks<T, F>(&self, t: SimTime, map_chunk: F) -> Result<Vec<T>, CoreError>
+    where
+        T: Send,
+        F: Fn(ColumnChunkRef<'_>, ChunkEvalContext<'_>, &mut ChunkPositionScratch) -> T + Sync,
+    {
+        let ctx = self.chunk_eval_context(t)?;
+        let chunks = self.columns.all_chunks();
+        let results = chunks
+            .par_iter()
+            .map_init(ChunkPositionScratch::new, |scratch, &chunk| {
+                map_chunk(chunk, ctx, scratch)
+            })
+            .collect();
+        Ok(results)
+    }
+
     /// Evaluates all alive units at `t` using archetype columnar chunks (SIMD-friendly
     /// contiguous `f64` columns) plus the exact fallback list for anchored and split units.
     pub fn for_each_alive_columnar<F>(&self, t: SimTime, mut visitor: F) -> Result<(), CoreError>
     where
         F: FnMut(ColumnarSample),
     {
-        if !t.is_finite() {
-            return Err(CoreError::NonFiniteTime {
-                time: t,
-                context: "SimulationWorld::for_each_alive_columnar",
-            });
-        }
-
-        let ctx = ChunkEvalContext {
-            timestamp: t,
-            t_kill: &self.units.t_kill,
-            seg_count: &self.units.seg_count,
-            has_kills: self.has_kills,
-            has_splits: self.has_splits,
-        };
+        let ctx = self.chunk_eval_context(t)?;
         let mut scratch = ChunkPositionScratch::new();
         for chunk in self.columns.all_chunks() {
             chunk.for_each_alive(ctx, &mut scratch, &mut visitor);

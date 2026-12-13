@@ -1,6 +1,9 @@
 //! Two-tier render extraction pipeline and top-level engine facade.
 
-use kiseki_core::{CoreError, SimTime, SimulationWorld, eval_appearance};
+use kiseki_core::{
+    COLUMN_CHUNK_CAPACITY, ColumnarSample, CoreError, SimTime, SimulationWorld, eval_appearance,
+    eval_appearance_program,
+};
 
 use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::camera::CameraSnapshot;
@@ -109,5 +112,131 @@ impl KisekiEngine {
             instances.push(ExportInstanceAbi::from(&inst));
         })?;
         Ok(ExportBatch { instances })
+    }
+
+    /// Extracts visible units across 32k archetype columnar chunks in parallel via `rayon`,
+    /// performing post-cull [`eval_appearance_program`] lookups only on visible instances
+    /// and merging per-chunk buffers in deterministic chunk order.
+    pub fn extract_export_batch_parallel(
+        &self,
+        world: &SimulationWorld,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+    ) -> Result<ExportBatch, CoreError> {
+        let mut out = ExportBatch::default();
+        self.extract_export_batch_parallel_into(world, camera, lod_thresholds, timestamp, &mut out)?;
+        Ok(out)
+    }
+
+    /// Extracts visible units across 32k archetype columnar chunks in parallel via `rayon`
+    /// into a caller-owned `out` buffer, reusing its heap allocation across frames to
+    /// avoid per-frame OS page-fault overhead at 100k–1M unit scale.
+    pub fn extract_export_batch_parallel_into(
+        &self,
+        world: &SimulationWorld,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+        out: &mut ExportBatch,
+    ) -> Result<(), CoreError> {
+        out.instances.clear();
+        let frustum = ViewFrustum::from_camera(camera);
+        let appearances = world.appearances();
+
+        // Below one 32k chunk, stay on the calling thread to avoid rayon wake-up overhead.
+        if world.units().len() < COLUMN_CHUNK_CAPACITY {
+            world.for_each_alive_columnar(timestamp, |sample| {
+                if let Some(abi) = Self::cull_and_project_columnar(
+                    sample,
+                    appearances,
+                    &frustum,
+                    camera,
+                    lod_thresholds,
+                    timestamp,
+                ) {
+                    out.instances.push(abi);
+                }
+            })?;
+            return Ok(());
+        }
+
+        let per_chunk = world.par_map_chunks(timestamp, |chunk, ctx, scratch| {
+            let mut local = Vec::with_capacity(chunk.meta().len() / 2);
+            chunk.for_each_alive(ctx, scratch, |sample| {
+                if let Some(abi) = Self::cull_and_project_columnar(
+                    sample,
+                    appearances,
+                    &frustum,
+                    camera,
+                    lod_thresholds,
+                    timestamp,
+                ) {
+                    local.push(abi);
+                }
+            });
+            local
+        })?;
+
+        let mut total_len: usize = per_chunk.iter().map(Vec::len).sum();
+        let mut fallback_instances = Vec::new();
+        world.for_each_alive_fallback(timestamp, |sample| {
+            if let Some(abi) = Self::cull_and_project_columnar(
+                sample,
+                appearances,
+                &frustum,
+                camera,
+                lod_thresholds,
+                timestamp,
+            ) {
+                fallback_instances.push(abi);
+            }
+        })?;
+        total_len += fallback_instances.len();
+
+        out.instances.reserve(total_len);
+        for chunk_buf in per_chunk {
+            out.instances.extend_from_slice(&chunk_buf);
+        }
+        out.instances.extend_from_slice(&fallback_instances);
+
+        Ok(())
+    }
+
+    #[inline]
+    fn cull_and_project_columnar(
+        sample: ColumnarSample,
+        appearances: &kiseki_core::AppearanceTable,
+        frustum: &ViewFrustum,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+    ) -> Option<ExportInstanceAbi> {
+        let world_pos = sample.world_position;
+        let radius = sample.bounding_radius;
+        if !frustum.intersects_sphere(world_pos, radius) {
+            return None;
+        }
+        let dist = camera.distance_to(world_pos);
+        let lod = lod_thresholds.classify(dist)?;
+        let prog = appearances.get(sample.appearance_id)?;
+        let appearance = eval_appearance_program(
+            prog,
+            sample.bounce_count,
+            sample.trigger_generation,
+            timestamp - sample.t_start,
+        );
+        let rel = camera.world_to_camera_relative_f32(world_pos);
+        Some(ExportInstanceAbi {
+            pos_radius: [rel[0], rel[1], rel[2], radius as f32],
+            color_rgba: appearance.color_rgba,
+            material_meta: [
+                appearance.emissive,
+                appearance.dissolve,
+                appearance.atlas_id as f32,
+                (lod as u32) as f32,
+            ],
+            params: appearance.params,
+        })
     }
 }

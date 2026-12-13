@@ -21,12 +21,12 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 3: 32k-Chunk Parallel Execution (`rayon`) & 1M-Unit Benchmarks (`kiseki-core` + `kiseki-render`)
-- [ ] Add `rayon` dependency for lock-free read-only parallel evaluation across 32k columnar chunks.
-- [ ] Add `KisekiEngine::extract_export_batch_parallel` in `kiseki-render` preserving deterministic chunk-ordered output and post-cull `AppearanceTable` lookup only.
-- [ ] Add 1,000,000-unit smoke test (`crates/kiseki-core/tests/scale_1m_smoke.rs`) and 1M release benchmarks in `kernel_bench.rs` and `extract_bench.rs`.
-- [ ] **Exit Gate**:
-  - [ ] 1M-unit smoke test verifies exact parity and sub-frame release performance.
-  - [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
+- [x] Add `rayon` dependency for lock-free read-only parallel evaluation across 32k columnar chunks.
+- [x] Add `KisekiEngine::extract_export_batch_parallel` in `kiseki-render` preserving deterministic chunk-ordered output and post-cull `AppearanceTable` lookup only.
+- [x] Add 1,000,000-unit smoke test (`crates/kiseki-core/tests/scale_1m_smoke.rs`) and 1M release benchmarks in `kernel_bench.rs` and `extract_bench.rs`.
+- [x] **Exit Gate**:
+  - [x] 1M-unit smoke test verifies exact parity and sub-frame release performance.
+  - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 4: Multi-Tier LOD `ExportBatch` & Workspace Verification (`kiseki-render` + `kiseki-wgpu`)
 - [ ] Add `LodExportBatches` (`high`, `medium`, `low`) in `crates/kiseki-render/src/export.rs` (keeping `#[repr(C)]`/`Pod` strictly isolated in `export.rs`).
