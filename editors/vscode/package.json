@@ -1,0 +1,59 @@
+{
+  "name": "kiseki-dmk",
+  "displayName": "Kiseki DMK Language Support",
+  "description": "Syntax highlighting, snippets, and kiseki-lsp integration for .dmk danmaku spell card files.",
+  "version": "0.1.0",
+  "publisher": "kiseki",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "activationEvents": [
+    "onLanguage:dmk"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "dmk",
+        "aliases": [
+          "Kiseki DMK",
+          "dmk"
+        ],
+        "extensions": [
+          ".dmk"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "dmk",
+        "scopeName": "source.dmk",
+        "path": "./syntaxes/dmk.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "dmk",
+        "path": "./snippets/dmk.json"
+      }
+    ],
+    "configuration": {
+      "title": "Kiseki DMK",
+      "properties": {
+        "kiseki.lspPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the kiseki-lsp binary. When empty, searches workspace target/{release,debug}/kiseki-lsp and PATH."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

@@ -1,0 +1,145 @@
+//! Stdio LSP binary (`kiseki-lsp`) for `.dmk` editor integration.
+
+use std::collections::HashMap;
+use std::sync::RwLock;
+
+use kiseki_lsp::{complete_dmk, diagnose_dmk, goto_definition_dmk, hover_dmk};
+use tower_lsp::jsonrpc::Result;
+use tower_lsp::lsp_types::{
+    CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability, InitializeParams,
+    InitializeResult, InitializedParams, OneOf, ServerCapabilities, ServerInfo,
+    TextDocumentSyncCapability, TextDocumentSyncKind, Url,
+};
+use tower_lsp::{Client, LanguageServer, LspService, Server};
+
+struct KisekiLspBackend {
+    client: Client,
+    documents: RwLock<HashMap<Url, String>>,
+}
+
+impl KisekiLspBackend {
+    fn new(client: Client) -> Self {
+        Self {
+            client,
+            documents: RwLock::new(HashMap::new()),
+        }
+    }
+
+    async fn publish_for(&self, uri: Url, text: &str) {
+        let diagnostics = diagnose_dmk(text);
+        self.client.publish_diagnostics(uri, diagnostics, None).await;
+    }
+
+    fn get_doc(&self, uri: &Url) -> Option<String> {
+        self.documents
+            .read()
+            .ok()
+            .and_then(|docs| docs.get(uri).cloned())
+    }
+}
+
+#[tower_lsp::async_trait]
+impl LanguageServer for KisekiLspBackend {
+    async fn initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
+        Ok(InitializeResult {
+            capabilities: ServerCapabilities {
+                text_document_sync: Some(TextDocumentSyncCapability::Kind(
+                    TextDocumentSyncKind::FULL,
+                )),
+                completion_provider: Some(CompletionOptions {
+                    trigger_characters: Some(vec![
+                        ":".to_string(),
+                        "(".to_string(),
+                        ",".to_string(),
+                    ]),
+                    ..CompletionOptions::default()
+                }),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
+                definition_provider: Some(OneOf::Left(true)),
+                ..ServerCapabilities::default()
+            },
+            server_info: Some(ServerInfo {
+                name: "kiseki-lsp".to_string(),
+                version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            }),
+        })
+    }
+
+    async fn initialized(&self, _: InitializedParams) {
+        self.client
+            .log_message(tower_lsp::lsp_types::MessageType::INFO, "kiseki-lsp ready")
+            .await;
+    }
+
+    async fn shutdown(&self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn did_open(&self, params: DidOpenTextDocumentParams) {
+        let uri = params.text_document.uri;
+        let text = params.text_document.text;
+        if let Ok(mut docs) = self.documents.write() {
+            docs.insert(uri.clone(), text.clone());
+        }
+        self.publish_for(uri, &text).await;
+    }
+
+    async fn did_change(&self, params: DidChangeTextDocumentParams) {
+        let uri = params.text_document.uri;
+        if let Some(change) = params.content_changes.into_iter().last() {
+            if let Ok(mut docs) = self.documents.write() {
+                docs.insert(uri.clone(), change.text.clone());
+            }
+            self.publish_for(uri, &change.text).await;
+        }
+    }
+
+    async fn did_close(&self, params: DidCloseTextDocumentParams) {
+        let uri = params.text_document.uri;
+        if let Ok(mut docs) = self.documents.write() {
+            docs.remove(&uri);
+        }
+        self.client.publish_diagnostics(uri, Vec::new(), None).await;
+    }
+
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        let uri = &params.text_document_position.text_document.uri;
+        let pos = params.text_document_position.position;
+        let Some(text) = self.get_doc(uri) else {
+            return Ok(None);
+        };
+        let items = complete_dmk(&text, pos);
+        Ok(Some(CompletionResponse::Array(items)))
+    }
+
+    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let uri = &params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+        let Some(text) = self.get_doc(uri) else {
+            return Ok(None);
+        };
+        Ok(hover_dmk(&text, pos))
+    }
+
+    async fn goto_definition(
+        &self,
+        params: GotoDefinitionParams,
+    ) -> Result<Option<GotoDefinitionResponse>> {
+        let uri = &params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+        let Some(text) = self.get_doc(uri) else {
+            return Ok(None);
+        };
+        Ok(goto_definition_dmk(&text, uri, pos).map(GotoDefinitionResponse::Scalar))
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let stdin = tokio::io::stdin();
+    let stdout = tokio::io::stdout();
+    let (service, socket) = LspService::new(KisekiLspBackend::new);
+    Server::new(stdin, stdout, socket).serve(service).await;
+}

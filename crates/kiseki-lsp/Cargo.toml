@@ -1,0 +1,15 @@
+[package]
+name = "kiseki-lsp"
+description = "Offline Language Server Protocol (LSP) backend for .dmk files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kiseki-dsl = { path = "../kiseki-dsl" }
+kiseki-ir = { path = "../kiseki-ir" }
+tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread"] }
+tower-lsp = "0.20"

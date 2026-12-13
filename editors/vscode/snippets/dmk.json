@@ -1,0 +1,39 @@
+{
+  "Shot Template": {
+    "prefix": "shot",
+    "body": [
+      "shot ${1:orb} {",
+      "    trajectory: linear(${2:0}, ${3:0}, ${4:0}; ${5:6.0}, ${6:0.0}, ${7:0.0})",
+      "    sdf: sphere(${8:0.25})",
+      "    lifetime: ${9:5.0}",
+      "    color: ${10:1.0}, ${11:0.25}, ${12:0.35}, 1.0",
+      "    emissive: ${13:1.8}",
+      "    atlas: ${14:1}",
+      "}"
+    ],
+    "description": "Declare a reusable .dmk shot template"
+  },
+  "Repeat Ring": {
+    "prefix": "ring",
+    "body": [
+      "repeat ${1:32} ring(radius: ${2:1.2}, t_birth: ${3:0.0}, group: ${4:1}, mask: ${5:2}) {",
+      "    alt(${6:shot_a}, ${7:shot_b})",
+      "}"
+    ],
+    "description": "Emit a folded circular ring pattern"
+  },
+  "Smooth Union SDF": {
+    "prefix": "smooth_union",
+    "body": [
+      "smooth_union(sphere(${1:0.24}), capsule(0, 0, 0; 0, ${2:0.6}, 0; ${3:0.16}), ${4:0.12})"
+    ],
+    "description": "Polynomial smooth union of a sphere and capsule"
+  },
+  "Bounded Warp SDF": {
+    "prefix": "warp",
+    "body": [
+      "warp(${1:sphere(0.25)}, bound: ${2:2.0})"
+    ],
+    "description": "Opaque domain warp with explicit conservative Lipschitz bound"
+  }
+}

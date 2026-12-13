@@ -1,0 +1,82 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Kiseki DMK",
+  "scopeName": "source.dmk",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#fields" },
+    { "include": "#builtins" },
+    { "include": "#numbers" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.dmk",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(shot)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.dmk" },
+            "2": { "name": "entity.name.type.dmk" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.dmk",
+          "match": "\\b(repeat|ring|alt|emit)\\b"
+        }
+      ]
+    },
+    "fields": {
+      "patterns": [
+        {
+          "match": "\\b(trajectory|sdf|lifetime|radius|color|emissive|atlas|t_birth|group|mask|bound)\\s*(:)",
+          "captures": {
+            "1": { "name": "variable.other.property.dmk" },
+            "2": { "name": "punctuation.separator.key-value.dmk" }
+          }
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.trajectory.dmk",
+          "match": "\\b(static|linear|accel)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.sdf.dmk",
+          "match": "\\b(sphere|capsule|union|smooth_union|domain_scale|output_scale|warp)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.dmk",
+          "match": "-?\\b\\d+(?:\\.\\d+)?\\b"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.dmk",
+          "match": "[;,]"
+        }
+      ]
+    }
+  }
+}

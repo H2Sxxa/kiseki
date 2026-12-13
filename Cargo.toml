@@ -3,6 +3,7 @@ members = [
     "crates/kiseki-core",
     "crates/kiseki-dsl",
     "crates/kiseki-ir",
+    "crates/kiseki-lsp",
     "crates/kiseki-render",
     "crates/kiseki-wgpu",
 ]
