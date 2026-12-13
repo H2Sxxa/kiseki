@@ -567,6 +567,18 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 "Sample a named 'import anchor { <symbol> }' entity at birth, then fly independently.",
             ),
             snippet_item(
+                "on wall_hit",
+                "reflect(restitution, max_bounces)",
+                "on wall_hit: reflect(restitution: ${1:0.9}, max_bounces: ${2:3})",
+                "Reflect velocity off SDF terrain walls via deterministic Copy-on-Time-Split.",
+            ),
+            snippet_item(
+                "on time",
+                "homing(tag, speed)",
+                "on time(${1:1.0}): homing(${2:player}, ${3:8.0})",
+                "Re-aim toward a snapshot-tracked host entity tag at local elapsed time after birth.",
+            ),
+            snippet_item(
                 "atlas",
                 "u32 (legacy)",
                 "atlas: ${1:0}",

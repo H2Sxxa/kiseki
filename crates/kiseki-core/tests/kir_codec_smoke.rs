@@ -23,6 +23,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
         asset_symbol: None,
         attach_mode: kiseki_ir::AttachMode::Default,
         anchor_symbol: None,
+        triggers: Vec::new(),
     };
 
     KirProgram {

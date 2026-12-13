@@ -393,7 +393,7 @@ impl WallBarrier {
             self.entries.remove(&unit);
             return Ok(None);
         };
-        let Some(seg) = world.segments().get(seg_id) else {
+        let Some(seg) = world.segment_record(seg_id) else {
             self.entries.remove(&unit);
             return Ok(None);
         };
@@ -505,7 +505,7 @@ pub fn resolve_pair_interactions(
         let Some(entry_a) = spatial.entry(unit_a) else {
             continue;
         };
-        let Some(seg_a) = world.segments().get(entry_a.segment) else {
+        let Some(seg_a) = world.segment_record(entry_a.segment) else {
             continue;
         };
         let local_a = TimeInterval::new(
@@ -546,7 +546,7 @@ pub fn resolve_pair_interactions(
             let Some(entry_b) = spatial.entry(unit_b) else {
                 continue;
             };
-            let Some(seg_b) = world.segments().get(entry_b.segment) else {
+            let Some(seg_b) = world.segment_record(entry_b.segment) else {
                 continue;
             };
 
@@ -613,12 +613,10 @@ fn find_relative_sphere_contact(
     cfg: &AdvancementConfig,
 ) -> Result<Option<SimTime>, CoreError> {
     let seg_a = world
-        .segments()
-        .get(target.seg_a)
+        .segment_record(target.seg_a)
         .ok_or(CoreError::EmptySegmentSlice(target.unit_a))?;
     let seg_b = world
-        .segments()
-        .get(target.seg_b)
+        .segment_record(target.seg_b)
         .ok_or(CoreError::EmptySegmentSlice(target.unit_b))?;
 
     let local_a = TimeInterval::new(window.start() - seg_a.t_start, window.end() - seg_a.t_start)?;

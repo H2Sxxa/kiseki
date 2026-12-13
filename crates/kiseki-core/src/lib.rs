@@ -30,9 +30,9 @@ pub use environment::{
     VoxelEnvironmentSnapshot,
 };
 pub use error::CoreError;
-pub use kiseki_ir::{BindingKind, TrajectoryPrimitive, Vec3};
+pub use kiseki_ir::{AttachMode, BindingKind, TrajectoryPrimitive, TriggerRule, Vec3};
 pub use math::SimTime;
-pub use replay::{HostEvent, ReplayEnvironment, ReplayLog};
+pub use replay::{EntitySnapshot, ExternalInputEvent, HostEvent, ReplayEnvironment, ReplayLog};
 pub use simulation::{
     ActiveUnitSample, HostBindings, ProgramHeader, ProgramOrigin, SequentialCursor,
     SimulationWorld, SpawnUnitSpec,

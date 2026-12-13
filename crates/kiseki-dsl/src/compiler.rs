@@ -345,6 +345,7 @@ fn lower_shot_segments(
                         asset_symbol: shot.asset_symbol.clone(),
                         attach_mode: shot.attach_mode,
                         anchor_symbol: shot.anchor_symbol.clone(),
+                        triggers: shot.triggers.clone(),
                     },
                 ));
             }
@@ -365,6 +366,7 @@ fn lower_shot_segments(
                     asset_symbol: shot.asset_symbol.clone(),
                     attach_mode: shot.attach_mode,
                     anchor_symbol: shot.anchor_symbol.clone(),
+                    triggers: shot.triggers.clone(),
                 },
             )])
         }

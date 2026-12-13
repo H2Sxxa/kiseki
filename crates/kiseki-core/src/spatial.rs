@@ -267,7 +267,7 @@ impl SlidingSpatialHash {
                 self.evict(unit);
                 continue;
             };
-            let Some(seg) = world.segments().get(seg_id) else {
+            let Some(seg) = world.segment_record(seg_id) else {
                 self.evict(unit);
                 continue;
             };

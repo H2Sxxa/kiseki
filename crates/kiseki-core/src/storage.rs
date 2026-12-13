@@ -12,9 +12,45 @@ use crate::math::SimTime;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct UnitId(pub u32);
 
-/// Opaque handle identifying an immutable segment record in [`SegmentPool`].
+/// Opaque handle identifying an immutable segment record in [`SegmentPool`] or a
+/// columnar-backed unanchored single-segment slot in [`crate::ColumnarStore`].
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SegmentId(pub u32);
+
+impl SegmentId {
+    /// High bit flagging a segment handle backed directly by [`crate::ColumnarStore`]
+    /// (eliminates duplicate `SegmentPool` storage for unanchored single-segment units).
+    pub const COLUMNAR_BIT: u32 = 1 << 31;
+
+    /// Returns `true` if this segment handle points directly into [`crate::ColumnarStore`].
+    #[inline]
+    pub const fn is_columnar(self) -> bool {
+        (self.0 & Self::COLUMNAR_BIT) != 0
+    }
+
+    /// Packs a columnar `(archetype, chunk_idx, lane_idx)` slot into a tagged [`SegmentId`].
+    #[inline]
+    pub(crate) const fn from_columnar_slot(archetype: u8, chunk: u32, lane: u16) -> Self {
+        Self(
+            Self::COLUMNAR_BIT
+                | (((archetype as u32) & 0x7) << 28)
+                | ((chunk & 0xFFFF) << 12)
+                | ((lane as u32) & 0x0FFF),
+        )
+    }
+
+    /// Unpacks `(archetype, chunk_idx, lane_idx)` if this handle is columnar-backed.
+    #[inline]
+    pub(crate) const fn to_columnar_slot(self) -> Option<(u8, usize, usize)> {
+        if !self.is_columnar() {
+            return None;
+        }
+        let arch = ((self.0 >> 28) & 0x7) as u8;
+        let chunk = ((self.0 >> 12) & 0xFFFF) as usize;
+        let lane = (self.0 & 0x0FFF) as usize;
+        Some((arch, chunk, lane))
+    }
+}
 
 /// Opaque handle identifying an immutable transform anchor in [`AnchorTable`].
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

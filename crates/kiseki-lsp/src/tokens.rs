@@ -233,6 +233,10 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
                 | "material"
                 | "parameter"
                 | "tag"
+                | "on"
+                | "wall_hit"
+                | "reflect"
+                | "homing"
                 | "let"
         ),
         LanguageKind::World => matches!(

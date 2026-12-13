@@ -41,8 +41,8 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 - Full 1M visible extraction + parallel 64 MB flat scatter (`extract_flat_parallel_1m_reused_scratch`): **14.78 ms** (67.7 Melem/s)
 
 ## Recorded Architecture Audit Notes (`ARCHITECTURE.md` v2.2)
-All 12 hard Verification Constraints pass. Three non-blocking engineering follow-ups recorded for later milestones:
-1. **Dual storage memory overhead**: Unanchored single-segment units are currently stored in both `SegmentPool` and `ColumnarStore` (both immutable/append-only, so Axiom I holds, but 1M units duplicate ~224 MB). Unify `SegmentPool` to reference `ColumnarStore` slots if tighter RAM footprint is needed.
-2. **Terrain-coupled render extraction (Corollary 1.4)**: `WallBarrier::is_alive` enforces `t_wall`, while `KisekiEngine::extract_*` currently operates in terrain-free mode (`t_birth <= t < min(t_raw_death, t_kill)`). Wire `WallBarrier` / `EnvironmentField` into terrain-coupled extraction in Goal 04.
-3. **`ExternalInputEvent` replay log & `Trigger` IR combinators (Corollary 7.2)**: `split_unit` / `kill_unit` exist in `kiseki-core`, while first-class `.dmk`/`.kir` `Trigger` combinators (e.g. `on wall_hit { reflect }`, `homing`) and `EntitySnapshot` / `ExternalInputEvent` replay logs remain open contracts for future DSL/runtime expansion.
+All 12 hard Verification Constraints pass. All three recorded engineering follow-ups are now resolved:
+1. [x] **Dual storage memory overhead**: Unanchored single-segment units are stored exclusively in `ColumnarStore` via tagged columnar `SegmentId` handles (`SegmentId::COLUMNAR_BIT`), eliminating duplicate `SegmentPool` records (~224 MB saved at 1M units) while materializing into `SegmentPool` lazily on `split_unit`.
+2. [x] **Terrain-coupled render extraction (Corollary 1.4)**: Both Tier-1 (`KisekiEngine::extract_semantic_frame_with_terrain`) and Tier-2 (`KisekiEngine::extract_export_batch_with_terrain`) enforce full `t_birth <= t < min(t_raw_death, t_kill, t_wall)` liveness via `TerrainBarrierContext`.
+3. [x] **`ExternalInputEvent` replay log & `Trigger` IR combinators (Corollary 7.2)**: Added first-class `TriggerRule` (`WallReflect`, `Homing`) in `kiseki-ir` / `kiseki-dsl` (`on wall_hit: reflect(...)`, `on time(t): homing(...)`), `EntitySnapshot` / `ExternalInputEvent` in `ReplayLog`, and deterministic `SimulationWorld::evaluate_triggers_up_to`.
 

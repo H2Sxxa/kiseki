@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use kiseki_ir::{
     AttachMode, BindingKind, BindingManifest, CURRENT_SCHEMA_VERSION, KirProgram, SdfNode,
-    SdfPrimitive, TrajectoryPrimitive, Vec3,
+    SdfPrimitive, TrajectoryPrimitive, TriggerRule, Vec3,
 };
 
 /// Versioned header of a compiled simulation program.
@@ -13,9 +13,12 @@ pub use kiseki_ir::ProgramHeader;
 use rayon::prelude::*;
 
 use crate::appearance::{AppearanceProgram, AppearanceState, eval_appearance};
+use crate::collision::{AdvancementConfig, WallBarrier};
 use crate::columns::{ChunkEvalContext, ChunkPositionScratch, ColumnChunkRef, ColumnarSample, ColumnarStore};
+use crate::environment::EnvironmentField;
 use crate::error::CoreError;
 use crate::math::SimTime;
+use crate::replay::{EntitySnapshot, HostEvent, ReplayEnvironment, ReplayLog};
 use crate::storage::{
     AnchorId, AnchorTable, AppearanceTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId,
     SegmentPool, SegmentRecord, UnitId, UnitTable,
@@ -154,6 +157,8 @@ pub struct SimulationWorld {
     has_kills: bool,
     has_splits: bool,
     cold: ColdSideTable,
+    entity_snapshots: HashMap<String, Vec<(SimTime, EntitySnapshot)>>,
+    unit_triggers: HashMap<UnitId, Vec<TriggerRule>>,
 }
 
 impl SimulationWorld {
@@ -167,9 +172,20 @@ impl SimulationWorld {
         &self.units
     }
 
-    /// Returns read-only access to the append-only segment pool.
+    /// Returns read-only access to the append-only segment pool (anchored and split units).
     pub fn segments(&self) -> &SegmentPool {
         &self.segments
+    }
+
+    /// Resolves any [`SegmentId`] (whether pool-backed or columnar-backed) into its immutable
+    /// [`SegmentRecord`] in `O(1)` time.
+    #[inline]
+    pub fn segment_record(&self, segment_id: SegmentId) -> Option<SegmentRecord> {
+        if segment_id.is_columnar() {
+            self.columns.reconstruct_record(segment_id, &self.appearances)
+        } else {
+            self.segments.get(segment_id).copied()
+        }
     }
 
     /// Returns read-only access to the anchor table.
@@ -236,14 +252,31 @@ impl SimulationWorld {
         }
 
         let appearance_id = self.appearances.intern(spec.header.appearance);
-        let seg_id = self.segments.push(SegmentRecord {
-            t_start: spec.t_birth,
-            t_end: spec.t_raw_death,
-            trajectory: spec.trajectory,
-            header: spec.header,
-        });
-
         let unit_id = UnitId(self.units.len() as u32);
+
+        // Store unanchored single-segment units exclusively in `ColumnarStore` to eliminate
+        // duplicate `SegmentPool` memory (~224 MB saved at 1M units). Anchored units go into
+        // `SegmentPool` + `fallback_units`.
+        let seg_id = if spec.anchor.is_none() {
+            self.columns.push_unanchored(
+                unit_id,
+                spec.t_birth,
+                spec.t_raw_death,
+                spec.trajectory,
+                &spec.header,
+                appearance_id,
+            )
+        } else {
+            let id = self.segments.push(SegmentRecord {
+                t_start: spec.t_birth,
+                t_end: spec.t_raw_death,
+                trajectory: spec.trajectory,
+                header: spec.header,
+            });
+            self.fallback_units.push(unit_id);
+            id
+        };
+
         self.units.t_birth.push(spec.t_birth);
         self.units.t_raw_death.push(spec.t_raw_death);
         self.units.t_kill.push(f64::INFINITY);
@@ -253,19 +286,6 @@ impl SimulationWorld {
         self.units.collision_group.push(spec.collision_group);
         self.units.collision_mask.push(spec.collision_mask);
         self.cold.push(spec.cold_payload);
-
-        if spec.anchor.is_none() {
-            self.columns.push_unanchored(
-                unit_id,
-                spec.t_birth,
-                spec.t_raw_death,
-                spec.trajectory,
-                &spec.header,
-                appearance_id,
-            );
-        } else {
-            self.fallback_units.push(unit_id);
-        }
 
         Ok(unit_id)
     }
@@ -309,7 +329,15 @@ impl SimulationWorld {
             return Err(CoreError::EmptySegmentSlice(unit));
         }
 
-        let existing = self.segments.slice(offset, count).to_vec();
+        let existing = if count == 1 && SegmentId(offset).is_columnar() {
+            let rec = self
+                .columns
+                .reconstruct_record(SegmentId(offset), &self.appearances)
+                .ok_or(CoreError::EmptySegmentSlice(unit))?;
+            vec![rec]
+        } else {
+            self.segments.slice(offset, count).to_vec()
+        };
         let tail = existing[existing.len() - 1];
         if t_split <= tail.t_start || t_split >= tail.t_end {
             return Err(CoreError::InvalidSplitTime {
@@ -373,6 +401,9 @@ impl SimulationWorld {
         let idx = self.units.index(unit)?;
         let offset = self.units.seg_offset[idx];
         let count = self.units.seg_count[idx];
+        if count == 1 && SegmentId(offset).is_columnar() {
+            return Ok(Some(SegmentId(offset)));
+        }
         let slice = self.segments.slice(offset, count);
         let pos = slice.partition_point(|seg| seg.t_start <= t);
         if pos == 0 {
@@ -401,6 +432,11 @@ impl SimulationWorld {
         let idx = self.units.index(unit)?;
         let offset = self.units.seg_offset[idx];
         let count = self.units.seg_count[idx];
+        if count == 1 && SegmentId(offset).is_columnar() {
+            cursor.last_time = Some(t);
+            cursor.local_index = 0;
+            return Ok(Some(SegmentId(offset)));
+        }
         let slice = self.segments.slice(offset, count);
         if slice.is_empty() {
             return Ok(None);
@@ -447,8 +483,7 @@ impl SimulationWorld {
         }
         let idx = self.units.index(unit)?;
         let seg = self
-            .segments
-            .get(segment_id)
+            .segment_record(segment_id)
             .ok_or(CoreError::EmptySegmentSlice(unit))?;
         let local_pos = seg.trajectory.eval(t - seg.t_start)?;
         match self.units.anchor[idx] {
@@ -483,10 +518,9 @@ impl SimulationWorld {
         }
         let _idx = self.units.index(unit)?;
         let seg = self
-            .segments
-            .get(segment_id)
+            .segment_record(segment_id)
             .ok_or(CoreError::EmptySegmentSlice(unit))?;
-        Ok(eval_appearance(seg, t - seg.t_start))
+        Ok(eval_appearance(&seg, t - seg.t_start))
     }
 
     /// Iterates all alive units at `t` directly over contiguous hot SoA control slices
@@ -518,6 +552,23 @@ impl SimulationWorld {
             let offset = seg_offset[i];
             let count = seg_count[i];
             if count == 0 {
+                continue;
+            }
+            if count == 1 && SegmentId(offset).is_columnar() {
+                let seg_id = SegmentId(offset);
+                let Some(seg) = self.columns.reconstruct_record(seg_id, &self.appearances) else {
+                    continue;
+                };
+                if t < seg.t_start || t >= seg.t_end {
+                    continue;
+                }
+                let world_position = seg.trajectory.eval(t - seg.t_start)?;
+                visitor(ActiveUnitSample {
+                    unit_id: UnitId(i as u32),
+                    segment_id: seg_id,
+                    segment: &seg,
+                    world_position,
+                });
                 continue;
             }
             let slice = self.segments.slice(offset, count);
@@ -853,10 +904,300 @@ impl SimulationWorld {
         }
 
         let mut spawned = Vec::with_capacity(specs.len());
-        for spec in specs {
-            spawned.push(self.spawn_unit(spec)?);
+        for (spec, spawn) in specs.into_iter().zip(program.spawns.iter()) {
+            let unit_id = self.spawn_unit(spec)?;
+            let triggers = &program.templates[spawn.template_id as usize].triggers;
+            if !triggers.is_empty() {
+                self.unit_triggers.insert(unit_id, triggers.clone());
+            }
+            spawned.push(unit_id);
         }
         Ok(spawned)
+    }
+
+    /// Records a timestamped external host [`EntitySnapshot`] in append-only chronological order.
+    pub fn record_entity_snapshot(
+        &mut self,
+        t: SimTime,
+        snapshot: EntitySnapshot,
+    ) -> Result<(), CoreError> {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::record_entity_snapshot",
+            });
+        }
+        let entries = self
+            .entity_snapshots
+            .entry(snapshot.tag.clone())
+            .or_default();
+        if let Some(&(prev_t, _)) = entries.last()
+            && t < prev_t
+        {
+            return Err(CoreError::NonMonotonicEventTime {
+                prev: prev_t,
+                current: t,
+            });
+        }
+        entries.push((t, snapshot));
+        Ok(())
+    }
+
+    /// Returns the most recent [`EntitySnapshot`] for `tag` at or before `t` in `O(log n)` time.
+    pub fn entity_snapshot_at(&self, tag: &str, t: SimTime) -> Option<&EntitySnapshot> {
+        let entries = self.entity_snapshots.get(tag)?;
+        let pos = entries.partition_point(|(ts, _)| *ts <= t);
+        if pos == 0 {
+            None
+        } else {
+            Some(&entries[pos - 1].1)
+        }
+    }
+
+    /// Returns the declarative [`TriggerRule`] slice attached to `unit`, if any.
+    pub fn unit_triggers(&self, unit: UnitId) -> &[TriggerRule] {
+        self.unit_triggers
+            .get(&unit)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Evaluates all declarative [`TriggerRule`]s (`WallReflect`, `Homing`) up to `t_horizon`
+    /// in deterministic chronological order, applying and recording each Copy-on-Time-Split
+    /// as a [`HostEvent::SplitUnit`] in `replay`.
+    ///
+    /// Replaying `replay` on a fresh world reproduces identical trajectories without re-sweeping.
+    pub fn evaluate_triggers_up_to<E: EnvironmentField + ReplayEnvironment>(
+        &mut self,
+        env: &mut E,
+        barrier: &mut WallBarrier,
+        cfg: &AdvancementConfig,
+        t_horizon: SimTime,
+        replay: &mut ReplayLog,
+    ) -> Result<usize, CoreError> {
+        if !t_horizon.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t_horizon,
+                context: "SimulationWorld::evaluate_triggers_up_to",
+            });
+        }
+        if self.unit_triggers.is_empty() {
+            return Ok(0);
+        }
+
+        let mut trigger_units: Vec<UnitId> = self.unit_triggers.keys().copied().collect();
+        trigger_units.sort_unstable();
+
+        let mut total_fired = 0usize;
+        let max_passes = trigger_units.len().saturating_mul(16).max(16);
+
+        for _ in 0..max_passes {
+            let mut next_event: Option<(SimTime, UnitId, TrajectoryPrimitive, SegmentHeader)> =
+                None;
+
+            for &unit in &trigger_units {
+                let idx = self.units.index(unit)?;
+                let t_birth = self.units.t_birth[idx];
+                let t_death = self.units.t_raw_death[idx].min(self.units.t_kill[idx]);
+                if t_birth >= t_horizon || t_birth >= t_death {
+                    continue;
+                }
+
+                let offset = self.units.seg_offset[idx];
+                let count = self.units.seg_count[idx];
+                if count == 0 {
+                    continue;
+                }
+                let tail_seg_id = if count == 1 && SegmentId(offset).is_columnar() {
+                    SegmentId(offset)
+                } else {
+                    SegmentId(offset + count - 1)
+                };
+                let Some(seg) = self.segment_record(tail_seg_id) else {
+                    continue;
+                };
+                let seg_end = seg.t_end.min(t_death).min(t_horizon);
+                if seg.t_start >= seg_end {
+                    continue;
+                }
+
+                let rules = self.unit_triggers.get(&unit).cloned().unwrap_or_default();
+                for rule in rules {
+                    match rule {
+                        TriggerRule::WallReflect {
+                            restitution,
+                            max_bounces,
+                        } => {
+                            if seg.header.bounce_count >= max_bounces {
+                                continue;
+                            }
+                            let Some(hit) = barrier.resolve_wall_hit(
+                                self,
+                                env,
+                                unit,
+                                seg.t_start,
+                                seg_end,
+                                cfg,
+                            )?
+                            else {
+                                continue;
+                            };
+                            if hit.t_hit <= seg.t_start || hit.t_hit >= seg.t_end {
+                                continue;
+                            }
+                            let vel = eval_trajectory_velocity(&seg.trajectory, hit.t_hit - seg.t_start);
+                            let vn = vel.x * hit.normal.x
+                                + vel.y * hit.normal.y
+                                + vel.z * hit.normal.z;
+                            if vn >= 0.0 {
+                                continue;
+                            }
+                            let factor = 1.0 + restitution;
+                            let reflected = Vec3::new(
+                                vel.x - factor * vn * hit.normal.x,
+                                vel.y - factor * vn * hit.normal.y,
+                                vel.z - factor * vn * hit.normal.z,
+                            );
+                            let start_pos = Vec3::new(
+                                hit.position.x + hit.normal.x * (cfg.epsilon * 4.0),
+                                hit.position.y + hit.normal.y * (cfg.epsilon * 4.0),
+                                hit.position.z + hit.normal.z * (cfg.epsilon * 4.0),
+                            );
+                            let next_traj = match seg.trajectory {
+                                TrajectoryPrimitive::ConstantAcceleration { acceleration, .. } => {
+                                    TrajectoryPrimitive::constant_acceleration(
+                                        start_pos,
+                                        reflected,
+                                        acceleration,
+                                    )?
+                                }
+                                _ => TrajectoryPrimitive::linear(start_pos, reflected)?,
+                            };
+                            let mut next_header = seg.header;
+                            next_header.bounce_count = next_header.bounce_count.saturating_add(1);
+                            next_header.trigger_generation =
+                                next_header.trigger_generation.saturating_add(1);
+
+                            if next_event
+                                .as_ref()
+                                .is_none_or(|(best_t, best_u, _, _)| {
+                                    (hit.t_hit, unit) < (*best_t, *best_u)
+                                })
+                            {
+                                next_event = Some((hit.t_hit, unit, next_traj, next_header));
+                            }
+                        }
+                        TriggerRule::Homing {
+                            at_local_t,
+                            target_tag,
+                            speed,
+                        } => {
+                            if seg.header.trigger_generation > 0 {
+                                continue;
+                            }
+                            let t_split = t_birth + at_local_t;
+                            if t_split <= seg.t_start || t_split >= seg_end {
+                                continue;
+                            }
+                            let Some(snap) = self.entity_snapshot_at(&target_tag, t_split) else {
+                                continue;
+                            };
+                            let cur_pos = self.eval_segment_position(unit, tail_seg_id, t_split)?;
+                            let delta = snap.position - cur_pos;
+                            let len = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z)
+                                .sqrt();
+                            if len <= 1e-9 {
+                                continue;
+                            }
+                            let vel = Vec3::new(
+                                delta.x / len * speed,
+                                delta.y / len * speed,
+                                delta.z / len * speed,
+                            );
+                            let next_traj = TrajectoryPrimitive::linear(cur_pos, vel)?;
+                            let mut next_header = seg.header;
+                            next_header.trigger_generation =
+                                next_header.trigger_generation.saturating_add(1);
+
+                            if next_event
+                                .as_ref()
+                                .is_none_or(|(best_t, best_u, _, _)| {
+                                    (t_split, unit) < (*best_t, *best_u)
+                                })
+                            {
+                                next_event = Some((t_split, unit, next_traj, next_header));
+                            }
+                        }
+                    }
+                }
+            }
+
+            let Some((t_ev, unit, next_traj, next_header)) = next_event else {
+                break;
+            };
+            replay.apply_and_record(
+                HostEvent::SplitUnit {
+                    t: t_ev,
+                    unit,
+                    next_trajectory: next_traj,
+                    next_header: Box::new(next_header),
+                },
+                self,
+                env,
+            )?;
+            total_fired += 1;
+        }
+
+        Ok(total_fired)
+    }
+}
+
+fn eval_trajectory_velocity(traj: &TrajectoryPrimitive, tau: f64) -> Vec3 {
+    match *traj {
+        TrajectoryPrimitive::Static { .. } => Vec3::ZERO,
+        TrajectoryPrimitive::Linear { velocity, .. } => velocity,
+        TrajectoryPrimitive::ConstantAcceleration {
+            velocity,
+            acceleration,
+            ..
+        } => Vec3::new(
+            velocity.x + acceleration.x * tau,
+            velocity.y + acceleration.y * tau,
+            velocity.z + acceleration.z * tau,
+        ),
+        TrajectoryPrimitive::CircularArc {
+            radius,
+            initial_angle,
+            angular_velocity,
+            axial_velocity,
+            ..
+        } => {
+            let theta = initial_angle + angular_velocity * tau;
+            let (s, c) = theta.sin_cos();
+            Vec3::new(
+                -radius * angular_velocity * s,
+                axial_velocity,
+                radius * angular_velocity * c,
+            )
+        }
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => {
+            let d = duration.max(1e-12);
+            let s = (tau / d).clamp(0.0, 1.0);
+            let dh00 = 6.0 * s * s - 6.0 * s;
+            let dh10 = 3.0 * s * s - 4.0 * s + 1.0;
+            let dh01 = -6.0 * s * s + 6.0 * s;
+            let dh11 = 3.0 * s * s - 2.0 * s;
+            Vec3::new(
+                (dh00 * p0.x + dh01 * p1.x) / d + dh10 * v0.x + dh11 * v1.x,
+                (dh00 * p0.y + dh01 * p1.y) / d + dh10 * v0.y + dh11 * v1.y,
+                (dh00 * p0.z + dh01 * p1.z) / d + dh10 * v0.z + dh11 * v1.z,
+            )
+        }
     }
 }
 

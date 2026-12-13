@@ -13,6 +13,33 @@ pub const KIR_HEADER_BYTES: usize = 14;
 const TRAILER_TAG_SPAWN_ORIGIN_TIMES: u8 = 1;
 const TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS: u8 = 2;
 const TRAILER_TAG_TEMPLATE_ATTACH: u8 = 3;
+const TRAILER_TAG_TEMPLATE_TRIGGERS: u8 = 4;
+
+/// Declarative trigger combinator attached to a [`CurveTemplate`] (Corollary 7.2).
+///
+/// Trigger firings execute deterministic Copy-on-Time-Split transitions recorded into
+/// `ReplayLog`, preserving Axiom I immutability and bit-identical replay.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TriggerRule {
+    /// Reflect velocity off an SDF wall surface upon `wall_hit` (`v' = v - (1 + e)(v·n)n`),
+    /// performing Copy-on-Time-Split up to `max_bounces` times.
+    WallReflect {
+        /// Coefficient of restitution (`>= 0.0`, e.g. `1.0` for perfectly elastic bounce).
+        restitution: f64,
+        /// Maximum number of reflections before wall impact terminates the unit.
+        max_bounces: u32,
+    },
+    /// Re-aim a unit toward a snapshot-tracked host entity tag at `at_local_t` seconds
+    /// after birth.
+    Homing {
+        /// Local elapsed time after birth (`> 0.0`) at which the re-aim split fires.
+        at_local_t: f64,
+        /// Target entity tag resolved from the host's `EntitySnapshot` log (e.g. `"player"`).
+        target_tag: String,
+        /// Outgoing linear speed in world units per second (`> 0.0`).
+        speed: f64,
+    },
+}
 
 /// Per-shot coordinate attachment policy controlling how spawned units bind to a host anchor.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -66,6 +93,8 @@ pub struct CurveTemplate {
     pub attach_mode: AttachMode,
     /// Optional symbolic anchor name (`BindingKind::Anchor`) resolved via host bindings at load time.
     pub anchor_symbol: Option<String>,
+    /// Declarative trigger rules (e.g. `on wall_hit: reflect(...)`, `on time(...): homing(...)`).
+    pub triggers: Vec<TriggerRule>,
 }
 
 /// Lightweight per-instance spawn referencing a shared [`CurveTemplate`].
@@ -261,6 +290,58 @@ impl KirProgram {
             }
         }
 
+        let trigger_overrides: Vec<(u32, &[TriggerRule])> = self
+            .templates
+            .iter()
+            .enumerate()
+            .filter(|(_, tpl)| !tpl.triggers.is_empty())
+            .map(|(idx, tpl)| (idx as u32, tpl.triggers.as_slice()))
+            .collect();
+        if !trigger_overrides.is_empty() {
+            payload.push(TRAILER_TAG_TEMPLATE_TRIGGERS);
+            write_u32(&mut payload, trigger_overrides.len())?;
+            for (idx, rules) in trigger_overrides {
+                payload.extend_from_slice(&idx.to_le_bytes());
+                write_u32(&mut payload, rules.len())?;
+                for rule in rules {
+                    match rule {
+                        TriggerRule::WallReflect {
+                            restitution,
+                            max_bounces,
+                        } => {
+                            if !restitution.is_finite() || *restitution < 0.0 {
+                                return Err(IrError::InvalidBytecode {
+                                    reason: "WallReflect restitution must be finite and >= 0",
+                                });
+                            }
+                            payload.push(0);
+                            write_f64(&mut payload, *restitution);
+                            payload.extend_from_slice(&max_bounces.to_le_bytes());
+                        }
+                        TriggerRule::Homing {
+                            at_local_t,
+                            target_tag,
+                            speed,
+                        } => {
+                            if !at_local_t.is_finite()
+                                || *at_local_t <= 0.0
+                                || !speed.is_finite()
+                                || *speed <= 0.0
+                            {
+                                return Err(IrError::InvalidBytecode {
+                                    reason: "Homing at_local_t and speed must be finite and > 0",
+                                });
+                            }
+                            payload.push(1);
+                            write_f64(&mut payload, *at_local_t);
+                            write_string(&mut payload, target_tag)?;
+                            write_f64(&mut payload, *speed);
+                        }
+                    }
+                }
+            }
+        }
+
         let payload_len = u32::try_from(payload.len()).map_err(|_| IrError::InvalidBytecode {
             reason: "encoded .kir payload exceeds u32::MAX bytes",
         })?;
@@ -353,6 +434,7 @@ impl KirProgram {
                 asset_symbol: None,
                 attach_mode: AttachMode::Default,
                 anchor_symbol: None,
+                triggers: Vec::new(),
             });
         }
 
@@ -397,6 +479,7 @@ impl KirProgram {
         let mut seen_origin_trailer = false;
         let mut seen_asset_trailer = false;
         let mut seen_attach_trailer = false;
+        let mut seen_trigger_trailer = false;
         while cursor.remaining() > 0 {
             match cursor.read_u8()? {
                 TRAILER_TAG_SPAWN_ORIGIN_TIMES => {
@@ -502,6 +585,77 @@ impl KirProgram {
                         }
                         templates[tpl_idx].attach_mode = mode;
                         templates[tpl_idx].anchor_symbol = symbol;
+                    }
+                }
+                TRAILER_TAG_TEMPLATE_TRIGGERS => {
+                    if seen_trigger_trailer {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "duplicate template trigger trailer block",
+                        });
+                    }
+                    seen_trigger_trailer = true;
+                    let override_count = cursor.read_u32()? as usize;
+                    if override_count > templates.len() {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "template trigger override count exceeds template count",
+                        });
+                    }
+                    for _ in 0..override_count {
+                        let tpl_idx = cursor.read_u32()? as usize;
+                        if tpl_idx >= templates.len() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "decoded template trigger index out of range",
+                            });
+                        }
+                        if !templates[tpl_idx].triggers.is_empty() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "duplicate template trigger override",
+                            });
+                        }
+                        let rule_count = cursor.read_u32()? as usize;
+                        let mut rules = Vec::with_capacity(rule_count);
+                        for _ in 0..rule_count {
+                            match cursor.read_u8()? {
+                                0 => {
+                                    let restitution = cursor.read_f64()?;
+                                    let max_bounces = cursor.read_u32()?;
+                                    if !restitution.is_finite() || restitution < 0.0 {
+                                        return Err(IrError::InvalidBytecode {
+                                            reason: "decoded WallReflect restitution is invalid",
+                                        });
+                                    }
+                                    rules.push(TriggerRule::WallReflect {
+                                        restitution,
+                                        max_bounces,
+                                    });
+                                }
+                                1 => {
+                                    let at_local_t = cursor.read_f64()?;
+                                    let target_tag = cursor.read_string()?;
+                                    let speed = cursor.read_f64()?;
+                                    if !at_local_t.is_finite()
+                                        || at_local_t <= 0.0
+                                        || !speed.is_finite()
+                                        || speed <= 0.0
+                                    {
+                                        return Err(IrError::InvalidBytecode {
+                                            reason: "decoded Homing parameters are invalid",
+                                        });
+                                    }
+                                    rules.push(TriggerRule::Homing {
+                                        at_local_t,
+                                        target_tag,
+                                        speed,
+                                    });
+                                }
+                                _ => {
+                                    return Err(IrError::InvalidBytecode {
+                                        reason: "unknown TriggerRule tag",
+                                    });
+                                }
+                            }
+                        }
+                        templates[tpl_idx].triggers = rules;
                     }
                 }
                 _ => {

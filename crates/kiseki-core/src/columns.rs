@@ -4,7 +4,8 @@
 use kiseki_ir::{TrajectoryPrimitive, Vec3};
 
 use crate::math::SimTime;
-use crate::storage::{AppearanceId, SegmentHeader, UnitId};
+use crate::appearance::AppearanceProgram;
+use crate::storage::{AppearanceId, AppearanceTable, SegmentHeader, SegmentId, SegmentRecord, UnitId};
 
 /// Maximum number of units stored per archetype column chunk (fits L2/L3 cache and
 /// provides natural work-stealing granularity for parallel evaluation).
@@ -438,7 +439,8 @@ impl ColumnarStore {
         Self::default()
     }
 
-    /// Appends an immutable unanchored single-segment unit to its matching archetype chunk.
+    /// Appends an immutable unanchored single-segment unit to its matching archetype chunk
+    /// and returns a tagged columnar [`SegmentId`] referencing its slot directly.
     pub fn push_unanchored(
         &mut self,
         unit_id: UnitId,
@@ -447,7 +449,7 @@ impl ColumnarStore {
         trajectory: TrajectoryPrimitive,
         header: &SegmentHeader,
         appearance_id: AppearanceId,
-    ) {
+    ) -> SegmentId {
         match trajectory {
             TrajectoryPrimitive::Static { origin } => {
                 if self
@@ -457,14 +459,17 @@ impl ColumnarStore {
                 {
                     self.static_chunks.push(StaticChunk::default());
                 }
+                let chunk_idx = (self.static_chunks.len() - 1) as u32;
                 let chunk = self
                     .static_chunks
                     .last_mut()
                     .unwrap_or_else(|| unreachable!());
+                let lane = chunk.meta.len() as u16;
                 chunk.meta.push(unit_id, t_start, t_end, header, appearance_id);
                 chunk.ox.push(origin.x);
                 chunk.oy.push(origin.y);
                 chunk.oz.push(origin.z);
+                SegmentId::from_columnar_slot(0, chunk_idx, lane)
             }
             TrajectoryPrimitive::Linear { origin, velocity } => {
                 if self
@@ -474,10 +479,12 @@ impl ColumnarStore {
                 {
                     self.linear_chunks.push(LinearChunk::default());
                 }
+                let chunk_idx = (self.linear_chunks.len() - 1) as u32;
                 let chunk = self
                     .linear_chunks
                     .last_mut()
                     .unwrap_or_else(|| unreachable!());
+                let lane = chunk.meta.len() as u16;
                 chunk.meta.push(unit_id, t_start, t_end, header, appearance_id);
                 chunk.ox.push(origin.x);
                 chunk.oy.push(origin.y);
@@ -485,6 +492,7 @@ impl ColumnarStore {
                 chunk.vx.push(velocity.x);
                 chunk.vy.push(velocity.y);
                 chunk.vz.push(velocity.z);
+                SegmentId::from_columnar_slot(1, chunk_idx, lane)
             }
             TrajectoryPrimitive::ConstantAcceleration {
                 origin,
@@ -498,10 +506,12 @@ impl ColumnarStore {
                 {
                     self.accel_chunks.push(AccelChunk::default());
                 }
+                let chunk_idx = (self.accel_chunks.len() - 1) as u32;
                 let chunk = self
                     .accel_chunks
                     .last_mut()
                     .unwrap_or_else(|| unreachable!());
+                let lane = chunk.meta.len() as u16;
                 chunk.meta.push(unit_id, t_start, t_end, header, appearance_id);
                 chunk.ox.push(origin.x);
                 chunk.oy.push(origin.y);
@@ -512,6 +522,7 @@ impl ColumnarStore {
                 chunk.ax.push(acceleration.x);
                 chunk.ay.push(acceleration.y);
                 chunk.az.push(acceleration.z);
+                SegmentId::from_columnar_slot(2, chunk_idx, lane)
             }
             TrajectoryPrimitive::CircularArc {
                 center,
@@ -527,10 +538,12 @@ impl ColumnarStore {
                 {
                     self.arc_chunks.push(ArcChunk::default());
                 }
+                let chunk_idx = (self.arc_chunks.len() - 1) as u32;
                 let chunk = self
                     .arc_chunks
                     .last_mut()
                     .unwrap_or_else(|| unreachable!());
+                let lane = chunk.meta.len() as u16;
                 chunk.meta.push(unit_id, t_start, t_end, header, appearance_id);
                 chunk.cx.push(center.x);
                 chunk.cy.push(center.y);
@@ -539,6 +552,7 @@ impl ColumnarStore {
                 chunk.initial_angle.push(initial_angle);
                 chunk.angular_velocity.push(angular_velocity);
                 chunk.axial_velocity.push(axial_velocity);
+                SegmentId::from_columnar_slot(3, chunk_idx, lane)
             }
             TrajectoryPrimitive::CubicHermite {
                 p0,
@@ -554,10 +568,12 @@ impl ColumnarStore {
                 {
                     self.hermite_chunks.push(HermiteChunk::default());
                 }
+                let chunk_idx = (self.hermite_chunks.len() - 1) as u32;
                 let chunk = self
                     .hermite_chunks
                     .last_mut()
                     .unwrap_or_else(|| unreachable!());
+                let lane = chunk.meta.len() as u16;
                 chunk.meta.push(unit_id, t_start, t_end, header, appearance_id);
                 chunk.p0x.push(p0.x);
                 chunk.p0y.push(p0.y);
@@ -572,8 +588,109 @@ impl ColumnarStore {
                 chunk.v1y.push(v1.y);
                 chunk.v1z.push(v1.z);
                 chunk.duration.push(duration);
+                SegmentId::from_columnar_slot(4, chunk_idx, lane)
             }
         }
+    }
+
+    /// Reconstructs an immutable [`SegmentRecord`] in `O(1)` time from a tagged columnar [`SegmentId`].
+    pub fn reconstruct_record(
+        &self,
+        seg_id: SegmentId,
+        appearances: &AppearanceTable,
+    ) -> Option<SegmentRecord> {
+        let (arch, chunk_idx, lane) = seg_id.to_columnar_slot()?;
+        let (meta, trajectory) = match arch {
+            0 => {
+                let c = self.static_chunks.get(chunk_idx)?;
+                if lane >= c.meta.len() {
+                    return None;
+                }
+                (
+                    &c.meta,
+                    TrajectoryPrimitive::Static {
+                        origin: Vec3::new(c.ox[lane], c.oy[lane], c.oz[lane]),
+                    },
+                )
+            }
+            1 => {
+                let c = self.linear_chunks.get(chunk_idx)?;
+                if lane >= c.meta.len() {
+                    return None;
+                }
+                (
+                    &c.meta,
+                    TrajectoryPrimitive::Linear {
+                        origin: Vec3::new(c.ox[lane], c.oy[lane], c.oz[lane]),
+                        velocity: Vec3::new(c.vx[lane], c.vy[lane], c.vz[lane]),
+                    },
+                )
+            }
+            2 => {
+                let c = self.accel_chunks.get(chunk_idx)?;
+                if lane >= c.meta.len() {
+                    return None;
+                }
+                (
+                    &c.meta,
+                    TrajectoryPrimitive::ConstantAcceleration {
+                        origin: Vec3::new(c.ox[lane], c.oy[lane], c.oz[lane]),
+                        velocity: Vec3::new(c.vx[lane], c.vy[lane], c.vz[lane]),
+                        acceleration: Vec3::new(c.ax[lane], c.ay[lane], c.az[lane]),
+                    },
+                )
+            }
+            3 => {
+                let c = self.arc_chunks.get(chunk_idx)?;
+                if lane >= c.meta.len() {
+                    return None;
+                }
+                (
+                    &c.meta,
+                    TrajectoryPrimitive::CircularArc {
+                        center: Vec3::new(c.cx[lane], c.cy[lane], c.cz[lane]),
+                        radius: c.orbit_radius[lane],
+                        initial_angle: c.initial_angle[lane],
+                        angular_velocity: c.angular_velocity[lane],
+                        axial_velocity: c.axial_velocity[lane],
+                    },
+                )
+            }
+            4 => {
+                let c = self.hermite_chunks.get(chunk_idx)?;
+                if lane >= c.meta.len() {
+                    return None;
+                }
+                (
+                    &c.meta,
+                    TrajectoryPrimitive::CubicHermite {
+                        p0: Vec3::new(c.p0x[lane], c.p0y[lane], c.p0z[lane]),
+                        v0: Vec3::new(c.v0x[lane], c.v0y[lane], c.v0z[lane]),
+                        p1: Vec3::new(c.p1x[lane], c.p1y[lane], c.p1z[lane]),
+                        v1: Vec3::new(c.v1x[lane], c.v1y[lane], c.v1z[lane]),
+                        duration: c.duration[lane],
+                    },
+                )
+            }
+            _ => return None,
+        };
+
+        let appearance = appearances
+            .get(meta.appearance_id[lane])
+            .copied()
+            .unwrap_or_else(|| AppearanceProgram::solid([1.0, 1.0, 1.0, 1.0], 1.0, 0));
+
+        Some(SegmentRecord {
+            t_start: meta.t_start[lane],
+            t_end: meta.t_end[lane],
+            trajectory,
+            header: SegmentHeader {
+                bounce_count: meta.bounce_count[lane],
+                trigger_generation: meta.trigger_generation[lane],
+                bounding_radius: meta.radius[lane],
+                appearance,
+            },
+        })
     }
 
     /// Collects borrowed handles to all non-empty chunks across all trajectory archetypes

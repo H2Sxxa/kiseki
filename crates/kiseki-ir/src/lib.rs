@@ -17,7 +17,7 @@ pub use error::IrError;
 pub use math::{Aabb3, TimeInterval, Vec3};
 pub use program::{
     AttachMode, BindingEntry, BindingKind, BindingManifest, CurveTemplate, KIR_HEADER_BYTES,
-    KirProgram, SpawnInstance,
+    KirProgram, SpawnInstance, TriggerRule,
 };
 pub use sdf::{LipschitzBound, SdfNode, SdfPrimitive, ValidatedSdf};
 pub use trajectory::{MAX_BAKED_SPLINE_SEGMENTS, TrajectoryPrimitive, bake_hermite_chain};

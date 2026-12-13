@@ -1,7 +1,7 @@
 //! Line-structured parser for `.dmk` spells, emitters, shots, multi-pattern emissions,
 //! analytical curves, splines, and SDF expressions.
 
-use kiseki_ir::{AttachMode, BindingKind, Vec3};
+use kiseki_ir::{AttachMode, BindingKind, TriggerRule, Vec3};
 
 use crate::ast::{
     BindingDecl, DmkModule, EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SdfExpr,
@@ -408,6 +408,7 @@ fn parse_shot_block(
     let mut attach_mode = AttachMode::Default;
     let mut explicit_attach = false;
     let mut anchor_symbol: Option<String> = None;
+    let mut triggers: Vec<TriggerRule> = Vec::new();
 
     let mut idx = start_idx + 1;
     let mut closed = false;
@@ -502,6 +503,9 @@ fn parse_shot_block(
                 attach_mode = implied;
                 anchor_symbol = Some(value.to_string());
             }
+            _ if key.starts_with("on ") => {
+                triggers.push(parse_shot_trigger(key, value, line_no)?);
+            }
             _ => {
                 return Err(DslError::Parse {
                     line: line_no,
@@ -541,9 +545,117 @@ fn parse_shot_block(
             asset_symbol,
             attach_mode,
             anchor_symbol,
+            triggers,
         },
         idx,
     ))
+}
+
+fn strip_call<'a>(expr: &'a str, name: &str) -> Option<&'a str> {
+    let rest = expr.strip_prefix(name)?.trim_start();
+    rest.strip_prefix('(')?.strip_suffix(')')
+}
+
+fn parse_shot_trigger(key: &str, value: &str, line_no: usize) -> Result<TriggerRule, DslError> {
+    let event = key.trim_start_matches("on ").trim();
+    if event == "wall_hit" {
+        if value == "reflect" {
+            return Ok(TriggerRule::WallReflect {
+                restitution: 1.0,
+                max_bounces: 3,
+            });
+        }
+        if let Some(args) = strip_call(value, "reflect") {
+            let mut restitution = 1.0_f64;
+            let mut max_bounces = 3_u32;
+            if !args.trim().is_empty() {
+                let parts: Vec<&str> = args.split(',').map(str::trim).collect();
+                for (i, part) in parts.iter().enumerate() {
+                    if let Some((k, v)) = part.split_once(':') {
+                        match k.trim() {
+                            "restitution" => restitution = parse_f64(v.trim(), line_no)?,
+                            "max_bounces" => max_bounces = parse_u32(v.trim(), line_no)?,
+                            other => {
+                                return Err(DslError::Parse {
+                                    line: line_no,
+                                    message: format!("unknown reflect parameter '{other}'"),
+                                });
+                            }
+                        }
+                    } else if i == 0 {
+                        restitution = parse_f64(part, line_no)?;
+                    } else if i == 1 {
+                        max_bounces = parse_u32(part, line_no)?;
+                    } else {
+                        return Err(DslError::Parse {
+                            line: line_no,
+                            message: "reflect expects at most 2 arguments (restitution, max_bounces)".to_owned(),
+                        });
+                    }
+                }
+            }
+            if !restitution.is_finite() || restitution < 0.0 || max_bounces == 0 {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "reflect requires restitution >= 0 and max_bounces >= 1".to_owned(),
+                });
+            }
+            return Ok(TriggerRule::WallReflect {
+                restitution,
+                max_bounces,
+            });
+        }
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!("unknown wall_hit action '{value}' (expected 'reflect(...)')"),
+        });
+    }
+
+    if let Some(time_arg) = strip_call(event, "time") {
+        let at_local_t = parse_f64(time_arg.trim(), line_no)?;
+        if !at_local_t.is_finite() || at_local_t <= 0.0 {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: "on time(t) requires finite t > 0".to_owned(),
+            });
+        }
+        if let Some(args) = strip_call(value, "homing") {
+            let parts: Vec<&str> = args.split(',').map(str::trim).collect();
+            if parts.len() != 2 {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "homing expects 'homing(<target_tag>, <speed>)'".to_owned(),
+                });
+            }
+            let target_tag = parts[0]
+                .strip_prefix("target:")
+                .unwrap_or(parts[0])
+                .trim()
+                .to_owned();
+            let speed_raw = parts[1].strip_prefix("speed:").unwrap_or(parts[1]).trim();
+            let speed = parse_f64(speed_raw, line_no)?;
+            if target_tag.is_empty() || !speed.is_finite() || speed <= 0.0 {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "homing requires non-empty target tag and speed > 0".to_owned(),
+                });
+            }
+            return Ok(TriggerRule::Homing {
+                at_local_t,
+                target_tag,
+                speed,
+            });
+        }
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!("unknown timed trigger action '{value}' (expected 'homing(tag, speed)')"),
+        });
+    }
+
+    Err(DslError::Parse {
+        line: line_no,
+        message: format!("unknown trigger event '{event}' (expected 'wall_hit' or 'time(t)')"),
+    })
 }
 
 fn parse_emitter_block(

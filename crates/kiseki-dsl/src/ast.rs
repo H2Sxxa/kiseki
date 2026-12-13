@@ -1,6 +1,6 @@
 //! Syntax tree for declarative `.dmk` spells, emitters, shots, patterns, and SDF expressions.
 
-use kiseki_ir::{AttachMode, BindingKind, Vec3};
+use kiseki_ir::{AttachMode, BindingKind, TriggerRule, Vec3};
 
 /// Static resource or parameter binding declaration inside a `bindings { ... }` block.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,6 +163,8 @@ pub struct ShotDecl {
     pub attach_mode: AttachMode,
     /// Optional symbolic anchor name (`anchor: <sym>` or `spawn_origin: <sym>`) resolved via `HostBindings`.
     pub anchor_symbol: Option<String>,
+    /// Declarative trigger rules attached to this shot (e.g. `on wall_hit: reflect(...)`).
+    pub triggers: Vec<TriggerRule>,
 }
 
 /// Compile-time spawn distribution pattern for a `repeat` block.

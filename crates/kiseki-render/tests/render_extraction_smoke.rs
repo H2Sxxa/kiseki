@@ -170,4 +170,14 @@ fn terrain_coupled_extraction_excludes_units_past_t_wall() {
         .extract_export_batch_with_terrain(&world, &mut terrain, &camera, &lod, 0.8)
         .expect("extract after wall");
     assert_eq!(after.instances.len(), 0);
+
+    // Tier-1 SemanticRenderFrame enforces identical Corollary 1.4 terrain liveness.
+    let sem_before = engine
+        .extract_semantic_frame_with_terrain(&world, &mut terrain, &camera, &lod, 0.2)
+        .expect("semantic before wall");
+    assert_eq!(sem_before.instances.len(), 1);
+    let sem_after = engine
+        .extract_semantic_frame_with_terrain(&world, &mut terrain, &camera, &lod, 0.8)
+        .expect("semantic after wall");
+    assert_eq!(sem_after.instances.len(), 0);
 }

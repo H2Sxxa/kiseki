@@ -420,6 +420,7 @@ impl StudioSession {
                     HostEvent::SplitUnit { .. } => "SplitUnit",
                     HostEvent::VoxelBatch { .. } => "VoxelBatch",
                     HostEvent::SolidBatch { .. } => "SolidBatch",
+                    HostEvent::EntitySnapshot { .. } => "EntitySnapshot",
                 };
                 (ev.timestamp(), label)
             })

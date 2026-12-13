@@ -127,19 +127,21 @@ impl KisekiEngine {
         Ok(ExportBatch { instances })
     }
 
-    /// Extracts visible units into a Tier-2 [`ExportBatch`] while enforcing full
-    /// Corollary 1.4 terrain-coupled liveness (`t_birth <= t < min(t_raw_death, t_kill, t_wall)`)
-    /// through [`TerrainBarrierContext`].
-    pub fn extract_export_batch_with_terrain<E: EnvironmentField>(
-        &self,
+    fn for_each_visible_instance_with_terrain<E, F>(
         world: &SimulationWorld,
         terrain: &mut TerrainBarrierContext<'_, E>,
         camera: &CameraSnapshot,
         lod_thresholds: &LodThresholds,
         timestamp: SimTime,
-    ) -> Result<ExportBatch, CoreError> {
+        mut on_visible: F,
+    ) -> Result<(usize, usize), CoreError>
+    where
+        E: EnvironmentField,
+        F: FnMut(SemanticInstance),
+    {
         let frustum = ViewFrustum::from_camera(camera);
-        let mut instances = Vec::with_capacity(world.units().len().min(2048));
+        let mut culled_count = 0usize;
+        let mut appearance_eval_count = 0usize;
         let mut barrier_error: Option<CoreError> = None;
 
         world.for_each_alive_position(timestamp, |sample| {
@@ -154,7 +156,10 @@ impl KisekiEngine {
                 terrain.advancement,
             ) {
                 Ok(true) => {}
-                Ok(false) => return,
+                Ok(false) => {
+                    culled_count += 1;
+                    return;
+                }
                 Err(err) => {
                     barrier_error = Some(err);
                     return;
@@ -164,34 +169,82 @@ impl KisekiEngine {
             let world_pos = sample.world_position;
             let radius = sample.segment.header.bounding_radius;
             if !frustum.intersects_sphere(world_pos, radius) {
+                culled_count += 1;
                 return;
             }
 
             let rel = world_pos - camera.position;
             let dist_sq = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
             let Some(lod) = lod_thresholds.classify_dist_sq(dist_sq) else {
+                culled_count += 1;
                 return;
             };
 
             let appearance = eval_appearance(sample.segment, timestamp - sample.segment.t_start);
-            instances.push(ExportInstanceAbi {
-                pos_radius: [rel.x as f32, rel.y as f32, rel.z as f32, radius as f32],
-                color_rgba: appearance.color_rgba,
-                material_meta: [
-                    appearance.emissive,
-                    appearance.dissolve,
-                    appearance.atlas_id as f32,
-                    (lod as u32) as f32,
-                ],
-                params: appearance.params,
-                shape_extent: appearance.shape_extent,
+            appearance_eval_count += 1;
+            on_visible(SemanticInstance {
+                unit_id: sample.unit_id,
+                camera_relative_pos: [rel.x as f32, rel.y as f32, rel.z as f32],
+                bounding_radius: radius as f32,
+                lod,
+                appearance,
             });
         })?;
 
         if let Some(err) = barrier_error {
             return Err(err);
         }
+        Ok((culled_count, appearance_eval_count))
+    }
 
+    /// Extracts a Tier-1 `repr(Rust)` [`SemanticRenderFrame`] while enforcing full
+    /// Corollary 1.4 terrain-coupled liveness (`t_birth <= t < min(t_raw_death, t_kill, t_wall)`).
+    pub fn extract_semantic_frame_with_terrain<E: EnvironmentField>(
+        &self,
+        world: &SimulationWorld,
+        terrain: &mut TerrainBarrierContext<'_, E>,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+    ) -> Result<SemanticRenderFrame, CoreError> {
+        let mut instances = Vec::with_capacity(world.units().len().min(2048));
+        let (culled_count, appearance_eval_count) = Self::for_each_visible_instance_with_terrain(
+            world,
+            terrain,
+            camera,
+            lod_thresholds,
+            timestamp,
+            |inst| instances.push(inst),
+        )?;
+        Ok(SemanticRenderFrame {
+            timestamp,
+            camera_origin_world: [camera.position.x, camera.position.y, camera.position.z],
+            instances,
+            culled_count,
+            appearance_eval_count,
+        })
+    }
+
+    /// Extracts visible units into a Tier-2 [`ExportBatch`] while enforcing full
+    /// Corollary 1.4 terrain-coupled liveness (`t_birth <= t < min(t_raw_death, t_kill, t_wall)`)
+    /// through [`TerrainBarrierContext`].
+    pub fn extract_export_batch_with_terrain<E: EnvironmentField>(
+        &self,
+        world: &SimulationWorld,
+        terrain: &mut TerrainBarrierContext<'_, E>,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+    ) -> Result<ExportBatch, CoreError> {
+        let mut instances = Vec::with_capacity(world.units().len().min(2048));
+        Self::for_each_visible_instance_with_terrain(
+            world,
+            terrain,
+            camera,
+            lod_thresholds,
+            timestamp,
+            |inst| instances.push(ExportInstanceAbi::from(&inst)),
+        )?;
         Ok(ExportBatch { instances })
     }
 

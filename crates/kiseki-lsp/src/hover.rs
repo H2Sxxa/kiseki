@@ -438,6 +438,26 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
             &[],
             Some("spawn_origin: boss_right"),
         )),
+        "wall_hit" | "reflect" => Some(rich(
+            "Trigger",
+            "on wall_hit: reflect(restitution: 0.9, max_bounces: 3)",
+            "Reflects projectile velocity off SDF terrain surfaces via deterministic Copy-on-Time-Split recorded in ReplayLog.",
+            &[
+                ("restitution", "Bounce elasticity >= 0.0 (1.0 = perfectly elastic)"),
+                ("max_bounces", "Maximum wall reflections before termination"),
+            ],
+            Some("on wall_hit: reflect(restitution: 0.95, max_bounces: 2)"),
+        )),
+        "homing" => Some(rich(
+            "Trigger",
+            "on time(<tau>): homing(<target_tag>, <speed>)",
+            "Re-aims the unit toward a recorded EntitySnapshot target at local elapsed time <tau> after birth.",
+            &[
+                ("target_tag", "Logical host entity tag recorded via HostEvent::EntitySnapshot"),
+                ("speed", "Outgoing linear speed in world units per second"),
+            ],
+            Some("on time(0.8): homing(player, 10.0)"),
+        )),
         "atlas" => Some(rich("Field (Legacy)", "atlas: <id>", "Legacy numeric texture atlas ID. Prefer explicit 'import asset { <name> }' + 'asset: <name>'.", &[], None)),
         _ => None,
     }

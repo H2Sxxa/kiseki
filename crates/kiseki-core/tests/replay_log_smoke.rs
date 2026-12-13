@@ -24,6 +24,7 @@ fn sample_kir_bytes() -> Vec<u8> {
             asset_symbol: None,
             attach_mode: kiseki_ir::AttachMode::Default,
             anchor_symbol: None,
+            triggers: Vec::new(),
         }],
         vec![
             SpawnInstance {
@@ -160,5 +161,152 @@ fn replay_log_reproduces_bit_exact_world_and_environment_state() {
                 .expect("replay pos");
             assert_eq!(live_pos, replay_pos, "position mismatch unit {i} at t={t}");
         }
+    }
+}
+
+#[test]
+fn columnar_zero_pool_duplication_and_trigger_replay() {
+    use kiseki_core::{
+        AnalyticEnvironmentSnapshot, AnalyticSolid, AnalyticSolidOp, EntitySnapshot, TriggerRule,
+    };
+
+    let sdf = SdfNode::Primitive(SdfPrimitive::Sphere {
+        center: Vec3::ZERO,
+        radius: 0.25,
+    })
+    .validate()
+    .expect("valid sdf");
+
+    // Template 0: WallReflect bullet flying +X toward an analytical wall at x = 5.0
+    // Template 1: Homing bullet re-aiming at t = 0.5s toward "player" at (0, 10, 0)
+    let program = KirProgram::new(
+        vec![
+            CurveTemplate {
+                trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0))
+                    .expect("linear"),
+                sdf: sdf.clone(),
+                bounding_radius: 0.25,
+                lifetime: 5.0,
+                color_rgba: [1.0, 0.5, 0.2, 1.0],
+                emissive: 1.5,
+                atlas_id: 0,
+                asset_symbol: None,
+                attach_mode: kiseki_ir::AttachMode::Default,
+                anchor_symbol: None,
+                triggers: vec![TriggerRule::WallReflect {
+                    restitution: 1.0,
+                    max_bounces: 2,
+                }],
+            },
+            CurveTemplate {
+                trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(0.0, 0.0, 4.0))
+                    .expect("linear"),
+                sdf,
+                bounding_radius: 0.25,
+                lifetime: 5.0,
+                color_rgba: [0.2, 0.8, 1.0, 1.0],
+                emissive: 1.5,
+                atlas_id: 0,
+                asset_symbol: None,
+                attach_mode: kiseki_ir::AttachMode::Default,
+                anchor_symbol: None,
+                triggers: vec![TriggerRule::Homing {
+                    at_local_t: 0.5,
+                    target_tag: "player".to_owned(),
+                    speed: 10.0,
+                }],
+            },
+        ],
+        vec![
+            SpawnInstance {
+                template_id: 0,
+                t_birth: 0.0,
+                t_origin: None,
+                position_offset: Vec3::ZERO,
+                yaw_rad: 0.0,
+                collision_group: 1,
+                collision_mask: 2,
+            },
+            SpawnInstance {
+                template_id: 1,
+                t_birth: 0.0,
+                t_origin: None,
+                position_offset: Vec3::ZERO,
+                yaw_rad: 0.0,
+                collision_group: 1,
+                collision_mask: 2,
+            },
+        ],
+    );
+    let kir_bytes = program.encode().expect("encode triggers");
+
+    let mut live_world = SimulationWorld::new();
+    let units = live_world
+        .load_kir_program(&kir_bytes)
+        .expect("load triggers");
+
+    // Audit Item 1: unanchored single-segment units occupy ZERO slots in SegmentPool!
+    assert!(
+        live_world.segments().is_empty(),
+        "unanchored units must not duplicate into SegmentPool"
+    );
+
+    // Wall plane at x = 5.0 (normal = -X, offset = -5.0 so sdf = -x + 5.0 >= 0 for x <= 5.0).
+    let mut env = AnalyticEnvironmentSnapshot::new(8, 4);
+    env.apply_ops(&[AnalyticSolidOp::Upsert {
+        id: 1,
+        solid: AnalyticSolid::Plane {
+            normal: Vec3::new(-1.0, 0.0, 0.0),
+            offset: -5.0,
+        },
+    }]);
+
+    let mut log = ReplayLog::new();
+    log.apply_and_record(
+        HostEvent::EntitySnapshot {
+            t: 0.25,
+            snapshot: EntitySnapshot {
+                tag: "player".to_owned(),
+                position: Vec3::new(0.0, 10.0, 2.0),
+                velocity: Vec3::ZERO,
+            },
+        },
+        &mut live_world,
+        &mut env,
+    )
+    .expect("record player snapshot");
+
+    let cfg = AdvancementConfig::new(128, 1e-4, 1e-4).expect("cfg");
+    let mut barrier = WallBarrier::new();
+    let fired = live_world
+        .evaluate_triggers_up_to(&mut env, &mut barrier, &cfg, 1.5, &mut log)
+        .expect("evaluate triggers");
+    assert_eq!(fired, 2, "expected 1 WallReflect + 1 Homing split");
+
+    // At t = 1.0:
+    // - Unit 0 bounced off x = 5.0 around t = 0.475s with vx = -10, so it is now moving back (< 4.5)
+    let p0 = live_world.eval_position_at(units[0], 1.0).expect("p0").expect("alive");
+    assert!(p0.x < 1.0, "reflected unit should travel back toward -X, got {p0:?}");
+
+    // - Unit 1 re-aimed at t = 0.5s from (0, 0, 2) straight up (+Y) toward (0, 10, 2) at speed 10 => y ~= 5.0
+    let p1 = live_world.eval_position_at(units[1], 1.0).expect("p1").expect("alive");
+    assert!((p1.y - 5.0).abs() < 1e-3 && (p1.z - 2.0).abs() < 1e-3, "homing unit got {p1:?}");
+
+    // Replaying the recorded ReplayLog on a fresh world reproduces bit-identical positions!
+    let mut replay_world = SimulationWorld::new();
+    let replay_units = replay_world.load_kir_program(&kir_bytes).expect("replay load");
+    let mut replay_env = env.clone();
+    log.replay_all(&mut replay_world, &mut replay_env)
+        .expect("replay all");
+
+    for &t in &[0.2, 0.5, 1.0, 1.4] {
+        assert_eq!(
+            live_world.eval_position_at(units[0], t).expect("live 0"),
+            replay_world.eval_position_at(replay_units[0], t).expect("replay 0")
+        );
+        assert_eq!(
+            live_world.eval_position_at(units[1], t).expect("live 1"),
+            replay_world.eval_position_at(replay_units[1], t).expect("replay 1")
+        );
     }
 }

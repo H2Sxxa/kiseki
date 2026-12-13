@@ -1,7 +1,7 @@
 //! Deterministic timestamped [`HostEvent`] and append-only [`ReplayLog`] for
 //! reproducible simulation replay (Axiom VII / Corollary 7.2).
 
-use kiseki_ir::TrajectoryPrimitive;
+use kiseki_ir::{TrajectoryPrimitive, Vec3};
 
 use crate::environment::{
     AnalyticEnvironmentSnapshot, AnalyticSolidOp, CompositeEnvironmentSnapshot, VoxelDelta,
@@ -11,6 +11,22 @@ use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::simulation::SimulationWorld;
 use crate::storage::{SegmentHeader, UnitId};
+
+/// Timestamped external host entity pose snapshot recorded in [`ReplayLog`] (Corollary 7.2).
+///
+/// Enables deterministic `homing` / `aim` triggers and exact replay without live host callbacks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntitySnapshot {
+    /// Logical entity tag declared in `BindingManifest::required_tags` (e.g. `"player"`).
+    pub tag: String,
+    /// World-space `f64` position at the event timestamp.
+    pub position: Vec3,
+    /// World-space `f64` velocity at the event timestamp.
+    pub velocity: Vec3,
+}
+
+/// Canonical alias matching `ARCHITECTURE.md` Corollary 7.2 (`ExternalInputEvent` replay log).
+pub type ExternalInputEvent = HostEvent;
 
 /// Discrete, timestamped external host input recorded in a [`ReplayLog`].
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +63,13 @@ pub enum HostEvent {
         /// Analytical solid insert/update/remove operations applied atomically.
         ops: Vec<AnalyticSolidOp>,
     },
+    /// Records an external host entity pose snapshot at timestamp `t` for deterministic triggers.
+    EntitySnapshot {
+        /// Event timestamp in global simulation seconds.
+        t: SimTime,
+        /// Recorded entity pose and velocity.
+        snapshot: EntitySnapshot,
+    },
 }
 
 impl HostEvent {
@@ -56,7 +79,8 @@ impl HostEvent {
             Self::KillUnit { t, .. }
             | Self::SplitUnit { t, .. }
             | Self::VoxelBatch { t, .. }
-            | Self::SolidBatch { t, .. } => t,
+            | Self::SolidBatch { t, .. }
+            | Self::EntitySnapshot { t, .. } => t,
         }
     }
 }
@@ -220,6 +244,9 @@ fn apply_event<E: ReplayEnvironment>(
         HostEvent::SolidBatch { ops, .. } => {
             env.apply_replay_solids(ops);
             Ok(())
+        }
+        HostEvent::EntitySnapshot { t, snapshot } => {
+            world.record_entity_snapshot(*t, snapshot.clone())
         }
     }
 }
