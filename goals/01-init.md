@@ -29,11 +29,11 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 - [x] **Exit Gate**: Time-reversibility smoke test (bit-exact within same binary/target) passes; `cargo check -p kiseki-core` passes with 0 warnings; zero graphics/render deps in `kiseki-core`.
 
 ## Phase 3: Collision, `t_wall` Barrier & Sliding Spatial Hash
-- [ ] Implement read-only `EnvironmentField` / `EnvironmentSnapshot` contract and tolerance-bounded Conservative Advancement + 3D DDA.
-- [ ] Implement `world_epoch` (batch-incremented), `RegionVersion`, and `DirtyRegionIndex` for localized `t_wall` invalidation and on-demand fallback.
-- [ ] Implement sliding-window (`[t_now, t_now + ΔW]`) hierarchical multi-scale spatial hash with deterministic window-preserving eviction (`O(k)` per cell).
-- [ ] Implement bitmask-filtered (`collision_group` / `collision_mask`) asymmetric interaction with chronological `t_hit` resolution.
-- [ ] **Exit Gate**: Zero-tunneling voxel bounce test, stale `t_wall` rejection test, and localized dirty-region invalidation test pass.
+- [x] Implement read-only `EnvironmentField` / `EnvironmentSnapshot` contract and tolerance-bounded Conservative Advancement + 3D DDA.
+- [x] Implement `world_epoch` (batch-incremented), `RegionVersion`, and `DirtyRegionIndex` for localized `t_wall` invalidation and on-demand fallback.
+- [x] Implement sliding-window (`[t_now, t_now + ΔW]`) hierarchical multi-scale spatial hash with deterministic window-preserving eviction (`O(k)` per cell).
+- [x] Implement bitmask-filtered (`collision_group` / `collision_mask`) asymmetric interaction with chronological `t_hit` resolution.
+- [x] **Exit Gate**: Zero-tunneling voxel bounce test, stale `t_wall` rejection test, and localized dirty-region invalidation test pass.
 
 ## Phase 4: `.kir` Binary Codec & Version Rejection
 - [ ] Implement deterministic binary `.kir` serialization/deserialization in `kiseki-ir`.

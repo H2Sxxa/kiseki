@@ -6,15 +6,26 @@
 
 pub mod appearance;
 pub mod collision;
+pub mod environment;
 pub mod error;
 pub mod math;
 pub mod simulation;
+pub mod spatial;
 pub mod storage;
 
 pub use appearance::{AppearanceProgram, AppearanceState, eval_appearance};
+pub use collision::{
+    AdvancementConfig, ContactHit, PairContact, WallBarrier, WallHitCacheEntry,
+    resolve_pair_interactions, sweep_environment,
+};
+pub use environment::{
+    DirtyRegionIndex, DirtyRegionRecord, EnvironmentField, RegionCoord, RegionVersion, VoxelDelta,
+    VoxelEnvironmentSnapshot,
+};
 pub use error::CoreError;
 pub use math::SimTime;
 pub use simulation::{ProgramHeader, SequentialCursor, SimulationWorld, SpawnUnitSpec};
+pub use spatial::{CellCoord, SlidingSpatialHash, SpatialIndexEntry};
 pub use storage::{
     AnchorId, AnchorRecord, AnchorTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId,
     SegmentPool, SegmentRecord, UnitId, UnitTable,

@@ -57,4 +57,13 @@ pub enum CoreError {
     /// A unit has no trajectory segments in its control slice.
     #[error("unit {0:?} has an empty segment slice")]
     EmptySegmentSlice(UnitId),
+
+    /// A collision or advancement configuration parameter is invalid.
+    #[error("invalid collision config '{param}': {reason}")]
+    InvalidCollisionConfig {
+        /// Name of the invalid parameter.
+        param: &'static str,
+        /// Explanation of why the parameter was rejected.
+        reason: &'static str,
+    },
 }
