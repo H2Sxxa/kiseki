@@ -32,9 +32,9 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] All existing `collision_barrier_smoke` tests continue to pass with 0 warnings.
 
 ## Phase 4: Cache-Line / Batch Evaluation & 10k-Unit Render Extraction
-- [ ] Add cache-friendly batch evaluation helpers in `kiseki-core` operating directly on hot SoA slices without touching `ColdSideTable`.
-- [ ] Optimize `KisekiEngine::extract_semantic_frame` and `extract_export_batch` to exploit contiguous SoA iteration and minimize per-unit lookup overhead.
-- [ ] Add a 10,000-unit render extraction benchmark in `crates/kiseki-render/benches/extract_bench.rs` verifying sub-frame (`< 2ms` release) extraction + zero-copy `ExportBatch` projection.
-- [ ] **Exit Gate**:
-  - [ ] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
-  - [ ] 10,000-unit simulation + extraction benchmark meets target budget; `#[repr(C)]`/`Pod` remains strictly isolated in `kiseki-render/src/export.rs`.
+- [x] Add cache-friendly batch evaluation helpers in `kiseki-core` operating directly on hot SoA slices without touching `ColdSideTable`.
+- [x] Optimize `KisekiEngine::extract_semantic_frame` and `extract_export_batch` to exploit contiguous SoA iteration and minimize per-unit lookup overhead.
+- [x] Add a 10,000-unit render extraction benchmark in `crates/kiseki-render/benches/extract_bench.rs` verifying sub-frame (`< 2ms` release) extraction + zero-copy `ExportBatch` projection.
+- [x] **Exit Gate**:
+  - [x] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
+  - [x] 10,000-unit simulation + extraction benchmark meets target budget; `#[repr(C)]`/`Pod` remains strictly isolated in `kiseki-render/src/export.rs`.

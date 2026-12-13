@@ -54,6 +54,19 @@ impl SequentialCursor {
     }
 }
 
+/// Hot-path evaluated position and active segment handle for a single alive unit at a query timestamp.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveUnitSample<'a> {
+    /// Alive unit handle.
+    pub unit_id: UnitId,
+    /// Located active segment handle.
+    pub segment_id: SegmentId,
+    /// Direct reference to the immutable segment record in [`SegmentPool`].
+    pub segment: &'a SegmentRecord,
+    /// Evaluated world-space `f64` position at the query timestamp.
+    pub world_position: Vec3,
+}
+
 /// Core analytical simulation world owning hot SoA control tables, append-only segments,
 /// bounded anchors, and isolated cold side-tables.
 #[derive(Clone, Debug, Default)]
@@ -350,6 +363,82 @@ impl SimulationWorld {
             .get(segment_id)
             .ok_or(CoreError::EmptySegmentSlice(unit))?;
         Ok(eval_appearance(seg, t - seg.t_start))
+    }
+
+    /// Iterates all alive units at `t` directly over contiguous hot SoA control slices
+    /// (never touching [`ColdSideTable`]), invoking `visitor` with each unit's active
+    /// segment reference and evaluated `f64` world-space position.
+    pub fn for_each_alive_position<F>(&self, t: SimTime, mut visitor: F) -> Result<(), CoreError>
+    where
+        F: FnMut(ActiveUnitSample<'_>),
+    {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::for_each_alive_position",
+            });
+        }
+
+        let t_birth = &self.units.t_birth;
+        let t_raw_death = &self.units.t_raw_death;
+        let t_kill = &self.units.t_kill;
+        let seg_offset = &self.units.seg_offset;
+        let seg_count = &self.units.seg_count;
+        let anchors = &self.units.anchor;
+        let count_units = t_birth.len();
+
+        for i in 0..count_units {
+            if t < t_birth[i] || t >= t_raw_death[i].min(t_kill[i]) {
+                continue;
+            }
+            let offset = seg_offset[i];
+            let count = seg_count[i];
+            if count == 0 {
+                continue;
+            }
+            let slice = self.segments.slice(offset, count);
+            let local_idx = if count == 1 {
+                0
+            } else {
+                let pos = slice.partition_point(|seg| seg.t_start <= t);
+                if pos == 0 {
+                    continue;
+                }
+                pos - 1
+            };
+            let seg = &slice[local_idx];
+            if t < seg.t_start || t >= seg.t_end {
+                continue;
+            }
+
+            let local_pos = seg.trajectory.eval(t - seg.t_start)?;
+            let world_position = match anchors[i] {
+                None => local_pos,
+                Some(anchor_id) => local_pos + self.anchors.eval_world_offset(anchor_id, t)?,
+            };
+
+            visitor(ActiveUnitSample {
+                unit_id: UnitId(i as u32),
+                segment_id: SegmentId(offset + local_idx as u32),
+                segment: seg,
+                world_position,
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Evaluates all alive unit positions at `t` into a caller-owned output buffer `out`,
+    /// reusing its allocation across frames and never touching [`ColdSideTable`].
+    pub fn eval_alive_positions_into(
+        &self,
+        t: SimTime,
+        out: &mut Vec<(UnitId, Vec3)>,
+    ) -> Result<(), CoreError> {
+        out.clear();
+        self.for_each_alive_position(t, |sample| {
+            out.push((sample.unit_id, sample.world_position));
+        })
     }
 
     /// Atomically validates and loads a compiled `.kir` binary program into this world.

@@ -11,3 +11,10 @@ workspace = true
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
 kiseki-core = { path = "../kiseki-core" }
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "extract_bench"
+harness = false

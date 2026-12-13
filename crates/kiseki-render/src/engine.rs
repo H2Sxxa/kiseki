@@ -1,11 +1,11 @@
 //! Two-tier render extraction pipeline and top-level engine facade.
 
-use kiseki_core::{CoreError, SimTime, SimulationWorld, UnitId};
+use kiseki_core::{CoreError, SimTime, SimulationWorld, eval_appearance};
 
 use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::camera::CameraSnapshot;
 use crate::culling::{LodThresholds, ViewFrustum};
-use crate::export::ExportBatch;
+use crate::export::{ExportBatch, ExportInstanceAbi};
 
 /// Render-backend-independent extraction facade for the kiseki engine.
 #[derive(Clone, Copy, Debug, Default)]
@@ -17,10 +17,56 @@ impl KisekiEngine {
         Self
     }
 
+    fn for_each_visible_instance<F>(
+        world: &SimulationWorld,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+        mut on_visible: F,
+    ) -> Result<(usize, usize), CoreError>
+    where
+        F: FnMut(SemanticInstance),
+    {
+        let frustum = ViewFrustum::from_camera(camera);
+        let mut culled_count = 0usize;
+        let mut appearance_eval_count = 0usize;
+
+        world.for_each_alive_position(timestamp, |sample| {
+            let world_pos = sample.world_position;
+            let radius = sample.segment.header.bounding_radius;
+
+            if !frustum.intersects_sphere(world_pos, radius) {
+                culled_count += 1;
+                return;
+            }
+
+            let dist = camera.distance_to(world_pos);
+            let Some(lod) = lod_thresholds.classify(dist) else {
+                culled_count += 1;
+                return;
+            };
+
+            // Post-cull appearance evaluation only (Corollary 6.2).
+            let appearance = eval_appearance(sample.segment, timestamp - sample.segment.t_start);
+            appearance_eval_count += 1;
+
+            let camera_relative_pos = camera.world_to_camera_relative_f32(world_pos);
+            on_visible(SemanticInstance {
+                unit_id: sample.unit_id,
+                camera_relative_pos,
+                bounding_radius: radius as f32,
+                lod,
+                appearance,
+            });
+        })?;
+
+        Ok((culled_count, appearance_eval_count))
+    }
+
     /// Extracts a Tier-1 `repr(Rust)` [`SemanticRenderFrame`] from `world` at `timestamp`.
     ///
     /// Pipeline order (Corollary 6.2):
-    /// 1. Locate active segment and evaluate `f64` world position.
+    /// 1. Iterate contiguous hot SoA control slices and evaluate `f64` world positions.
     /// 2. Perform view-frustum sphere culling and distance/LOD classification.
     /// 3. Call `eval_appearance` **only** for visible post-cull instances.
     /// 4. Convert world `f64` positions to camera-relative `f32`.
@@ -31,47 +77,14 @@ impl KisekiEngine {
         lod_thresholds: &LodThresholds,
         timestamp: SimTime,
     ) -> Result<SemanticRenderFrame, CoreError> {
-        let frustum = ViewFrustum::from_camera(camera);
-        let mut instances = Vec::new();
-        let mut culled_count = 0usize;
-        let mut appearance_eval_count = 0usize;
-
-        for raw_idx in 0..world.units().len() {
-            let unit_id = UnitId(raw_idx as u32);
-            let Some(seg_id) = world.locate_segment_random(unit_id, timestamp)? else {
-                continue;
-            };
-            let Some(seg) = world.segments().get(seg_id) else {
-                continue;
-            };
-
-            let world_pos = world.eval_segment_position(unit_id, seg_id, timestamp)?;
-            let radius = seg.header.bounding_radius;
-
-            if !frustum.intersects_sphere(world_pos, radius) {
-                culled_count += 1;
-                continue;
-            }
-
-            let dist = camera.distance_to(world_pos);
-            let Some(lod) = lod_thresholds.classify(dist) else {
-                culled_count += 1;
-                continue;
-            };
-
-            // Post-cull appearance evaluation only (Corollary 6.2).
-            let appearance = world.eval_segment_appearance(unit_id, seg_id, timestamp)?;
-            appearance_eval_count += 1;
-
-            let camera_relative_pos = camera.world_to_camera_relative_f32(world_pos);
-            instances.push(SemanticInstance {
-                unit_id,
-                camera_relative_pos,
-                bounding_radius: radius as f32,
-                lod,
-                appearance,
-            });
-        }
+        let mut instances = Vec::with_capacity(world.units().len().min(2048));
+        let (culled_count, appearance_eval_count) = Self::for_each_visible_instance(
+            world,
+            camera,
+            lod_thresholds,
+            timestamp,
+            |inst| instances.push(inst),
+        )?;
 
         Ok(SemanticRenderFrame {
             timestamp,
@@ -82,7 +95,8 @@ impl KisekiEngine {
         })
     }
 
-    /// Extracts a semantic frame and projects it into a Tier-2 [`ExportBatch`] (`#[repr(C)] + Pod`).
+    /// Extracts visible units directly into a Tier-2 [`ExportBatch`] (`#[repr(C)] + Pod`)
+    /// in a single hot SoA pass without allocating an intermediate [`SemanticRenderFrame`].
     pub fn extract_export_batch(
         &self,
         world: &SimulationWorld,
@@ -90,7 +104,10 @@ impl KisekiEngine {
         lod_thresholds: &LodThresholds,
         timestamp: SimTime,
     ) -> Result<ExportBatch, CoreError> {
-        let frame = self.extract_semantic_frame(world, camera, lod_thresholds, timestamp)?;
-        Ok(ExportBatch::from_semantic(&frame))
+        let mut instances = Vec::with_capacity(world.units().len().min(2048));
+        Self::for_each_visible_instance(world, camera, lod_thresholds, timestamp, |inst| {
+            instances.push(ExportInstanceAbi::from(&inst));
+        })?;
+        Ok(ExportBatch { instances })
     }
 }

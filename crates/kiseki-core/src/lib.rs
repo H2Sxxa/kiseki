@@ -25,7 +25,9 @@ pub use environment::{
 pub use error::CoreError;
 pub use kiseki_ir::{TrajectoryPrimitive, Vec3};
 pub use math::SimTime;
-pub use simulation::{ProgramHeader, SequentialCursor, SimulationWorld, SpawnUnitSpec};
+pub use simulation::{
+    ActiveUnitSample, ProgramHeader, SequentialCursor, SimulationWorld, SpawnUnitSpec,
+};
 pub use spatial::{CellCoord, SlidingSpatialHash, SpatialIndexEntry, SpatialQueryScratch};
 pub use storage::{
     AnchorId, AnchorRecord, AnchorTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId,

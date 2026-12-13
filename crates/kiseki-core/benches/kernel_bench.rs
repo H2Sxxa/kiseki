@@ -7,7 +7,7 @@ use kiseki_core::{
     AdvancementConfig, AnchorTable, AppearanceProgram, ColdPayload, EnvironmentField,
     SegmentHeader, SequentialCursor, SimulationWorld, SlidingSpatialHash, SpatialQueryScratch,
     SpawnUnitSpec, TrajectoryPrimitive, UnitId, Vec3, VoxelDelta, VoxelEnvironmentSnapshot,
-    sweep_environment,
+    eval_appearance, sweep_environment,
 };
 use kiseki_ir::{Aabb3, MAX_ANCHOR_DEPTH, TimeInterval};
 
@@ -212,6 +212,23 @@ fn bench_hot_eval_10k(c: &mut Criterion) {
                     acc += pos.x + pos.y + pos.z + f64::from(app.emissive);
                 }
             }
+            black_box(acc)
+        });
+    });
+
+    group.bench_function("batch_soa_position_and_appearance", |b| {
+        b.iter(|| {
+            let t = black_box(2.5);
+            let mut acc = 0.0f64;
+            world
+                .for_each_alive_position(t, |sample| {
+                    let app = eval_appearance(sample.segment, t - sample.segment.t_start);
+                    acc += sample.world_position.x
+                        + sample.world_position.y
+                        + sample.world_position.z
+                        + f64::from(app.emissive);
+                })
+                .expect("batch eval");
             black_box(acc)
         });
     });
