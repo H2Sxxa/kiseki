@@ -171,10 +171,12 @@ pub trait EnvironmentField {
     fn lipschitz_bound(&self) -> LipschitzBound;
 }
 
-/// Rust-owned read-only voxel terrain snapshot with batched epoch updates and localized versioning.
+/// Rust-owned read-only voxel terrain snapshot with chunk-indexed `O(1)` local SDF queries,
+/// batched epoch updates, and localized versioning.
 #[derive(Clone, Debug)]
 pub struct VoxelEnvironmentSnapshot {
     solid_voxels: HashSet<(i32, i32, i32)>,
+    region_buckets: HashMap<RegionCoord, Vec<(i32, i32, i32)>>,
     region_size: i32,
     world_epoch: u64,
     region_versions: HashMap<RegionCoord, RegionVersion>,
@@ -191,6 +193,7 @@ impl VoxelEnvironmentSnapshot {
         let lipschitz = LipschitzBound::new(1.0).unwrap_or_else(|_| unreachable!());
         Self {
             solid_voxels: HashSet::new(),
+            region_buckets: HashMap::new(),
             region_size: clamped_size,
             world_epoch: 0,
             region_versions: HashMap::new(),
@@ -216,6 +219,16 @@ impl VoxelEnvironmentSnapshot {
             };
             if changed {
                 let region = RegionCoord::from_voxel(delta.x, delta.y, delta.z, self.region_size);
+                if delta.solid {
+                    self.region_buckets.entry(region).or_default().push(key);
+                } else if let Some(bucket) = self.region_buckets.get_mut(&region) {
+                    if let Some(pos) = bucket.iter().position(|&v| v == key) {
+                        bucket.swap_remove(pos);
+                    }
+                    if bucket.is_empty() {
+                        self.region_buckets.remove(&region);
+                    }
+                }
                 affected_regions.insert(region);
             }
         }
@@ -249,6 +262,34 @@ impl VoxelEnvironmentSnapshot {
     pub fn solid_count(&self) -> usize {
         self.solid_voxels.len()
     }
+
+    /// Returns the number of non-empty chunk regions currently indexed.
+    pub fn populated_region_count(&self) -> usize {
+        self.region_buckets.len()
+    }
+
+    /// Evaluates the minimum signed distance from `point` to all voxels in `region`,
+    /// pruning the entire region if its world AABB is strictly farther than `best_dist`.
+    fn visit_region_voxels(
+        &self,
+        point: Vec3,
+        region: RegionCoord,
+        region_size_f64: f64,
+        best_dist: &mut f64,
+    ) {
+        let Some(voxels) = self.region_buckets.get(&region) else {
+            return;
+        };
+        if dist_point_to_region_aabb(point, region, region_size_f64) > *best_dist {
+            return;
+        }
+        for &(vx, vy, vz) in voxels {
+            let d = signed_distance_to_unit_voxel(point, vx, vy, vz);
+            if d < *best_dist {
+                *best_dist = d;
+            }
+        }
+    }
 }
 
 impl EnvironmentField for VoxelEnvironmentSnapshot {
@@ -272,22 +313,159 @@ impl EnvironmentField for VoxelEnvironmentSnapshot {
     }
 
     fn signed_distance(&self, point: Vec3) -> f64 {
-        if self.solid_voxels.is_empty() {
+        if self.solid_voxels.is_empty()
+            || !point.x.is_finite()
+            || !point.y.is_finite()
+            || !point.z.is_finite()
+        {
             return f64::INFINITY;
         }
+
+        // O(1) fast path: if `point` lies inside a solid unit voxel, no other disjoint voxel
+        // can have a smaller signed distance (all other voxels have distance >= 0.0).
+        if let Some((vx, vy, vz)) = floor_voxel_checked(point)
+            && self.solid_voxels.contains(&(vx, vy, vz))
+        {
+            return signed_distance_to_unit_voxel(point, vx, vy, vz);
+        }
+
+        let region_size_f64 = f64::from(self.region_size);
         let mut best_dist = f64::INFINITY;
-        for &(vx, vy, vz) in &self.solid_voxels {
-            let d = signed_distance_to_unit_voxel(point, vx, vy, vz);
-            if d < best_dist {
-                best_dist = d;
+
+        // Local expanding Chebyshev shell search over chunk regions:
+        // terminates as soon as the lower bound `(r - 1) * region_size` exceeds `best_dist`.
+        const LOCAL_SHELL_CAP: i32 = 2;
+        if self.region_buckets.len() > 8
+            && let Some(origin) = point_region_checked(point, region_size_f64)
+        {
+            self.visit_region_voxels(point, origin, region_size_f64, &mut best_dist);
+
+            for r in 1..=LOCAL_SHELL_CAP {
+                let shell_lower_bound = f64::from(r - 1) * region_size_f64;
+                if shell_lower_bound >= best_dist {
+                    return best_dist;
+                }
+
+                for dx in -r..=r {
+                    for dy in -r..=r {
+                        for dz in -r..=r {
+                            if dx.abs().max(dy.abs()).max(dz.abs()) != r {
+                                continue;
+                            }
+                            let Some(rx) = origin.x.checked_add(dx) else {
+                                continue;
+                            };
+                            let Some(ry) = origin.y.checked_add(dy) else {
+                                continue;
+                            };
+                            let Some(rz) = origin.z.checked_add(dz) else {
+                                continue;
+                            };
+                            self.visit_region_voxels(
+                                point,
+                                RegionCoord {
+                                    x: rx,
+                                    y: ry,
+                                    z: rz,
+                                },
+                                region_size_f64,
+                                &mut best_dist,
+                            );
+                        }
+                    }
+                }
+            }
+
+            // If a solid voxel was found within the guaranteed shell horizon, we are exact.
+            if f64::from(LOCAL_SHELL_CAP) * region_size_f64 >= best_dist {
+                return best_dist;
             }
         }
+
+        // Exact fallback for far-field queries or sparse worlds: scan populated regions
+        // with AABB lower-bound pruning so distant chunks are skipped in O(1) each.
+        for (&region, voxels) in &self.region_buckets {
+            if dist_point_to_region_aabb(point, region, region_size_f64) > best_dist {
+                continue;
+            }
+            for &(vx, vy, vz) in voxels {
+                let d = signed_distance_to_unit_voxel(point, vx, vy, vz);
+                if d < best_dist {
+                    best_dist = d;
+                }
+            }
+        }
+
         best_dist
     }
 
     fn lipschitz_bound(&self) -> LipschitzBound {
         self.lipschitz
     }
+}
+
+fn floor_voxel_checked(point: Vec3) -> Option<(i32, i32, i32)> {
+    let min = f64::from(i32::MIN);
+    let max = f64::from(i32::MAX);
+    let fx = point.x.floor();
+    let fy = point.y.floor();
+    let fz = point.z.floor();
+    if fx >= min && fx <= max && fy >= min && fy <= max && fz >= min && fz <= max {
+        Some((fx as i32, fy as i32, fz as i32))
+    } else {
+        None
+    }
+}
+
+fn point_region_checked(point: Vec3, region_size_f64: f64) -> Option<RegionCoord> {
+    let min = f64::from(i32::MIN + 16);
+    let max = f64::from(i32::MAX - 16);
+    let rx = (point.x / region_size_f64).floor();
+    let ry = (point.y / region_size_f64).floor();
+    let rz = (point.z / region_size_f64).floor();
+    if rx >= min && rx <= max && ry >= min && ry <= max && rz >= min && rz <= max {
+        Some(RegionCoord {
+            x: rx as i32,
+            y: ry as i32,
+            z: rz as i32,
+        })
+    } else {
+        None
+    }
+}
+
+/// Exact Euclidean distance from `point` to the world-space AABB of `region` (`0.0` if inside).
+fn dist_point_to_region_aabb(point: Vec3, region: RegionCoord, region_size: f64) -> f64 {
+    let min_x = f64::from(region.x) * region_size;
+    let min_y = f64::from(region.y) * region_size;
+    let min_z = f64::from(region.z) * region_size;
+    let max_x = min_x + region_size;
+    let max_y = min_y + region_size;
+    let max_z = min_z + region_size;
+
+    let dx = if point.x < min_x {
+        min_x - point.x
+    } else if point.x > max_x {
+        point.x - max_x
+    } else {
+        0.0
+    };
+    let dy = if point.y < min_y {
+        min_y - point.y
+    } else if point.y > max_y {
+        point.y - max_y
+    } else {
+        0.0
+    };
+    let dz = if point.z < min_z {
+        min_z - point.z
+    } else if point.z > max_z {
+        point.z - max_z
+    } else {
+        0.0
+    };
+
+    (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
 /// Exact signed Euclidean distance from `point` to unit voxel `[vx, vx+1] x [vy, vy+1] x [vz, vz+1]`.

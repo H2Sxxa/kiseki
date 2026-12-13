@@ -16,12 +16,12 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo test -p kiseki-core --test complexity_contract` passes.
 
 ## Phase 2: Chunk-Indexed Voxel Environment SDF (`O(1)` Local Queries)
-- [ ] Replace the $O(V)$ full-set scan in `VoxelEnvironmentSnapshot::signed_distance` with chunk-bucketed (`RegionCoord`) local neighborhood search while preserving exact Euclidean distance and proven `L = 1.0`.
-- [ ] Preserve single-increment batch `world_epoch` semantics and localized `RegionVersion` / `DirtyRegionIndex` invalidation.
-- [ ] Add a large-arena (10,000+ solid voxels) collision benchmark and correctness smoke test comparing chunk-indexed SDF against exact brute-force distance on sampled points.
-- [ ] **Exit Gate**:
-  - [ ] `cargo clippy -p kiseki-core --all-targets -- -D warnings` passes with 0 warnings.
-  - [ ] Large-arena `sweep_environment` and `WallBarrier` tests pass with exact distance parity and sub-millisecond query latency.
+- [x] Replace the $O(V)$ full-set scan in `VoxelEnvironmentSnapshot::signed_distance` with chunk-bucketed (`RegionCoord`) local neighborhood search while preserving exact Euclidean distance and proven `L = 1.0`.
+- [x] Preserve single-increment batch `world_epoch` semantics and localized `RegionVersion` / `DirtyRegionIndex` invalidation.
+- [x] Add a large-arena (10,000+ solid voxels) collision benchmark and correctness smoke test comparing chunk-indexed SDF against exact brute-force distance on sampled points.
+- [x] **Exit Gate**:
+  - [x] `cargo clippy -p kiseki-core --all-targets -- -D warnings` passes with 0 warnings.
+  - [x] Large-arena `sweep_environment` and `WallBarrier` tests pass with exact distance parity and sub-millisecond query latency.
 
 ## Phase 3: Multi-Scale Spatial Hash Tuning & Zero-Allocation Broad-Phase
 - [ ] Add reusable scratch-buffer broad-phase API (`query_aabb_into`) using generation-stamped deduplication instead of per-query `HashSet` heap allocations.

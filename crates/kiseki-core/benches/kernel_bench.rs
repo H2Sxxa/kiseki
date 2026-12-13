@@ -4,10 +4,11 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput};
 use kiseki_core::{
-    AnchorTable, AppearanceProgram, ColdPayload, SegmentHeader, SequentialCursor, SimulationWorld,
-    SpawnUnitSpec, TrajectoryPrimitive, UnitId, Vec3,
+    AdvancementConfig, AnchorTable, AppearanceProgram, ColdPayload, EnvironmentField,
+    SegmentHeader, SequentialCursor, SimulationWorld, SpawnUnitSpec, TrajectoryPrimitive, UnitId,
+    Vec3, VoxelDelta, VoxelEnvironmentSnapshot, sweep_environment,
 };
-use kiseki_ir::MAX_ANCHOR_DEPTH;
+use kiseki_ir::{MAX_ANCHOR_DEPTH, TimeInterval};
 
 fn build_split_world(segment_count: usize) -> (SimulationWorld, UnitId) {
     let mut world = SimulationWorld::new();
@@ -217,10 +218,107 @@ fn bench_hot_eval_10k(c: &mut Criterion) {
     group.finish();
 }
 
+fn build_large_voxel_arena() -> VoxelEnvironmentSnapshot {
+    let mut env = VoxelEnvironmentSnapshot::new(8, 8);
+    let mut deltas = Vec::with_capacity(12_000);
+    // Floor and ceiling slabs: 64x64 each = 8,192 solid voxels.
+    for x in -32..32 {
+        for z in -32..32 {
+            deltas.push(VoxelDelta {
+                x,
+                y: 0,
+                z,
+                solid: true,
+            });
+            deltas.push(VoxelDelta {
+                x,
+                y: 24,
+                z,
+                solid: true,
+            });
+        }
+    }
+    // Perimeter walls: 4 walls * 64 * 12 = ~3,000 solid voxels -> >11,000 total.
+    for y in 1..13 {
+        for i in -32..32 {
+            deltas.push(VoxelDelta {
+                x: i,
+                y,
+                z: -32,
+                solid: true,
+            });
+            deltas.push(VoxelDelta {
+                x: i,
+                y,
+                z: 31,
+                solid: true,
+            });
+            deltas.push(VoxelDelta {
+                x: -32,
+                y,
+                z: i,
+                solid: true,
+            });
+            deltas.push(VoxelDelta {
+                x: 31,
+                y,
+                z: i,
+                solid: true,
+            });
+        }
+    }
+    env.apply_delta_batch(&deltas);
+    env
+}
+
+fn bench_voxel_sdf_large_arena(c: &mut Criterion) {
+    let env = build_large_voxel_arena();
+    let mut group = c.benchmark_group("voxel_large_arena_11k");
+
+    let query_points = [
+        Vec3::new(0.5, 2.5, 0.5),
+        Vec3::new(28.2, 6.5, 28.4),
+        Vec3::new(-15.3, 12.0, 10.7),
+        Vec3::new(5.5, 0.5, 5.5), // inside floor voxel
+    ];
+
+    group.bench_function("signed_distance_local", |b| {
+        b.iter(|| {
+            let mut sum = 0.0f64;
+            for &pt in &query_points {
+                sum += env.signed_distance(black_box(pt));
+            }
+            black_box(sum)
+        });
+    });
+
+    let traj = TrajectoryPrimitive::linear(Vec3::new(0.0, 5.0, 0.0), Vec3::new(15.0, 0.0, 0.0))
+        .expect("linear");
+    let interval = TimeInterval::new(0.0, 4.0).expect("interval");
+    let config = AdvancementConfig::new(128, 1e-4, 1e-4).expect("valid config");
+
+    group.bench_function("sweep_environment_to_wall", |b| {
+        b.iter(|| {
+            let hit = sweep_environment(
+                &env,
+                black_box(&traj),
+                black_box(interval),
+                black_box(0.25),
+                &config,
+            )
+            .expect("sweep");
+            black_box(hit)
+        });
+    });
+
+    group.finish();
+}
+
 fn main() {
     let mut criterion = Criterion::default().configure_from_args();
     bench_segment_lookup(&mut criterion);
     bench_anchor_depth(&mut criterion);
     bench_hot_eval_10k(&mut criterion);
+    bench_voxel_sdf_large_arena(&mut criterion);
     criterion.final_summary();
 }
