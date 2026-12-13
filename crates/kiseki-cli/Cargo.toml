@@ -1,0 +1,18 @@
+[package]
+name = "kiseki-cli"
+description = "Offline .dmk compiler, validator, and .kir bytecode inspector for kiseki"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kiseki"
+path = "src/main.rs"
+
+[dependencies]
+kiseki-dsl = { path = "../kiseki-dsl" }
+kiseki-ir = { path = "../kiseki-ir" }
+thiserror = "2"

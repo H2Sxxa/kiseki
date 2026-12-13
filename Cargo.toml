@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/kiseki-cli",
     "crates/kiseki-core",
     "crates/kiseki-dsl",
     "crates/kiseki-ir",

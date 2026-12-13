@@ -22,8 +22,8 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 3: Offline `kiseki-cli` Compiler & `.kir` Inspector (`crates/kiseki-cli`)
-- [ ] Add `crates/kiseki-cli` workspace binary with `compile`, `check`, and `inspect` subcommands (zero extra CLI framework deps; actionable `DslError::hint()` output).
-- [ ] Add integration smoke test verifying `compile` -> `inspect` round-trip on `assets/spell_demo.dmk` and clean error exit codes on invalid `.dmk` / incompatible `.kir`.
-- [ ] **Exit Gate**:
-  - [ ] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
-  - [ ] `cargo test -p kiseki-cli --test cli_smoke` passes.
+- [x] Add `crates/kiseki-cli` workspace binary with `compile`, `check`, and `inspect` subcommands (zero extra CLI framework deps; actionable `DslError::hint()` output).
+- [x] Add integration smoke test verifying `compile` -> `inspect` round-trip on `assets/spell_demo.dmk` and clean error exit codes on invalid `.dmk` / incompatible `.kir`.
+- [x] **Exit Gate**:
+  - [x] `cargo check --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` pass with 0 warnings.
+  - [x] `cargo test -p kiseki-cli --test cli_smoke` passes.
