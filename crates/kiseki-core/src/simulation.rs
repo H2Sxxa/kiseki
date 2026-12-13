@@ -1,6 +1,10 @@
 //! Append-only piecewise analytic evaluation, Copy-on-Time-Split, and lifecycle queries.
 
-use kiseki_ir::{CURRENT_SCHEMA_VERSION, KirProgram, TrajectoryPrimitive, Vec3};
+use std::collections::{HashMap, HashSet};
+
+use kiseki_ir::{
+    BindingKind, BindingManifest, CURRENT_SCHEMA_VERSION, KirProgram, TrajectoryPrimitive, Vec3,
+};
 
 /// Versioned header of a compiled simulation program.
 pub use kiseki_ir::ProgramHeader;
@@ -65,6 +69,56 @@ pub struct ActiveUnitSample<'a> {
     pub segment: &'a SegmentRecord,
     /// Evaluated world-space `f64` position at the query timestamp.
     pub world_position: Vec3,
+}
+
+/// Host-supplied static bindings and supported entity tag capabilities validated atomically
+/// when loading a `.kir` program into [`SimulationWorld`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HostBindings {
+    provided: HashMap<(BindingKind, String), f64>,
+    supported_tags: HashSet<String>,
+}
+
+impl HostBindings {
+    /// Creates an empty host binding set.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a static binding `(kind, symbol)` with an associated numeric value (`0.0` for handles).
+    pub fn bind(mut self, kind: BindingKind, symbol: impl Into<String>, value: f64) -> Self {
+        self.provided.insert((kind, symbol.into()), value);
+        self
+    }
+
+    /// Declares that the host's snapshot pipeline supports `tag`.
+    pub fn support_tag(mut self, tag: impl Into<String>) -> Self {
+        self.supported_tags.insert(tag.into());
+        self
+    }
+
+    /// Resolves a binding value from the host, falling back to an optional entry's explicit default.
+    pub fn resolve(&self, kind: BindingKind, symbol: &str) -> Option<f64> {
+        self.provided.get(&(kind, symbol.to_string())).copied()
+    }
+
+    /// Atomically validates `manifest` against this host capability set.
+    pub fn validate_manifest(&self, manifest: &BindingManifest) -> Result<(), CoreError> {
+        for entry in &manifest.bindings {
+            if entry.required && !self.provided.contains_key(&(entry.kind, entry.symbol.clone())) {
+                return Err(CoreError::MissingRequiredBinding {
+                    kind: entry.kind,
+                    symbol: entry.symbol.clone(),
+                });
+            }
+        }
+        for tag in &manifest.required_tags {
+            if !self.supported_tags.contains(tag) {
+                return Err(CoreError::UnsupportedRequiredTag { tag: tag.clone() });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Core analytical simulation world owning hot SoA control tables, append-only segments,
@@ -441,12 +495,27 @@ impl SimulationWorld {
         })
     }
 
-    /// Atomically validates and loads a compiled `.kir` binary program into this world.
+    /// Atomically validates and loads a compiled `.kir` binary program into this world
+    /// using an empty [`HostBindings`] set.
     ///
-    /// Incompatible schema versions or malformed payloads are rejected at the boundary
-    /// before mutating any world state.
+    /// Programs declaring required bindings or required entity tags are rejected atomically;
+    /// use [`Self::load_kir_program_with_bindings`] when loading programs with manifest requirements.
     pub fn load_kir_program(&mut self, bytes: &[u8]) -> Result<Vec<UnitId>, CoreError> {
+        self.load_kir_program_with_bindings(bytes, &HostBindings::default())
+    }
+
+    /// Atomically validates schema version, [`BindingManifest`], and payloads before
+    /// loading a compiled `.kir` binary program into this world.
+    ///
+    /// Any schema incompatibility, missing required binding, unsupported entity tag, or
+    /// malformed payload rejects the load before mutating any world state.
+    pub fn load_kir_program_with_bindings(
+        &mut self,
+        bytes: &[u8],
+        host_bindings: &HostBindings,
+    ) -> Result<Vec<UnitId>, CoreError> {
         let program = KirProgram::decode(bytes, CURRENT_SCHEMA_VERSION)?;
+        host_bindings.validate_manifest(&program.manifest)?;
 
         // Prepare all spawn specs up front so any validation error leaves `self` untouched.
         let mut specs = Vec::with_capacity(program.spawns.len());

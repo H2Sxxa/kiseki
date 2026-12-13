@@ -26,12 +26,12 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] `cargo clippy -p kiseki-dsl --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 3: Static `BindingManifest` & Load-Time Capability Validation (`kiseki-ir` + `kiseki-dsl` + `kiseki-core`)
-- [ ] Add `BindingManifest` (`BindingEntry`, `BindingKind`, required/optional status, explicit deterministic defaults, required entity tags) to `kiseki-ir` and encode/decode it in `.kir`.
-- [ ] Parse `bindings { ... }` and `requires { tag(...) }` declarations in `kiseki-dsl` and emit `KirProgram::manifest`.
-- [ ] Add `HostBindings` and `SimulationWorld::load_kir_program_with_bindings` in `kiseki-core`, atomically rejecting missing required bindings without mutating world state.
-- [ ] **Exit Gate**:
-  - [ ] Binding manifest `.kir` round-trip and atomic rejection smoke tests pass.
-  - [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
+- [x] Add `BindingManifest` (`BindingEntry`, `BindingKind`, required/optional status, explicit deterministic defaults, required entity tags) to `kiseki-ir` and encode/decode it in `.kir`.
+- [x] Parse `bindings { ... }` and `requires { tag(...) }` declarations in `kiseki-dsl` and emit `KirProgram::manifest`.
+- [x] Add `HostBindings` and `SimulationWorld::load_kir_program_with_bindings` in `kiseki-core`, atomically rejecting missing required bindings without mutating world state.
+- [x] **Exit Gate**:
+  - [x] Binding manifest `.kir` round-trip and atomic rejection smoke tests pass.
+  - [x] `cargo clippy --workspace --all-targets -- -D warnings` passes with 0 warnings.
 
 ## Phase 4: Actionable Diagnostics, LSP Upgrade & Showcase Update (`kiseki-dsl` + `kiseki-lsp` + `kiseki-wgpu`)
 - [ ] Upgrade `DslError` diagnostics with actionable fix suggestions (e.g., explicit `bound: L` for `warp(...)`, budget guidance).

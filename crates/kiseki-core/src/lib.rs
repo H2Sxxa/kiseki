@@ -23,10 +23,11 @@ pub use environment::{
     VoxelEnvironmentSnapshot,
 };
 pub use error::CoreError;
-pub use kiseki_ir::{TrajectoryPrimitive, Vec3};
+pub use kiseki_ir::{BindingKind, TrajectoryPrimitive, Vec3};
 pub use math::SimTime;
 pub use simulation::{
-    ActiveUnitSample, ProgramHeader, SequentialCursor, SimulationWorld, SpawnUnitSpec,
+    ActiveUnitSample, HostBindings, ProgramHeader, SequentialCursor, SimulationWorld,
+    SpawnUnitSpec,
 };
 pub use spatial::{CellCoord, SlidingSpatialHash, SpatialIndexEntry, SpatialQueryScratch};
 pub use storage::{

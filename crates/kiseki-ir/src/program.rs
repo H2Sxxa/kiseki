@@ -46,6 +46,42 @@ pub struct SpawnInstance {
     pub collision_mask: u32,
 }
 
+/// Static resource or configuration binding category declared in a `.kir` manifest.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum BindingKind {
+    /// Static world-space anchor reference.
+    Anchor = 0,
+    /// Symbolic visual asset reference resolved by the host/renderer.
+    Asset = 1,
+    /// Symbolic material schema reference.
+    Material = 2,
+    /// Static load-time scalar parameter (for example difficulty or speed multiplier).
+    Parameter = 3,
+}
+
+/// Single static binding requirement emitted in [`BindingManifest`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BindingEntry {
+    /// Binding category.
+    pub kind: BindingKind,
+    /// Author-chosen opaque symbol name.
+    pub symbol: String,
+    /// `true` if the host must explicitly supply this binding; `false` if optional.
+    pub required: bool,
+    /// Explicit deterministic fallback value when `required == false` (`None` when required).
+    pub default_value: Option<f64>,
+}
+
+/// Static capability and resource contract emitted by `kiseki-dsl` and validated
+/// atomically by the host loader before activating a `.kir` program.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BindingManifest {
+    /// Declared static resource and parameter bindings.
+    pub bindings: Vec<BindingEntry>,
+    /// Required entity tags that the host's snapshot pipeline must support.
+    pub required_tags: Vec<String>,
+}
+
 /// Versioned, self-contained `.kir` simulation program.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KirProgram {
@@ -55,15 +91,27 @@ pub struct KirProgram {
     pub templates: Vec<CurveTemplate>,
     /// Lightweight spawn instances referencing `templates`.
     pub spawns: Vec<SpawnInstance>,
+    /// Static resource bindings and required entity tags validated at load time.
+    pub manifest: BindingManifest,
 }
 
 impl KirProgram {
-    /// Creates a new program tagged with [`CURRENT_SCHEMA_VERSION`].
+    /// Creates a new program tagged with [`CURRENT_SCHEMA_VERSION`] and an empty [`BindingManifest`].
     pub fn new(templates: Vec<CurveTemplate>, spawns: Vec<SpawnInstance>) -> Self {
+        Self::with_manifest(templates, spawns, BindingManifest::default())
+    }
+
+    /// Creates a new program tagged with [`CURRENT_SCHEMA_VERSION`] and an explicit [`BindingManifest`].
+    pub fn with_manifest(
+        templates: Vec<CurveTemplate>,
+        spawns: Vec<SpawnInstance>,
+        manifest: BindingManifest,
+    ) -> Self {
         Self {
             schema: CURRENT_SCHEMA_VERSION,
             templates,
             spawns,
+            manifest,
         }
     }
 
@@ -97,6 +145,8 @@ impl KirProgram {
             payload.extend_from_slice(&spawn.collision_group.to_le_bytes());
             payload.extend_from_slice(&spawn.collision_mask.to_le_bytes());
         }
+
+        encode_manifest(&mut payload, &self.manifest)?;
 
         let payload_len = u32::try_from(payload.len()).map_err(|_| IrError::InvalidBytecode {
             reason: "encoded .kir payload exceeds u32::MAX bytes",
@@ -219,6 +269,13 @@ impl KirProgram {
             });
         }
 
+        // Backward-compatible with v0.1.0 payloads that omit the manifest trailer.
+        let manifest = if cursor.remaining() == 0 {
+            BindingManifest::default()
+        } else {
+            decode_manifest(&mut cursor)?
+        };
+
         if cursor.remaining() != 0 {
             return Err(IrError::InvalidBytecode {
                 reason: "unexpected trailing bytes in .kir payload",
@@ -229,8 +286,113 @@ impl KirProgram {
             schema: header.schema,
             templates,
             spawns,
+            manifest,
         })
     }
+}
+
+fn write_string(out: &mut Vec<u8>, value: &str) -> Result<(), IrError> {
+    write_u32(out, value.len())?;
+    out.extend_from_slice(value.as_bytes());
+    Ok(())
+}
+
+fn encode_manifest(out: &mut Vec<u8>, manifest: &BindingManifest) -> Result<(), IrError> {
+    write_u32(out, manifest.bindings.len())?;
+    for entry in &manifest.bindings {
+        if !entry.required && entry.default_value.is_none() {
+            return Err(IrError::InvalidBytecode {
+                reason: "optional binding entry must declare an explicit deterministic default",
+            });
+        }
+        out.push(entry.kind as u8);
+        write_string(out, &entry.symbol)?;
+        out.push(u8::from(entry.required));
+        match entry.default_value {
+            None => out.push(0),
+            Some(val) => {
+                if !val.is_finite() {
+                    return Err(IrError::InvalidBytecode {
+                        reason: "binding default value must be finite",
+                    });
+                }
+                out.push(1);
+                write_f64(out, val);
+            }
+        }
+    }
+    write_u32(out, manifest.required_tags.len())?;
+    for tag in &manifest.required_tags {
+        write_string(out, tag)?;
+    }
+    Ok(())
+}
+
+fn decode_manifest(cursor: &mut ByteCursor<'_>) -> Result<BindingManifest, IrError> {
+    let binding_count = cursor.read_u32()? as usize;
+    let mut bindings = Vec::with_capacity(binding_count);
+    for _ in 0..binding_count {
+        let kind = match cursor.read_u8()? {
+            0 => BindingKind::Anchor,
+            1 => BindingKind::Asset,
+            2 => BindingKind::Material,
+            3 => BindingKind::Parameter,
+            _ => {
+                return Err(IrError::InvalidBytecode {
+                    reason: "unknown BindingKind opcode",
+                });
+            }
+        };
+        let symbol = cursor.read_string()?;
+        let required = match cursor.read_u8()? {
+            0 => false,
+            1 => true,
+            _ => {
+                return Err(IrError::InvalidBytecode {
+                    reason: "invalid BindingEntry required flag",
+                });
+            }
+        };
+        let default_value = match cursor.read_u8()? {
+            0 => None,
+            1 => {
+                let v = cursor.read_f64()?;
+                if !v.is_finite() {
+                    return Err(IrError::InvalidBytecode {
+                        reason: "decoded binding default value is non-finite",
+                    });
+                }
+                Some(v)
+            }
+            _ => {
+                return Err(IrError::InvalidBytecode {
+                    reason: "invalid BindingEntry default tag",
+                });
+            }
+        };
+        if !required && default_value.is_none() {
+            return Err(IrError::InvalidBytecode {
+                reason: "decoded optional binding is missing an explicit default",
+            });
+        }
+        bindings.push(BindingEntry {
+            kind,
+            symbol,
+            required,
+            default_value,
+        });
+    }
+
+    let tag_count = cursor.read_u32()? as usize;
+    let mut required_tags = Vec::with_capacity(tag_count);
+    for _ in 0..tag_count {
+        required_tags.push(cursor.read_string()?);
+    }
+
+    Ok(BindingManifest {
+        bindings,
+        required_tags,
+    })
 }
 
 fn write_u32(out: &mut Vec<u8>, value: usize) -> Result<(), IrError> {
@@ -424,6 +586,24 @@ impl<'a> ByteCursor<'a> {
             self.read_f64()?,
             self.read_f64()?,
         ))
+    }
+
+    fn read_string(&mut self) -> Result<String, IrError> {
+        let len = self.read_u32()? as usize;
+        let end = self.pos.checked_add(len).ok_or(IrError::InvalidBytecode {
+            reason: "string length overflow",
+        })?;
+        if end > self.data.len() {
+            return Err(IrError::InvalidBytecode {
+                reason: "unexpected end of .kir payload while reading string",
+            });
+        }
+        let slice = &self.data[self.pos..end];
+        self.pos = end;
+        let s = core::str::from_utf8(slice).map_err(|_| IrError::InvalidBytecode {
+            reason: "invalid UTF-8 string in .kir manifest",
+        })?;
+        Ok(s.to_string())
     }
 }
 

@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use kiseki_ir::{
-    CurveTemplate, KirProgram, MAX_BAKED_SPLINE_SEGMENTS, SpawnInstance, TrajectoryPrimitive, Vec3,
-    bake_hermite_chain,
+    BindingEntry, BindingManifest, CurveTemplate, KirProgram, MAX_BAKED_SPLINE_SEGMENTS,
+    SpawnInstance, TrajectoryPrimitive, Vec3, bake_hermite_chain,
 };
 
 /// Versioned header emitted with compiled `.kir` bytecode.
@@ -122,7 +122,37 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         }
     }
 
-    Ok(KirProgram::new(folded_templates, spawns))
+    let mut seen_bindings = HashSet::new();
+    let mut manifest_bindings = Vec::with_capacity(module.bindings.len());
+    for b in &module.bindings {
+        if !seen_bindings.insert((b.kind, b.symbol.as_str())) {
+            return Err(DslError::Parse {
+                line: b.line,
+                message: format!("duplicate {:?} binding '{}'", b.kind, b.symbol),
+            });
+        }
+        manifest_bindings.push(BindingEntry {
+            kind: b.kind,
+            symbol: b.symbol.clone(),
+            required: b.required,
+            default_value: b.default_value,
+        });
+    }
+
+    let mut seen_tags = HashSet::new();
+    let mut required_tags = Vec::with_capacity(module.required_tags.len());
+    for tag in &module.required_tags {
+        if seen_tags.insert(tag.as_str()) {
+            required_tags.push(tag.clone());
+        }
+    }
+
+    let manifest = BindingManifest {
+        bindings: manifest_bindings,
+        required_tags,
+    };
+
+    Ok(KirProgram::with_manifest(folded_templates, spawns, manifest))
 }
 
 fn emit_pattern(

@@ -15,7 +15,10 @@ pub mod version;
 pub use bytecode::{KIR_MAGIC, validate_magic};
 pub use error::IrError;
 pub use math::{Aabb3, TimeInterval, Vec3};
-pub use program::{CurveTemplate, KIR_HEADER_BYTES, KirProgram, SpawnInstance};
+pub use program::{
+    BindingEntry, BindingKind, BindingManifest, CurveTemplate, KIR_HEADER_BYTES, KirProgram,
+    SpawnInstance,
+};
 pub use sdf::{LipschitzBound, SdfNode, SdfPrimitive, ValidatedSdf};
 pub use trajectory::{MAX_BAKED_SPLINE_SEGMENTS, TrajectoryPrimitive, bake_hermite_chain};
 pub use version::{

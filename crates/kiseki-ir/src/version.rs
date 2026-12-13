@@ -7,7 +7,7 @@ use crate::error::IrError;
 /// Current `.kir` schema version emitted and validated by this crate.
 pub const CURRENT_SCHEMA_VERSION: SchemaVersion = SchemaVersion {
     major: 0,
-    minor: 1,
+    minor: 2,
     patch: 0,
 };
 

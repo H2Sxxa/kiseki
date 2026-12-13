@@ -1,10 +1,29 @@
 //! Syntax tree for declarative `.dmk` spells, emitters, shots, patterns, and SDF expressions.
 
-use kiseki_ir::Vec3;
+use kiseki_ir::{BindingKind, Vec3};
+
+/// Static resource or parameter binding declaration inside a `bindings { ... }` block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BindingDecl {
+    /// 1-based declaration line number.
+    pub line: usize,
+    /// Binding category (`anchor`, `asset`, `material`, or `parameter`).
+    pub kind: BindingKind,
+    /// Author-chosen opaque symbol name.
+    pub symbol: String,
+    /// `true` for `required`, `false` for `optional`.
+    pub required: bool,
+    /// Explicit deterministic default value (required when `required == false`).
+    pub default_value: Option<f64>,
+}
 
 /// Top-level parsed `.dmk` module.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DmkModule {
+    /// Static resource and parameter binding declarations.
+    pub bindings: Vec<BindingDecl>,
+    /// Required entity tags declared in `requires { tag(...) }` blocks.
+    pub required_tags: Vec<String>,
     /// Named `shot` template declarations.
     pub shots: Vec<ShotDecl>,
     /// Named reusable `emitter` declarations.

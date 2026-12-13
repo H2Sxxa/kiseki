@@ -3,8 +3,8 @@
 
 use kiseki_core::{CoreError, SimulationWorld};
 use kiseki_ir::{
-    CURRENT_SCHEMA_VERSION, CurveTemplate, IrError, KirProgram, SchemaVersion, SdfNode,
-    SdfPrimitive, SpawnInstance, TrajectoryPrimitive, Vec3,
+    BindingManifest, CURRENT_SCHEMA_VERSION, CurveTemplate, IrError, KirProgram, SchemaVersion,
+    SdfNode, SdfPrimitive, SpawnInstance, TrajectoryPrimitive, Vec3,
 };
 
 fn sample_program(schema: SchemaVersion) -> KirProgram {
@@ -43,6 +43,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
                 collision_mask: 2,
             },
         ],
+        manifest: BindingManifest::default(),
     }
 }
 

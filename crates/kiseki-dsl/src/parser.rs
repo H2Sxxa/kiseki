@@ -1,11 +1,11 @@
 //! Line-structured parser for `.dmk` spells, emitters, shots, multi-pattern emissions,
 //! analytical curves, splines, and SDF expressions.
 
-use kiseki_ir::Vec3;
+use kiseki_ir::{BindingKind, Vec3};
 
 use crate::ast::{
-    DmkModule, EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SdfExpr, ShotDecl,
-    SpawnPattern, SpellDecl, TrajectoryExpr,
+    BindingDecl, DmkModule, EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SdfExpr,
+    ShotDecl, SpawnPattern, SpellDecl, TrajectoryExpr,
 };
 use crate::error::DslError;
 
@@ -18,6 +18,8 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
         .collect();
 
     let mut idx = 0;
+    let mut bindings = Vec::new();
+    let mut required_tags = Vec::new();
     let mut shots = Vec::new();
     let mut emitters = Vec::new();
     let mut spells = Vec::new();
@@ -29,7 +31,15 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
             idx += 1;
             continue;
         }
-        if text.starts_with("shot ") {
+        if text == "bindings {" || text.starts_with("bindings{") {
+            let (parsed, next_idx) = parse_bindings_block(&lines, idx)?;
+            bindings.extend(parsed);
+            idx = next_idx;
+        } else if text == "requires {" || text.starts_with("requires{") {
+            let (parsed, next_idx) = parse_requires_block(&lines, idx)?;
+            required_tags.extend(parsed);
+            idx = next_idx;
+        } else if text.starts_with("shot ") {
             let (shot, next_idx) = parse_shot_block(&lines, idx)?;
             shots.push(shot);
             idx = next_idx;
@@ -54,11 +64,149 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
     }
 
     Ok(DmkModule {
+        bindings,
+        required_tags,
         shots,
         emitters,
         spells,
         emissions,
     })
+}
+
+fn parse_bindings_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(Vec<BindingDecl>, usize), DslError> {
+    let (header_line, _) = lines[start_idx];
+    let mut out = Vec::new();
+    let mut idx = start_idx + 1;
+    let mut closed = false;
+
+    while idx < lines.len() {
+        let (line_no, text) = lines[idx];
+        idx += 1;
+        if text.is_empty() {
+            continue;
+        }
+        if text == "}" {
+            closed = true;
+            break;
+        }
+        let (lhs, rhs_default) = match text.split_once('=') {
+            Some((l, r)) => (l.trim(), Some(parse_f64(r.trim(), line_no)?)),
+            None => (text, None),
+        };
+        let parts: Vec<&str> = lhs.split_whitespace().collect();
+        if parts.len() != 3 {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "expected '<required|optional> <anchor|asset|material|parameter> <symbol> [= default]', found '{text}'"
+                ),
+            });
+        }
+        let required = match parts[0] {
+            "required" => true,
+            "optional" => false,
+            other => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!("expected 'required' or 'optional', found '{other}'"),
+                });
+            }
+        };
+        let kind = match parts[1] {
+            "anchor" => BindingKind::Anchor,
+            "asset" => BindingKind::Asset,
+            "material" => BindingKind::Material,
+            "parameter" => BindingKind::Parameter,
+            other => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!("unknown binding kind '{other}'"),
+                });
+            }
+        };
+        if !required && rhs_default.is_none() {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "optional binding '{}' must declare an explicit deterministic default ('= <value>')",
+                    parts[2]
+                ),
+            });
+        }
+        if required && rhs_default.is_some() {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "required binding '{}' must not declare an implicit default value",
+                    parts[2]
+                ),
+            });
+        }
+        out.push(BindingDecl {
+            line: line_no,
+            kind,
+            symbol: parts[2].to_string(),
+            required,
+            default_value: rhs_default,
+        });
+    }
+
+    if !closed {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: "unclosed bindings block".to_string(),
+        });
+    }
+    Ok((out, idx))
+}
+
+fn parse_requires_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(Vec<String>, usize), DslError> {
+    let (header_line, _) = lines[start_idx];
+    let mut tags = Vec::new();
+    let mut idx = start_idx + 1;
+    let mut closed = false;
+
+    while idx < lines.len() {
+        let (line_no, text) = lines[idx];
+        idx += 1;
+        if text.is_empty() {
+            continue;
+        }
+        if text == "}" {
+            closed = true;
+            break;
+        }
+        let inner = text
+            .strip_prefix("tag(")
+            .and_then(|s| s.strip_suffix(')'))
+            .map(str::trim)
+            .ok_or_else(|| DslError::Parse {
+                line: line_no,
+                message: format!("expected 'tag(<name>)' inside requires block, found '{text}'"),
+            })?;
+        let tag = inner.trim_matches('"');
+        if tag.is_empty() || tag.contains(char::is_whitespace) {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("invalid required entity tag '{tag}'"),
+            });
+        }
+        tags.push(tag.to_string());
+    }
+
+    if !closed {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: "unclosed requires block".to_string(),
+        });
+    }
+    Ok((tags, idx))
 }
 
 fn strip_comment(line: &str) -> &str {

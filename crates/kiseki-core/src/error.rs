@@ -1,6 +1,6 @@
 //! Typed, contextual errors for `kiseki-core` simulation operations.
 
-use kiseki_ir::IrError;
+use kiseki_ir::{BindingKind, IrError};
 use thiserror::Error;
 
 use crate::math::SimTime;
@@ -65,5 +65,21 @@ pub enum CoreError {
         param: &'static str,
         /// Explanation of why the parameter was rejected.
         reason: &'static str,
+    },
+
+    /// A required static binding declared by the `.kir` manifest was not provided by the host.
+    #[error("missing required {kind:?} binding '{symbol}'")]
+    MissingRequiredBinding {
+        /// Missing binding category.
+        kind: BindingKind,
+        /// Missing symbol name.
+        symbol: String,
+    },
+
+    /// A required entity tag declared by the `.kir` manifest is not supported by the host.
+    #[error("host does not support required entity tag '{tag}'")]
+    UnsupportedRequiredTag {
+        /// Unsupported entity tag name.
+        tag: String,
     },
 }

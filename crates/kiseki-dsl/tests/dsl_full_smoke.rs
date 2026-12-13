@@ -112,3 +112,48 @@ fn compile_time_instance_budget_rejects_pattern_explosion() {
         } if limit == MAX_COMPILED_INSTANCES
     ));
 }
+
+#[test]
+fn bindings_and_requires_manifest_emits_and_rejects_implicit_optional_default() {
+    let valid = r#"
+        bindings {
+            required asset bullet_mesh
+            required material additive_glow
+            optional parameter difficulty = 1.5
+        }
+
+        requires {
+            tag(player)
+            tag(boss)
+        }
+
+        shot orb {
+            trajectory: static(0.0, 0.0, 0.0)
+            sdf: sphere(0.2)
+        }
+
+        repeat 4 ring(radius: 1.0) {
+            emit(orb)
+        }
+    "#;
+
+    let program = compile_dmk_to_program(valid).expect("compile with bindings");
+    assert_eq!(program.manifest.bindings.len(), 3);
+    assert_eq!(program.manifest.required_tags, vec!["player", "boss"]);
+
+    let bytes = compile_dmk_to_kir(valid).expect("encode with manifest");
+    let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode manifest");
+    assert_eq!(decoded.manifest, program.manifest);
+
+    // Optional binding without explicit deterministic default must be rejected.
+    let invalid = r#"
+        bindings {
+            optional parameter difficulty
+        }
+        shot orb {
+            trajectory: static(0.0, 0.0, 0.0)
+            sdf: sphere(0.2)
+        }
+    "#;
+    assert!(compile_dmk_to_program(invalid).is_err());
+}
