@@ -20,13 +20,13 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 
 ## Phase 2: `kiseki-core` Thin Vertical Slice
 > **Scope Guard**: Do NOT implement spatial hashing or collision detection in this phase (deferred to Phase 3).
-- [ ] Verify `crates/kiseki-core` depends only on `kiseki-ir` (no graphics/render/host deps).
-- [ ] Define the pure-data `AppearanceState` contract in `kiseki-core` before implementing appearance evaluation.
-- [ ] Implement append-only segment pool (`Copy-on-Time-Split`) with SoA/hybrid hot layout and cold side-tables.
-- [ ] Implement event-written control metadata (`t_kill`, `seg_offset`, `seg_count`, `Anchor` handles) with runtime depth checks against `kiseki_ir::MAX_ANCHOR_DEPTH`.
-- [ ] Implement `O(1)` post-location segment evaluation, `O(log n)` random lookup, and amortized `O(1)` sequential cursor lookup.
-- [ ] Implement pure `eval_appearance(segment, dt) -> AppearanceState` with event-baked counters in `SegmentHeader`.
-- [ ] **Exit Gate**: Time-reversibility smoke test (bit-exact within same binary/target) passes; `cargo check -p kiseki-core` passes with 0 warnings; zero graphics/render deps in `kiseki-core`.
+- [x] Verify `crates/kiseki-core` depends only on `kiseki-ir` (no graphics/render/host deps).
+- [x] Define the pure-data `AppearanceState` contract in `kiseki-core` before implementing appearance evaluation.
+- [x] Implement append-only segment pool (`Copy-on-Time-Split`) with SoA/hybrid hot layout and cold side-tables.
+- [x] Implement event-written control metadata (`t_kill`, `seg_offset`, `seg_count`, `Anchor` handles) with runtime depth checks against `kiseki_ir::MAX_ANCHOR_DEPTH`.
+- [x] Implement `O(1)` post-location segment evaluation, `O(log n)` random lookup, and amortized `O(1)` sequential cursor lookup.
+- [x] Implement pure `eval_appearance(segment, dt) -> AppearanceState` with event-baked counters in `SegmentHeader`.
+- [x] **Exit Gate**: Time-reversibility smoke test (bit-exact within same binary/target) passes; `cargo check -p kiseki-core` passes with 0 warnings; zero graphics/render deps in `kiseki-core`.
 
 ## Phase 3: Collision, `t_wall` Barrier & Sliding Spatial Hash
 - [ ] Implement read-only `EnvironmentField` / `EnvironmentSnapshot` contract and tolerance-bounded Conservative Advancement + 3D DDA.

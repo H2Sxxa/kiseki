@@ -1,0 +1,99 @@
+//! Pure-data appearance contract and O(1) deterministic material evaluation.
+//!
+//! `kiseki-core` owns material semantics without referencing any graphics API,
+//! GPU resource handle, or host engine type.
+
+use crate::math::SimTime;
+use crate::storage::SegmentRecord;
+
+/// Pure-data material appearance state evaluated in `O(1)` time from a located segment.
+///
+/// Deliberately `repr(Rust)` with zero graphics-backend handles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppearanceState {
+    /// Linear RGBA chromaticity `[r, g, b, a]`.
+    pub color_rgba: [f32; 4],
+    /// Emissive intensity multiplier (`>= 0.0`).
+    pub emissive: f32,
+    /// Dissolve progress in `[0.0, 1.0]` (`0.0` = solid, `1.0` = fully dissolved).
+    pub dissolve: f32,
+    /// Texture atlas identifier defined by the host material schema.
+    pub atlas_id: u32,
+    /// Generic material parameters for backend-agnostic shaders.
+    pub params: [f32; 4],
+}
+
+/// Immutable declarative appearance program attached to a [`SegmentRecord`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppearanceProgram {
+    /// Base linear RGBA color at local segment time `dt = 0`.
+    pub base_color: [f32; 4],
+    /// Linear color rate of change per second of local segment time.
+    pub color_rate: [f32; 4],
+    /// Base emissive intensity at `dt = 0`.
+    pub base_emissive: f32,
+    /// Emissive increment applied per event-baked bounce (`bounce_count`).
+    pub emissive_per_bounce: f32,
+    /// Dissolve start offset in local segment seconds.
+    pub dissolve_start: f64,
+    /// Dissolve duration in seconds (`<= 0.0` disables time-based dissolve).
+    pub dissolve_duration: f64,
+    /// Texture atlas identifier.
+    pub atlas_id: u32,
+    /// Static generic material parameters.
+    pub base_params: [f32; 4],
+}
+
+impl AppearanceProgram {
+    /// Constructs a static solid-color appearance program with no time fade or bounce boost.
+    pub const fn solid(color_rgba: [f32; 4], emissive: f32, atlas_id: u32) -> Self {
+        Self {
+            base_color: color_rgba,
+            color_rate: [0.0, 0.0, 0.0, 0.0],
+            base_emissive: emissive,
+            emissive_per_bounce: 0.0,
+            dissolve_start: 0.0,
+            dissolve_duration: 0.0,
+            atlas_id,
+            base_params: [0.0, 0.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// Pure `O(1)` appearance evaluation bound to a located segment and its local elapsed time `dt`.
+///
+/// Uses only immutable segment data and event-baked counters (`bounce_count`,
+/// `trigger_generation`) in `segment.header`—never walks event history.
+pub fn eval_appearance(segment: &SegmentRecord, dt: SimTime) -> AppearanceState {
+    let clamped_dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
+    let dt_f32 = clamped_dt as f32;
+    let prog = &segment.header.appearance;
+
+    let color_rgba = [
+        (prog.base_color[0] + prog.color_rate[0] * dt_f32).clamp(0.0, 1.0),
+        (prog.base_color[1] + prog.color_rate[1] * dt_f32).clamp(0.0, 1.0),
+        (prog.base_color[2] + prog.color_rate[2] * dt_f32).clamp(0.0, 1.0),
+        (prog.base_color[3] + prog.color_rate[3] * dt_f32).clamp(0.0, 1.0),
+    ];
+
+    let bounces = segment.header.bounce_count as f32;
+    let emissive = (prog.base_emissive + prog.emissive_per_bounce * bounces).max(0.0);
+
+    let dissolve = if prog.dissolve_duration > 0.0 && clamped_dt > prog.dissolve_start {
+        (((clamped_dt - prog.dissolve_start) / prog.dissolve_duration).clamp(0.0, 1.0)) as f32
+    } else {
+        0.0
+    };
+
+    let mut params = prog.base_params;
+    params[0] = segment.header.bounce_count as f32;
+    params[1] = segment.header.trigger_generation as f32;
+
+    AppearanceState {
+        color_rgba,
+        emissive,
+        dissolve,
+        atlas_id: prog.atlas_id,
+        params,
+    }
+}

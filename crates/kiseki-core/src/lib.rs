@@ -4,9 +4,18 @@
 //! rendering backends. It owns continuous-time analytic evaluation, immutable
 //! lifecycle truncation, storage layout, and unified SDF collision.
 
+pub mod appearance;
 pub mod collision;
+pub mod error;
 pub mod math;
 pub mod simulation;
 pub mod storage;
 
+pub use appearance::{AppearanceProgram, AppearanceState, eval_appearance};
+pub use error::CoreError;
 pub use math::SimTime;
+pub use simulation::{ProgramHeader, SequentialCursor, SimulationWorld, SpawnUnitSpec};
+pub use storage::{
+    AnchorId, AnchorRecord, AnchorTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId,
+    SegmentPool, SegmentRecord, UnitId, UnitTable,
+};

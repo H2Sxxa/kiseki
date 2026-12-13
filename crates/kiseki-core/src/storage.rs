@@ -1,1 +1,279 @@
-//! SoA hot control tables and the global analytic segment pool.
+//! SoA hot control tables, append-only segment pool, anchor table, and cold side-tables.
+
+use kiseki_ir::{TrajectoryPrimitive, Vec3, validate_anchor_depth};
+
+use crate::appearance::AppearanceProgram;
+use crate::error::CoreError;
+use crate::math::SimTime;
+
+/// Opaque handle identifying a simulation unit in [`UnitTable`].
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct UnitId(pub u32);
+
+/// Opaque handle identifying an immutable segment record in [`SegmentPool`].
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct SegmentId(pub u32);
+
+/// Opaque handle identifying an immutable transform anchor in [`AnchorTable`].
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct AnchorId(pub u32);
+
+/// Immutable event-baked metadata stored alongside each trajectory segment.
+///
+/// Counters such as `bounce_count` and `trigger_generation` are baked at segment
+/// creation or split time so `eval_appearance` remains strictly `O(1)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SegmentHeader {
+    /// Number of prior bounces baked into this segment.
+    pub bounce_count: u32,
+    /// Number of discrete trigger transitions baked into this segment.
+    pub trigger_generation: u32,
+    /// Conservative bounding radius around the trajectory centerline for spatial queries.
+    pub bounding_radius: f64,
+    /// Declarative appearance program active during this segment.
+    pub appearance: AppearanceProgram,
+}
+
+/// Immutable trajectory segment record stored in the append-only [`SegmentPool`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SegmentRecord {
+    /// Inclusive global start timestamp of this segment.
+    pub t_start: SimTime,
+    /// Exclusive global end timestamp of this segment (`f64::INFINITY` if unbounded).
+    pub t_end: SimTime,
+    /// Closed-form analytical trajectory evaluated from local time `tau = t - t_start`.
+    pub trajectory: TrajectoryPrimitive,
+    /// Event-baked segment metadata and appearance program.
+    pub header: SegmentHeader,
+}
+
+/// Append-only pool of immutable [`SegmentRecord`] entries.
+///
+/// Existing records are never overwritten in place; Copy-on-Time-Split appends
+/// truncated/new slices and updates unit control metadata (`seg_offset`, `seg_count`).
+#[derive(Clone, Debug, Default)]
+pub struct SegmentPool {
+    records: Vec<SegmentRecord>,
+}
+
+impl SegmentPool {
+    /// Creates an empty append-only segment pool.
+    pub fn new() -> Self {
+        Self {
+            records: Vec::new(),
+        }
+    }
+
+    /// Appends a single immutable segment record and returns its [`SegmentId`].
+    pub fn push(&mut self, record: SegmentRecord) -> SegmentId {
+        let id = SegmentId(self.records.len() as u32);
+        self.records.push(record);
+        id
+    }
+
+    /// Appends a contiguous slice of immutable records and returns `(offset, count)`.
+    pub fn extend_slice(&mut self, records: &[SegmentRecord]) -> (u32, u32) {
+        let offset = self.records.len() as u32;
+        self.records.extend_from_slice(records);
+        (offset, records.len() as u32)
+    }
+
+    /// Returns a segment record by handle.
+    pub fn get(&self, id: SegmentId) -> Option<&SegmentRecord> {
+        self.records.get(id.0 as usize)
+    }
+
+    /// Returns a contiguous slice of segment records for a unit's `(offset, count)` range.
+    pub fn slice(&self, offset: u32, count: u32) -> &[SegmentRecord] {
+        let start = offset as usize;
+        let end = start + count as usize;
+        &self.records[start..end]
+    }
+
+    /// Returns total number of immutable segment records allocated in the pool.
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Returns `true` if no segments have been allocated.
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+}
+
+/// Immutable transform anchor program with statically bounded parent depth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnchorRecord {
+    /// Optional parent anchor handle.
+    pub parent: Option<AnchorId>,
+    /// Depth from root (`0` for a root anchor, `<= MAX_ANCHOR_DEPTH`).
+    pub depth: u16,
+    /// Global start timestamp for local time `tau = t - t_origin`.
+    pub t_origin: SimTime,
+    /// Closed-form anchor translation trajectory.
+    pub trajectory: TrajectoryPrimitive,
+}
+
+/// Append-only table of immutable transform anchors enforcing [`kiseki_ir::MAX_ANCHOR_DEPTH`].
+#[derive(Clone, Debug, Default)]
+pub struct AnchorTable {
+    anchors: Vec<AnchorRecord>,
+}
+
+impl AnchorTable {
+    /// Creates an empty anchor table.
+    pub fn new() -> Self {
+        Self {
+            anchors: Vec::new(),
+        }
+    }
+
+    /// Registers a new immutable anchor, verifying parent existence and `MAX_ANCHOR_DEPTH`.
+    pub fn insert(
+        &mut self,
+        parent: Option<AnchorId>,
+        t_origin: SimTime,
+        trajectory: TrajectoryPrimitive,
+    ) -> Result<AnchorId, CoreError> {
+        if !t_origin.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t_origin,
+                context: "AnchorTable::insert",
+            });
+        }
+        let depth = match parent {
+            None => 0,
+            Some(parent_id) => {
+                let parent_rec = self
+                    .anchors
+                    .get(parent_id.0 as usize)
+                    .ok_or(CoreError::UnknownAnchor(parent_id))?;
+                let next_depth = parent_rec.depth.saturating_add(1);
+                validate_anchor_depth(next_depth)?;
+                next_depth
+            }
+        };
+
+        let id = AnchorId(self.anchors.len() as u32);
+        self.anchors.push(AnchorRecord {
+            parent,
+            depth,
+            t_origin,
+            trajectory,
+        });
+        Ok(id)
+    }
+
+    /// Evaluates the cumulative world-space translation of `anchor` at time `t` in `O(depth)` time.
+    pub fn eval_world_offset(&self, anchor: AnchorId, t: SimTime) -> Result<Vec3, CoreError> {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "AnchorTable::eval_world_offset",
+            });
+        }
+        let mut total = Vec3::ZERO;
+        let mut current = Some(anchor);
+        while let Some(id) = current {
+            let rec = self
+                .anchors
+                .get(id.0 as usize)
+                .ok_or(CoreError::UnknownAnchor(id))?;
+            let local = rec.trajectory.eval(t - rec.t_origin)?;
+            total = total + local;
+            current = rec.parent;
+        }
+        Ok(total)
+    }
+
+    /// Returns the depth of a registered anchor.
+    pub fn depth(&self, anchor: AnchorId) -> Result<u16, CoreError> {
+        self.anchors
+            .get(anchor.0 as usize)
+            .map(|rec| rec.depth)
+            .ok_or(CoreError::UnknownAnchor(anchor))
+    }
+}
+
+/// Fixed-width cold host payload isolated from hot simulation arrays (Corollary 8.1/8.2).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ColdPayload {
+    /// Fixed-width host-defined metadata slots (never accessed in hot evaluation loops).
+    pub slots: [u64; 4],
+}
+
+/// Cold side-table indexed by [`UnitId`], physically isolated from hot SoA control arrays.
+#[derive(Clone, Debug, Default)]
+pub struct ColdSideTable {
+    payloads: Vec<ColdPayload>,
+}
+
+impl ColdSideTable {
+    /// Creates an empty cold side-table.
+    pub fn new() -> Self {
+        Self {
+            payloads: Vec::new(),
+        }
+    }
+
+    /// Appends a cold payload aligned with a newly spawned unit.
+    pub fn push(&mut self, payload: ColdPayload) {
+        self.payloads.push(payload);
+    }
+
+    /// Returns the cold payload for `unit`.
+    pub fn get(&self, unit: UnitId) -> Option<&ColdPayload> {
+        self.payloads.get(unit.0 as usize)
+    }
+}
+
+/// Structure-of-Arrays (SoA) hot control metadata for all simulation units.
+///
+/// Holds event-written lifecycle bounds, active segment slice handles, anchor handles,
+/// and collision bitmasks—never per-tick integrated kinematic state.
+#[derive(Clone, Debug, Default)]
+pub struct UnitTable {
+    /// Birth timestamps (`t_birth`).
+    pub t_birth: Vec<SimTime>,
+    /// Uninterrupted natural death timestamps (`t_raw_death`).
+    pub t_raw_death: Vec<SimTime>,
+    /// Event-written kill timestamps (`t_kill`, `f64::INFINITY` while unkilled).
+    pub t_kill: Vec<SimTime>,
+    /// Starting index into [`SegmentPool`] for each unit's contiguous timeline slice.
+    pub seg_offset: Vec<u32>,
+    /// Number of segments in each unit's timeline slice.
+    pub seg_count: Vec<u32>,
+    /// Optional parent [`AnchorId`] for each unit.
+    pub anchor: Vec<Option<AnchorId>>,
+    /// Bitmask identifying the unit's collision group.
+    pub collision_group: Vec<u32>,
+    /// Bitmask specifying which collision groups this unit interacts with.
+    pub collision_mask: Vec<u32>,
+}
+
+impl UnitTable {
+    /// Creates an empty SoA unit control table.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the number of registered units.
+    pub fn len(&self) -> usize {
+        self.t_birth.len()
+    }
+
+    /// Returns `true` if no units are registered.
+    pub fn is_empty(&self) -> bool {
+        self.t_birth.is_empty()
+    }
+
+    /// Validates that `unit` exists and returns its dense array index.
+    pub fn index(&self, unit: UnitId) -> Result<usize, CoreError> {
+        let idx = unit.0 as usize;
+        if idx < self.t_birth.len() {
+            Ok(idx)
+        } else {
+            Err(CoreError::UnknownUnit(unit))
+        }
+    }
+}

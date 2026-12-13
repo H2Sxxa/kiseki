@@ -1,4 +1,354 @@
-//! Append-only piecewise analytic evaluation and lifecycle validity.
+//! Append-only piecewise analytic evaluation, Copy-on-Time-Split, and lifecycle queries.
+
+use kiseki_ir::{TrajectoryPrimitive, Vec3};
 
 /// Versioned header of a compiled simulation program.
 pub use kiseki_ir::ProgramHeader;
+
+use crate::appearance::{AppearanceState, eval_appearance};
+use crate::error::CoreError;
+use crate::math::SimTime;
+use crate::storage::{
+    AnchorId, AnchorTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId, SegmentPool,
+    SegmentRecord, UnitId, UnitTable,
+};
+
+/// Parameters required to spawn a new analytical simulation unit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnUnitSpec {
+    /// Inclusive birth timestamp.
+    pub t_birth: SimTime,
+    /// Exclusive natural death timestamp (`f64::INFINITY` for unbounded lifetime).
+    pub t_raw_death: SimTime,
+    /// Initial closed-form trajectory starting at `t_birth`.
+    pub trajectory: TrajectoryPrimitive,
+    /// Event-baked segment metadata and appearance program.
+    pub header: SegmentHeader,
+    /// Optional parent transform anchor.
+    pub anchor: Option<AnchorId>,
+    /// Collision group bitmask.
+    pub collision_group: u32,
+    /// Collision interaction filter bitmask.
+    pub collision_mask: u32,
+    /// Cold host payload stored outside hot arrays.
+    pub cold_payload: ColdPayload,
+}
+
+/// Monotonic tail cursor enabling amortized `O(1)` sequential forward segment lookup.
+///
+/// Automatically falls back to `O(log n)` binary search if queried out of order
+/// (for example during time-reversal queries).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SequentialCursor {
+    last_time: Option<SimTime>,
+    local_index: usize,
+}
+
+impl SequentialCursor {
+    /// Creates a fresh sequential lookup cursor.
+    pub const fn new() -> Self {
+        Self {
+            last_time: None,
+            local_index: 0,
+        }
+    }
+}
+
+/// Core analytical simulation world owning hot SoA control tables, append-only segments,
+/// bounded anchors, and isolated cold side-tables.
+#[derive(Clone, Debug, Default)]
+pub struct SimulationWorld {
+    units: UnitTable,
+    segments: SegmentPool,
+    anchors: AnchorTable,
+    cold: ColdSideTable,
+}
+
+impl SimulationWorld {
+    /// Creates an empty simulation world.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns read-only access to the hot SoA unit control table.
+    pub fn units(&self) -> &UnitTable {
+        &self.units
+    }
+
+    /// Returns read-only access to the append-only segment pool.
+    pub fn segments(&self) -> &SegmentPool {
+        &self.segments
+    }
+
+    /// Returns read-only access to the anchor table.
+    pub fn anchors(&self) -> &AnchorTable {
+        &self.anchors
+    }
+
+    /// Returns read-only access to the isolated cold side-table.
+    pub fn cold(&self) -> &ColdSideTable {
+        &self.cold
+    }
+
+    /// Registers an immutable transform anchor, enforcing `MAX_ANCHOR_DEPTH`.
+    pub fn add_anchor(
+        &mut self,
+        parent: Option<AnchorId>,
+        t_origin: SimTime,
+        trajectory: TrajectoryPrimitive,
+    ) -> Result<AnchorId, CoreError> {
+        self.anchors.insert(parent, t_origin, trajectory)
+    }
+
+    /// Spawns a unit with an initial immutable trajectory segment.
+    pub fn spawn_unit(&mut self, spec: SpawnUnitSpec) -> Result<UnitId, CoreError> {
+        if !spec.t_birth.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: spec.t_birth,
+                context: "SimulationWorld::spawn_unit(t_birth)",
+            });
+        }
+        if spec.t_raw_death.is_nan() || spec.t_raw_death < spec.t_birth {
+            return Err(CoreError::InvalidLifecycle {
+                t_birth: spec.t_birth,
+                t_raw_death: spec.t_raw_death,
+            });
+        }
+        if let Some(anchor_id) = spec.anchor {
+            let _depth = self.anchors.depth(anchor_id)?;
+        }
+
+        let seg_id = self.segments.push(SegmentRecord {
+            t_start: spec.t_birth,
+            t_end: spec.t_raw_death,
+            trajectory: spec.trajectory,
+            header: spec.header,
+        });
+
+        let unit_id = UnitId(self.units.len() as u32);
+        self.units.t_birth.push(spec.t_birth);
+        self.units.t_raw_death.push(spec.t_raw_death);
+        self.units.t_kill.push(f64::INFINITY);
+        self.units.seg_offset.push(seg_id.0);
+        self.units.seg_count.push(1);
+        self.units.anchor.push(spec.anchor);
+        self.units.collision_group.push(spec.collision_group);
+        self.units.collision_mask.push(spec.collision_mask);
+        self.cold.push(spec.cold_payload);
+
+        Ok(unit_id)
+    }
+
+    /// Writes a discrete kill event timestamp (`t_kill`) into control metadata.
+    ///
+    /// Existing trajectory history remains immutable; queries before `t_kill` are unaffected.
+    pub fn kill_unit(&mut self, unit: UnitId, t_kill: SimTime) -> Result<(), CoreError> {
+        if !t_kill.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t_kill,
+                context: "SimulationWorld::kill_unit",
+            });
+        }
+        let idx = self.units.index(unit)?;
+        self.units.t_kill[idx] = self.units.t_kill[idx].min(t_kill);
+        Ok(())
+    }
+
+    /// Performs Copy-on-Time-Split at `t_split`: truncates the unit's active tail interval
+    /// without mutating existing pool records, appends the new immutable segment starting at
+    /// `t_split`, and updates the unit's `(seg_offset, seg_count)` control metadata.
+    pub fn split_unit(
+        &mut self,
+        unit: UnitId,
+        t_split: SimTime,
+        next_trajectory: TrajectoryPrimitive,
+        next_header: SegmentHeader,
+    ) -> Result<SegmentId, CoreError> {
+        if !t_split.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t_split,
+                context: "SimulationWorld::split_unit",
+            });
+        }
+        let idx = self.units.index(unit)?;
+        let offset = self.units.seg_offset[idx];
+        let count = self.units.seg_count[idx];
+        if count == 0 {
+            return Err(CoreError::EmptySegmentSlice(unit));
+        }
+
+        let existing = self.segments.slice(offset, count).to_vec();
+        let tail = existing[existing.len() - 1];
+        if t_split <= tail.t_start || t_split >= tail.t_end {
+            return Err(CoreError::InvalidSplitTime {
+                unit,
+                t_split,
+                seg_start: tail.t_start,
+                seg_end: tail.t_end,
+            });
+        }
+
+        // Copy-on-Time-Split: never mutate existing SegmentPool entries in place.
+        let mut updated = existing;
+        let last_idx = updated.len() - 1;
+        let original_end = updated[last_idx].t_end;
+        updated[last_idx].t_end = t_split;
+        updated.push(SegmentRecord {
+            t_start: t_split,
+            t_end: original_end,
+            trajectory: next_trajectory,
+            header: next_header,
+        });
+
+        let (new_offset, new_count) = self.segments.extend_slice(&updated);
+        self.units.seg_offset[idx] = new_offset;
+        self.units.seg_count[idx] = new_count;
+
+        Ok(SegmentId(new_offset + new_count - 1))
+    }
+
+    /// Returns `true` if `unit` is alive at continuous timestamp `t`.
+    ///
+    /// Liveness contract (Phase 2, pre-`t_wall`): `t_birth <= t < min(t_raw_death, t_kill)`.
+    pub fn is_alive(&self, unit: UnitId, t: SimTime) -> Result<bool, CoreError> {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::is_alive",
+            });
+        }
+        let idx = self.units.index(unit)?;
+        let death = self.units.t_raw_death[idx].min(self.units.t_kill[idx]);
+        Ok(t >= self.units.t_birth[idx] && t < death)
+    }
+
+    /// Locates the active segment for `unit` at arbitrary timestamp `t` in `O(log n)` time.
+    ///
+    /// Returns `Ok(None)` if `unit` is not alive at `t`.
+    pub fn locate_segment_random(
+        &self,
+        unit: UnitId,
+        t: SimTime,
+    ) -> Result<Option<SegmentId>, CoreError> {
+        if !self.is_alive(unit, t)? {
+            return Ok(None);
+        }
+        let idx = self.units.index(unit)?;
+        let offset = self.units.seg_offset[idx];
+        let count = self.units.seg_count[idx];
+        let slice = self.segments.slice(offset, count);
+        let pos = slice.partition_point(|seg| seg.t_start <= t);
+        if pos == 0 {
+            return Ok(None);
+        }
+        let local_idx = pos - 1;
+        let seg = &slice[local_idx];
+        if t < seg.t_end {
+            Ok(Some(SegmentId(offset + local_idx as u32)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Locates the active segment for `unit` at timestamp `t` in amortized `O(1)` time
+    /// for monotonically non-decreasing timestamps, falling back to `O(log n)` on rewind.
+    pub fn locate_segment_sequential(
+        &self,
+        unit: UnitId,
+        t: SimTime,
+        cursor: &mut SequentialCursor,
+    ) -> Result<Option<SegmentId>, CoreError> {
+        if !self.is_alive(unit, t)? {
+            return Ok(None);
+        }
+        let idx = self.units.index(unit)?;
+        let offset = self.units.seg_offset[idx];
+        let count = self.units.seg_count[idx];
+        let slice = self.segments.slice(offset, count);
+        if slice.is_empty() {
+            return Ok(None);
+        }
+
+        let monotonic = cursor.last_time.is_some_and(|prev| t >= prev);
+        let local_idx = if monotonic && cursor.local_index < slice.len() {
+            let mut i = cursor.local_index;
+            while i + 1 < slice.len() && slice[i + 1].t_start <= t {
+                i += 1;
+            }
+            i
+        } else {
+            let pos = slice.partition_point(|seg| seg.t_start <= t);
+            if pos == 0 {
+                return Ok(None);
+            }
+            pos - 1
+        };
+
+        cursor.last_time = Some(t);
+        cursor.local_index = local_idx;
+
+        let seg = &slice[local_idx];
+        if t < seg.t_end {
+            Ok(Some(SegmentId(offset + local_idx as u32)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Evaluates a located segment's world-space position in `O(1)` time (plus `O(depth)` anchor).
+    pub fn eval_segment_position(
+        &self,
+        unit: UnitId,
+        segment_id: SegmentId,
+        t: SimTime,
+    ) -> Result<Vec3, CoreError> {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::eval_segment_position",
+            });
+        }
+        let idx = self.units.index(unit)?;
+        let seg = self
+            .segments
+            .get(segment_id)
+            .ok_or(CoreError::EmptySegmentSlice(unit))?;
+        let local_pos = seg.trajectory.eval(t - seg.t_start)?;
+        match self.units.anchor[idx] {
+            None => Ok(local_pos),
+            Some(anchor_id) => {
+                let offset = self.anchors.eval_world_offset(anchor_id, t)?;
+                Ok(local_pos + offset)
+            }
+        }
+    }
+
+    /// Evaluates a unit's world-space position at arbitrary timestamp `t` (`O(log n)` locate + `O(1)` eval).
+    pub fn eval_position_at(&self, unit: UnitId, t: SimTime) -> Result<Option<Vec3>, CoreError> {
+        match self.locate_segment_random(unit, t)? {
+            None => Ok(None),
+            Some(seg_id) => Ok(Some(self.eval_segment_position(unit, seg_id, t)?)),
+        }
+    }
+
+    /// Evaluates a located segment's pure-data [`AppearanceState`] in `O(1)` time.
+    pub fn eval_segment_appearance(
+        &self,
+        unit: UnitId,
+        segment_id: SegmentId,
+        t: SimTime,
+    ) -> Result<AppearanceState, CoreError> {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "SimulationWorld::eval_segment_appearance",
+            });
+        }
+        let _idx = self.units.index(unit)?;
+        let seg = self
+            .segments
+            .get(segment_id)
+            .ok_or(CoreError::EmptySegmentSlice(unit))?;
+        Ok(eval_appearance(seg, t - seg.t_start))
+    }
+}
