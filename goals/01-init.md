@@ -47,10 +47,10 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 
 ## Phase 6: `kiseki-render` Two-Tier Extraction & Export ABI
 > **Scope Guard**: Complete `kiseki-render` before integrating any host (studio or Minecraft) so host adapters never dictate Render IR.
-- [ ] Verify `crates/kiseki-render` depends on `kiseki-core`.
-- [ ] Implement `repr(Rust)` Semantic Render IR, frustum culling, distance/LOD classification, post-cull `eval_appearance`, and camera-relative `f32` conversion.
-- [ ] Implement fixed-layout `#[repr(C)] + bytemuck::Pod` Export ABI layer strictly isolated from semantic IR and core.
-- [ ] **Exit Gate**: Audit confirms `#[repr(C)]`/`Pod` appears only in export modules; headless simulation runs without invoking `kiseki-render`.
+- [x] Verify `crates/kiseki-render` depends on `kiseki-core`.
+- [x] Implement `repr(Rust)` Semantic Render IR, frustum culling, distance/LOD classification, post-cull `eval_appearance`, and camera-relative `f32` conversion.
+- [x] Implement fixed-layout `#[repr(C)] + bytemuck::Pod` Export ABI layer strictly isolated from semantic IR and core.
+- [x] **Exit Gate**: Audit confirms `#[repr(C)]`/`Pod` appears only in export modules; headless simulation runs without invoking `kiseki-render`.
 
 ## Phase 7: External Host Integration
 - [ ] Build external host adapter (preview studio or Minecraft FFI adapter) using batched `EnvironmentSnapshot` deltas and fixed-width dynamic slots (zero per-query FFI callbacks).
