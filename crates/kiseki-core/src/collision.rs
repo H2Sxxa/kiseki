@@ -249,7 +249,56 @@ fn max_speed_bound(trajectory: &TrajectoryPrimitive, window: TimeInterval) -> f6
             let v1 = velocity + acceleration.scale(window.end());
             vec3_len(v0).max(vec3_len(v1))
         }
+        TrajectoryPrimitive::CircularArc {
+            radius,
+            angular_velocity,
+            axial_velocity,
+            ..
+        } => {
+            let tangential = radius * angular_velocity;
+            (tangential * tangential + axial_velocity * axial_velocity).sqrt()
+        }
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => {
+            let u0 = window.start() / duration;
+            let u1 = window.end() / duration;
+            let vx = hermite_axis_max_speed(p0.x, v0.x, p1.x, v1.x, duration, u0, u1);
+            let vy = hermite_axis_max_speed(p0.y, v0.y, p1.y, v1.y, duration, u0, u1);
+            let vz = hermite_axis_max_speed(p0.z, v0.z, p1.z, v1.z, duration, u0, u1);
+            (vx * vx + vy * vy + vz * vz).sqrt()
+        }
     }
+}
+
+/// Conservative upper bound on `|dp/dt|` for one scalar axis of a `CubicHermite` over `[u0, u1]`.
+fn hermite_axis_max_speed(
+    p0: f64,
+    v0: f64,
+    p1: f64,
+    v1: f64,
+    duration: f64,
+    u0: f64,
+    u1: f64,
+) -> f64 {
+    let m0 = v0 * duration;
+    let m1 = v1 * duration;
+    let a = 2.0 * p0 - 2.0 * p1 + m0 + m1;
+    let b = -3.0 * p0 + 3.0 * p1 - 2.0 * m0 - m1;
+    let c = m0;
+    let eval_speed = |u: f64| ((3.0 * a * u + 2.0 * b) * u + c).abs() / duration;
+    let mut best = eval_speed(u0).max(eval_speed(u1));
+    if a.abs() > 1e-14 {
+        let u_vertex = -b / (3.0 * a);
+        if u_vertex > u0 && u_vertex < u1 {
+            best = best.max(eval_speed(u_vertex));
+        }
+    }
+    best
 }
 
 fn estimate_normal<E: EnvironmentField>(env: &E, p: Vec3, h: f64) -> Vec3 {

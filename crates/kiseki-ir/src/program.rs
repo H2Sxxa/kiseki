@@ -276,6 +276,34 @@ fn encode_trajectory(out: &mut Vec<u8>, traj: &TrajectoryPrimitive) {
             write_vec3(out, velocity);
             write_vec3(out, acceleration);
         }
+        TrajectoryPrimitive::CircularArc {
+            center,
+            radius,
+            initial_angle,
+            angular_velocity,
+            axial_velocity,
+        } => {
+            out.push(3);
+            write_vec3(out, center);
+            write_f64(out, radius);
+            write_f64(out, initial_angle);
+            write_f64(out, angular_velocity);
+            write_f64(out, axial_velocity);
+        }
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => {
+            out.push(4);
+            write_vec3(out, p0);
+            write_vec3(out, v0);
+            write_vec3(out, p1);
+            write_vec3(out, v1);
+            write_f64(out, duration);
+        }
     }
 }
 
@@ -407,6 +435,20 @@ fn decode_trajectory(cursor: &mut ByteCursor<'_>) -> Result<TrajectoryPrimitive,
             cursor.read_vec3()?,
             cursor.read_vec3()?,
             cursor.read_vec3()?,
+        ),
+        3 => TrajectoryPrimitive::circular_arc(
+            cursor.read_vec3()?,
+            cursor.read_f64()?,
+            cursor.read_f64()?,
+            cursor.read_f64()?,
+            cursor.read_f64()?,
+        ),
+        4 => TrajectoryPrimitive::cubic_hermite(
+            cursor.read_vec3()?,
+            cursor.read_vec3()?,
+            cursor.read_vec3()?,
+            cursor.read_vec3()?,
+            cursor.read_f64()?,
         ),
         _ => Err(IrError::InvalidBytecode {
             reason: "unknown TrajectoryPrimitive opcode",

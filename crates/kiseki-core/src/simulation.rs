@@ -518,5 +518,31 @@ fn transform_trajectory(
             rotate_yaw(velocity, yaw_rad),
             rotate_yaw(acceleration, yaw_rad),
         )?),
+        TrajectoryPrimitive::CircularArc {
+            center,
+            radius,
+            initial_angle,
+            angular_velocity,
+            axial_velocity,
+        } => Ok(TrajectoryPrimitive::circular_arc(
+            rotate_yaw(center, yaw_rad) + offset,
+            radius,
+            initial_angle - yaw_rad,
+            angular_velocity,
+            axial_velocity,
+        )?),
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => Ok(TrajectoryPrimitive::cubic_hermite(
+            rotate_yaw(p0, yaw_rad) + offset,
+            rotate_yaw(v0, yaw_rad),
+            rotate_yaw(p1, yaw_rad) + offset,
+            rotate_yaw(v1, yaw_rad),
+            duration,
+        )?),
     }
 }
