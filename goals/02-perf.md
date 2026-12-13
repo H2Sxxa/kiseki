@@ -24,12 +24,12 @@ Work through one phase at a time in order unless directed otherwise. Check off a
   - [x] Large-arena `sweep_environment` and `WallBarrier` tests pass with exact distance parity and sub-millisecond query latency.
 
 ## Phase 3: Multi-Scale Spatial Hash Tuning & Zero-Allocation Broad-Phase
-- [ ] Add reusable scratch-buffer broad-phase API (`query_aabb_into`) using generation-stamped deduplication instead of per-query `HashSet` heap allocations.
-- [ ] Optimize `resolve_pair_interactions` to reuse scratch buffers and avoid redundant per-unit allocations in hot loops.
-- [ ] Verify local-density scaling: querying a local cell in a 10,000-unit spatially distributed world scales with local cell density `k` rather than global unit count `N`.
-- [ ] **Exit Gate**:
-  - [ ] Broad-phase benchmark shows measurable speedup and flat local-density query time from 1,000 to 10,000 units.
-  - [ ] All existing `collision_barrier_smoke` tests continue to pass with 0 warnings.
+- [x] Add reusable scratch-buffer broad-phase API (`query_aabb_into`) using generation-stamped deduplication instead of per-query `HashSet` heap allocations.
+- [x] Optimize `resolve_pair_interactions` to reuse scratch buffers and avoid redundant per-unit allocations in hot loops.
+- [x] Verify local-density scaling: querying a local cell in a 10,000-unit spatially distributed world scales with local cell density `k` rather than global unit count `N`.
+- [x] **Exit Gate**:
+  - [x] Broad-phase benchmark shows measurable speedup and flat local-density query time from 1,000 to 10,000 units.
+  - [x] All existing `collision_barrier_smoke` tests continue to pass with 0 warnings.
 
 ## Phase 4: Cache-Line / Batch Evaluation & 10k-Unit Render Extraction
 - [ ] Add cache-friendly batch evaluation helpers in `kiseki-core` operating directly on hot SoA slices without touching `ColdSideTable`.

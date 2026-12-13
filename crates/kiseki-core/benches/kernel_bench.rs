@@ -5,10 +5,11 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion, Throughput};
 use kiseki_core::{
     AdvancementConfig, AnchorTable, AppearanceProgram, ColdPayload, EnvironmentField,
-    SegmentHeader, SequentialCursor, SimulationWorld, SpawnUnitSpec, TrajectoryPrimitive, UnitId,
-    Vec3, VoxelDelta, VoxelEnvironmentSnapshot, sweep_environment,
+    SegmentHeader, SequentialCursor, SimulationWorld, SlidingSpatialHash, SpatialQueryScratch,
+    SpawnUnitSpec, TrajectoryPrimitive, UnitId, Vec3, VoxelDelta, VoxelEnvironmentSnapshot,
+    sweep_environment,
 };
-use kiseki_ir::{MAX_ANCHOR_DEPTH, TimeInterval};
+use kiseki_ir::{Aabb3, MAX_ANCHOR_DEPTH, TimeInterval};
 
 fn build_split_world(segment_count: usize) -> (SimulationWorld, UnitId) {
     let mut world = SimulationWorld::new();
@@ -314,11 +315,85 @@ fn bench_voxel_sdf_large_arena(c: &mut Criterion) {
     group.finish();
 }
 
+fn build_distributed_spatial_hash(unit_count: usize) -> SlidingSpatialHash {
+    let mut world = SimulationWorld::new();
+    let header = SegmentHeader {
+        bounce_count: 0,
+        trigger_generation: 0,
+        bounding_radius: 0.25,
+        appearance: AppearanceProgram::solid([1.0, 1.0, 1.0, 1.0], 1.0, 0),
+    };
+
+    // Place units on a uniform 2D grid with 2.0-unit spacing so local cell density stays constant
+    // regardless of total N (1,000 vs 10,000).
+    let side = (unit_count as f64).sqrt().ceil() as usize;
+    for i in 0..unit_count {
+        let gx = (i % side) as f64 * 2.0;
+        let gz = (i / side) as f64 * 2.0;
+        let traj = TrajectoryPrimitive::linear(Vec3::new(gx, 0.0, gz), Vec3::new(0.2, 0.0, 0.2))
+            .expect("linear");
+        world
+            .spawn_unit(SpawnUnitSpec {
+                t_birth: 0.0,
+                t_raw_death: 10.0,
+                trajectory: traj,
+                header,
+                anchor: None,
+                collision_group: 1,
+                collision_mask: 2,
+                cold_payload: ColdPayload::default(),
+            })
+            .expect("spawn");
+    }
+
+    let mut spatial = SlidingSpatialHash::new(&[4.0, 16.0, 64.0]).expect("spatial hash");
+    spatial
+        .rebuild_window(&world, 0.0, 0.5)
+        .expect("rebuild spatial window");
+    spatial
+}
+
+fn bench_spatial_broad_phase(c: &mut Criterion) {
+    let mut group = c.benchmark_group("spatial_broad_phase");
+    let query_box = Aabb3::new(Vec3::new(4.0, -1.0, 4.0), Vec3::new(8.0, 1.0, 8.0)).expect("aabb");
+
+    for &unit_count in &[1_000usize, 10_000] {
+        let spatial = build_distributed_spatial_hash(unit_count);
+
+        group.bench_with_input(
+            BenchmarkId::new("query_aabb_alloc", unit_count),
+            &unit_count,
+            |b, _| {
+                b.iter(|| {
+                    let hits = spatial.query_aabb(black_box(query_box));
+                    black_box(hits.len())
+                });
+            },
+        );
+
+        group.bench_with_input(
+            BenchmarkId::new("query_aabb_into_zero_alloc", unit_count),
+            &unit_count,
+            |b, _| {
+                let mut scratch = SpatialQueryScratch::with_unit_capacity(unit_count);
+                let mut out = Vec::with_capacity(64);
+                b.iter(|| {
+                    spatial.query_aabb_into(black_box(query_box), &mut scratch, &mut out);
+                    black_box(out.len())
+                });
+            },
+        );
+    }
+
+    group.finish();
+}
+
 fn main() {
     let mut criterion = Criterion::default().configure_from_args();
     bench_segment_lookup(&mut criterion);
     bench_anchor_depth(&mut criterion);
     bench_hot_eval_10k(&mut criterion);
     bench_voxel_sdf_large_arena(&mut criterion);
+    bench_spatial_broad_phase(&mut criterion);
     criterion.final_summary();
 }

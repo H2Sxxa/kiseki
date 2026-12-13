@@ -9,7 +9,7 @@ use crate::environment::EnvironmentField;
 use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::simulation::SimulationWorld;
-use crate::spatial::SlidingSpatialHash;
+use crate::spatial::{SlidingSpatialHash, SpatialQueryScratch};
 use crate::storage::{SegmentId, UnitId};
 
 /// Numerical tolerance and iteration cap for Conservative Advancement (Corollary 2.2).
@@ -441,6 +441,8 @@ pub fn resolve_pair_interactions(
     cfg: &AdvancementConfig,
 ) -> Result<Vec<PairContact>, CoreError> {
     let mut visited_pairs: HashSet<(UnitId, UnitId)> = HashSet::new();
+    let mut scratch = SpatialQueryScratch::with_unit_capacity(world.units().len());
+    let mut candidates: Vec<UnitId> = Vec::new();
     let mut contacts = Vec::new();
 
     for raw_idx in 0..world.units().len() {
@@ -462,16 +464,9 @@ pub fn resolve_pair_interactions(
         let group_a = world.units().collision_group[raw_idx];
         let mask_a = world.units().collision_mask[raw_idx];
 
-        for unit_b in spatial.query_aabb(aabb_a) {
+        spatial.query_aabb_into(aabb_a, &mut scratch, &mut candidates);
+        for &unit_b in &candidates {
             if unit_a == unit_b {
-                continue;
-            }
-            let pair = if unit_a < unit_b {
-                (unit_a, unit_b)
-            } else {
-                (unit_b, unit_a)
-            };
-            if !visited_pairs.insert(pair) {
                 continue;
             }
 
@@ -479,8 +474,17 @@ pub fn resolve_pair_interactions(
             let group_b = world.units().collision_group[idx_b];
             let mask_b = world.units().collision_mask[idx_b];
 
-            // Asymmetric bitmask stratification: skip non-interactive groups.
+            // Asymmetric bitmask stratification: skip non-interactive groups before pair dedup.
             if (group_a & mask_b) == 0 && (group_b & mask_a) == 0 {
+                continue;
+            }
+
+            let pair = if unit_a < unit_b {
+                (unit_a, unit_b)
+            } else {
+                (unit_b, unit_a)
+            };
+            if !visited_pairs.insert(pair) {
                 continue;
             }
 

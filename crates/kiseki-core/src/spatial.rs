@@ -71,6 +71,54 @@ impl ScaleTier {
     }
 }
 
+/// Reusable scratch buffer enabling zero-allocation broad-phase AABB queries
+/// via generation-stamped unit deduplication.
+#[derive(Clone, Debug, Default)]
+pub struct SpatialQueryScratch {
+    seen_epoch: Vec<u32>,
+    current_epoch: u32,
+}
+
+impl SpatialQueryScratch {
+    /// Creates an empty reusable query scratch buffer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a scratch buffer pre-sized for `unit_capacity` units to avoid
+    /// dynamic resizing during hot broad-phase loops.
+    pub fn with_unit_capacity(unit_capacity: usize) -> Self {
+        Self {
+            seen_epoch: vec![0; unit_capacity],
+            current_epoch: 0,
+        }
+    }
+
+    fn next_epoch(&mut self) -> u32 {
+        let next = self.current_epoch.wrapping_add(1);
+        if next == 0 {
+            self.seen_epoch.fill(0);
+            self.current_epoch = 1;
+        } else {
+            self.current_epoch = next;
+        }
+        self.current_epoch
+    }
+
+    #[inline]
+    fn mark_seen(&mut self, unit: UnitId, epoch: u32) -> bool {
+        let idx = unit.0 as usize;
+        if idx >= self.seen_epoch.len() {
+            self.seen_epoch.resize(idx + 1, 0);
+        }
+        if self.seen_epoch[idx] == epoch {
+            return false;
+        }
+        self.seen_epoch[idx] = epoch;
+        true
+    }
+}
+
 /// Sliding-window hierarchical multi-scale spatial hash.
 ///
 /// - Broad-phase queries scale with local cell density rather than global unit count.
@@ -253,11 +301,52 @@ impl SlidingSpatialHash {
         Ok(())
     }
 
+    /// Queries all units whose indexed cells across all scale tiers overlap `aabb`,
+    /// writing sorted deduplicated results into `out` without per-query heap allocations
+    /// once `scratch` and `out` are warmed up.
+    pub fn query_aabb_into(
+        &self,
+        aabb: Aabb3,
+        scratch: &mut SpatialQueryScratch,
+        out: &mut Vec<UnitId>,
+    ) {
+        out.clear();
+        let epoch = scratch.next_epoch();
+        for tier in &self.tiers {
+            if tier.cells.is_empty() {
+                continue;
+            }
+            let (cell_min, cell_max) = tier.cell_range(aabb);
+            for cx in cell_min.x..=cell_max.x {
+                for cy in cell_min.y..=cell_max.y {
+                    for cz in cell_min.z..=cell_max.z {
+                        let coord = CellCoord {
+                            x: cx,
+                            y: cy,
+                            z: cz,
+                        };
+                        if let Some(list) = tier.cells.get(&coord) {
+                            for &unit in list {
+                                if scratch.mark_seen(unit, epoch) {
+                                    out.push(unit);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+    }
+
     /// Queries all units whose indexed cells across all scale tiers overlap `aabb`.
     pub fn query_aabb(&self, aabb: Aabb3) -> Vec<UnitId> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for tier in &self.tiers {
+            if tier.cells.is_empty() {
+                continue;
+            }
             let (cell_min, cell_max) = tier.cell_range(aabb);
             for cx in cell_min.x..=cell_max.x {
                 for cy in cell_min.y..=cell_max.y {
