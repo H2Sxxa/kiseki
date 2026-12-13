@@ -1,8 +1,14 @@
+import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
 import { iconClass, studioTokens } from "./theme";
 
-export type IconButtonVariant = "rail" | "tool" | "primary" | "chip";
+export type IconButtonVariant =
+  | "rail"
+  | "railToggle"
+  | "tool"
+  | "primary"
+  | "chip";
 
 export interface IconButtonProps {
   icon: string;
@@ -17,8 +23,8 @@ export function IconButton(props: IconButtonProps) {
   const variant = props.variant ?? "tool";
 
   const dims =
-    variant === "rail"
-      ? { width: 34, height: 34, radius: 9, iconSize: 17 }
+    variant === "rail" || variant === "railToggle"
+      ? { width: 34, height: 32, radius: 8, iconSize: 16.5 }
       : variant === "primary"
         ? { width: 34, height: 28, radius: 8, iconSize: 14 }
         : variant === "chip"
@@ -27,6 +33,9 @@ export function IconButton(props: IconButtonProps) {
 
   const bgColor = () => {
     const tk = studioTokens();
+    if (variant === "railToggle") {
+      return props.selected ? tk.surface.high : "transparent";
+    }
     if (props.selected) return tk.accent.primaryContainer;
     if (variant === "primary") return tk.accent.primary;
     if (variant === "chip") return tk.surface.high;
@@ -34,6 +43,9 @@ export function IconButton(props: IconButtonProps) {
   };
 
   const getIconClass = () => {
+    if (variant === "railToggle") {
+      return props.selected ? iconClass("primary") : iconClass("muted");
+    }
     if (props.selected) return iconClass("onPrimaryContainer");
     if (variant === "primary") return iconClass("onPrimary");
     if (variant === "chip") return iconClass("primary");
@@ -42,7 +54,7 @@ export function IconButton(props: IconButtonProps) {
 
   return (
     <BaseButton
-      selected={props.selected}
+      selected={variant === "railToggle" ? false : props.selected}
       accessibilityLabel={props.label}
       onPress={props.onPress}
       style={{
@@ -54,10 +66,23 @@ export function IconButton(props: IconButtonProps) {
         backgroundColor: bgColor(),
       }}
     >
+      {variant === "railToggle" && props.selected ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 2,
+            top: 8,
+            bottom: 8,
+            width: 2,
+            borderRadius: 1,
+            backgroundColor: studioTokens().accent.primary,
+          }}
+        />
+      ) : null}
       <Icon
         icon={props.icon}
         size={dims.iconSize}
-        strokeWidth={variant === "primary" ? 2 : 1.8}
+        strokeWidth={variant === "primary" ? 2 : 1.75}
         class={getIconClass()}
       />
     </BaseButton>

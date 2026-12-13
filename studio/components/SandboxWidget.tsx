@@ -10,28 +10,40 @@ import {
 } from "../store/studioStore";
 import { iconClass, StudioButton, studioTokens, Surface } from "../ui";
 
-/** Floating widget inspecting the active programmable `.world` scenario, evaluated entities, and SDF `t_wall` telemetry. */
+/** Compact floating widget inspecting the active programmable `.world` scenario & SDF telemetry. */
 export function SandboxWidget() {
   return (
-    <Surface variant="float" style={{ padding: 12, gap: 7 }}>
+    <Surface variant="float" style={{ padding: 9, gap: 6 }}>
       <View
         style={{
           flexDirection: "row",
           justifyContent: "space-between",
           alignItems: "center",
+          gap: 6,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            flex: 1,
+            minWidth: 0,
+            overflow: "hidden",
+          }}
+        >
           <Icon
             icon={Globe}
-            size={13}
+            size={12.5}
             strokeWidth={1.8}
             class={iconClass("primary")}
           />
           <Text
             class="truncate"
             style={{
-              fontSize: 11.5,
+              flex: 1,
+              minWidth: 0,
+              fontSize: 11,
               fontWeight: "600",
               color: studioTokens().text.primary,
             }}
@@ -55,90 +67,78 @@ export function SandboxWidget() {
         />
       </View>
 
-      {/* Evaluated analytical f64 entities */}
-      <Surface
-        variant="inset"
-        style={{
-          paddingTop: 6,
-          paddingBottom: 6,
-          paddingLeft: 9,
-          paddingRight: 9,
-          gap: 4,
-        }}
-      >
+      {/* Compact single-container key-value telemetry */}
+      <View style={{ gap: 3 }}>
         {() => {
           const entities = studioSnap().entities;
-          if (entities.length === 0) {
-            return (
-              <Text style={{ fontSize: 11, color: studioTokens().text.muted }}>
-                {t("sandbox.noEntities")}
-              </Text>
-            );
-          }
-          return entities.slice(0, 3).map((e) => (
+          if (entities.length === 0) return null;
+          return entities.slice(0, 2).map((e) => (
             <View
               style={{
                 flexDirection: "row",
                 justifyContent: "space-between",
                 alignItems: "center",
+                gap: 8,
               }}
             >
               <Text
-                style={{ fontSize: 11, color: studioTokens().text.secondary }}
+                class="truncate"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 10.5,
+                  color: studioTokens().text.secondary,
+                }}
               >
                 {e.name}
               </Text>
-              <Text style={{ fontSize: 11, color: studioTokens().text.primary }}>
+              <Text
+                style={{
+                  fontSize: 10.5,
+                  color: studioTokens().text.primary,
+                  flexShrink: 0,
+                }}
+              >
                 {`${e.pose[0].toFixed(1)}, ${e.pose[1].toFixed(1)}, ${e.pose[2].toFixed(1)}`}
               </Text>
             </View>
           ));
         }}
-      </Surface>
 
-      {/* Voxels & t_wall clamped telemetry */}
-      <Surface
-        variant="inset"
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          paddingTop: 6,
-          paddingBottom: 6,
-          paddingLeft: 9,
-          paddingRight: 9,
-        }}
-      >
-        <Text style={{ fontSize: 11, color: studioTokens().text.secondary }}>
-          {() => t("sandbox.voxels", { count: studioSnap().voxelCount })}
-        </Text>
-        <Text style={{ fontSize: 11, color: studioTokens().accent.primary }}>
-          {() => t("sandbox.tWall", { count: studioSnap().wallClamped })}
-        </Text>
-      </Surface>
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <Text style={{ fontSize: 10.5, color: studioTokens().text.secondary }}>
+            {() => t("sandbox.voxels", { count: studioSnap().voxelCount })}
+          </Text>
+          <Text style={{ fontSize: 10.5, color: studioTokens().accent.primary }}>
+            {() => t("sandbox.tWall", { count: studioSnap().wallClamped })}
+          </Text>
+        </View>
 
-      {/* Lipschitz L & ReplayLog count */}
-      <Surface
-        variant="inset"
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "center",
-          paddingTop: 6,
-          paddingBottom: 6,
-          paddingLeft: 9,
-          paddingRight: 9,
-        }}
-      >
-        <Text style={{ fontSize: 11, color: studioTokens().text.secondary }}>
-          {() => t("sandbox.lipschitzLog")}
-        </Text>
-        <Text style={{ fontSize: 11, color: studioTokens().text.primary }}>
-          {() =>
-            `${studioSnap().lipschitzBound.toFixed(2)} · ${t("sandbox.events", { count: studioSnap().replayEvents })}`
-          }
-        </Text>
-      </Surface>
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <Text style={{ fontSize: 10.5, color: studioTokens().text.secondary }}>
+            {() => t("sandbox.lipschitzLog")}
+          </Text>
+          <Text style={{ fontSize: 10.5, color: studioTokens().text.primary }}>
+            {() =>
+              `${studioSnap().lipschitzBound.toFixed(2)} · ${t("sandbox.events", { count: studioSnap().replayEvents })}`
+            }
+          </Text>
+        </View>
+      </View>
     </Surface>
   );
 }

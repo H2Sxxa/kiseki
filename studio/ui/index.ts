@@ -12,6 +12,15 @@ export { StudioSwitch } from "./Switch";
 export type { StudioSwitchProps } from "./Switch";
 export { StudioPopover } from "./Popover";
 export type { StudioPopoverProps } from "./Popover";
+export {
+  StudioContextMenu,
+  StudioMenuItem,
+  StudioMenuSeparator,
+} from "./ContextMenu";
+export type {
+  StudioContextMenuProps,
+  StudioMenuItemProps,
+} from "./ContextMenu";
 export { WorkspaceSplit } from "./WorkspaceSplit";
 export type { WorkspacePaneConfig, WorkspaceSplitProps } from "./WorkspaceSplit";
 export { iconClass, STUDIO_RADIUS, studioTokens } from "./theme";

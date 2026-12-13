@@ -48,6 +48,7 @@ pub struct KisekiViewportRenderer {
     session: SharedSession,
     resources: Option<GpuResources>,
     line_scratch: Vec<LineVertex>,
+    ordered_instances: Vec<ExportInstanceAbi>,
 }
 
 impl KisekiViewportRenderer {
@@ -57,6 +58,7 @@ impl KisekiViewportRenderer {
             session,
             resources: None,
             line_scratch: Vec::with_capacity(MAX_LINE_VERTICES),
+            ordered_instances: Vec::with_capacity(4096),
         }
     }
 
@@ -378,12 +380,34 @@ impl GpuRenderer for KisekiViewportRenderer {
             );
         }
 
-        let inst_count = batch.instances.len().min(MAX_INSTANCES);
+        // Layer order:
+        //   1. Projectiles & loose lasers (stars, orbs, diamonds, needle beams)
+        //   2. Volumetric cannon beams (blazing white core naturally engulfs interior bullets)
+        //   3. 3D oriented shockwave rings (pure additive hoops wrapping around the cannon)
+        self.ordered_instances.clear();
+        let src = &batch.instances[..batch.instances.len().min(MAX_INSTANCES)];
+        for &inst in src {
+            if !is_volumetric_beam(&inst) && !is_oriented_ring(&inst) {
+                self.ordered_instances.push(inst);
+            }
+        }
+        for &inst in src {
+            if is_volumetric_beam(&inst) {
+                self.ordered_instances.push(inst);
+            }
+        }
+        for &inst in src {
+            if is_oriented_ring(&inst) {
+                self.ordered_instances.push(inst);
+            }
+        }
+
+        let inst_count = self.ordered_instances.len();
         if inst_count > 0 {
             frame.queue().write_buffer(
                 &res.instance_buf,
                 0,
-                bytemuck::cast_slice(&batch.instances[..inst_count]),
+                bytemuck::cast_slice(&self.ordered_instances),
             );
         }
 
@@ -426,6 +450,16 @@ impl GpuRenderer for KisekiViewportRenderer {
             rpass.draw(0..6, 0..inst_count as u32);
         }
     }
+}
+
+fn is_oriented_ring(inst: &ExportInstanceAbi) -> bool {
+    let atlas = (inst.material_meta[2] + 0.5).max(0.0) as u32;
+    atlas == 4 && inst.shape_extent[3] > 0.0
+}
+
+fn is_volumetric_beam(inst: &ExportInstanceAbi) -> bool {
+    let atlas = (inst.material_meta[2] + 0.5).max(0.0) as u32;
+    inst.shape_extent[3] > 0.0 && atlas != 4 && atlas != 7
 }
 
 fn push_line(

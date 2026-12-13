@@ -46,6 +46,7 @@ fn native(registry: &mut Registry) {
 #[serde(rename_all = "camelCase")]
 struct FileSummaryDto {
     name: String,
+    rel_path: String,
     kind: &'static str,
     dirty: bool,
     lines: usize,
@@ -131,6 +132,7 @@ struct LspCompletionItemDto {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StudioSnapshotDto {
+    workspace_name: String,
     files: Vec<FileSummaryDto>,
     active_file: usize,
     active_dmk: usize,
@@ -178,6 +180,7 @@ impl KisekiStudio {
             .iter()
             .map(|f| FileSummaryDto {
                 name: f.name.clone(),
+                rel_path: f.rel_path.clone(),
                 kind: f.kind.as_str(),
                 dirty: f.dirty,
                 lines: f.content.lines().count(),
@@ -215,6 +218,7 @@ impl KisekiStudio {
             .collect();
 
         let dto = StudioSnapshotDto {
+            workspace_name: guard.workspace_name(),
             files,
             active_file: guard.active_file,
             active_dmk: guard.active_dmk,
@@ -279,6 +283,64 @@ impl KisekiStudio {
     pub fn set_world_override(world_index: i32) {
         if let Ok(mut guard) = shared_session().lock() {
             guard.set_world_override(world_index);
+        }
+    }
+
+    /// Overrides the active `.wgsl` shader without switching the open editor file (`-1` = built-in).
+    pub fn set_shader_override(shader_index: i32) {
+        if let Ok(mut guard) = shared_session().lock() {
+            guard.set_shader_override(shader_index);
+        }
+    }
+
+    /// Saves a workspace file by index to disk; returns an empty string on success or an error message.
+    pub fn save_file(index: u32) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.save_file(index as usize) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Renames a workspace file by index; returns an empty string on success or an error message.
+    pub fn rename_file(index: u32, new_name: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.rename_file(index as usize, &new_name) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Duplicates a workspace file by index; returns an empty string on success or an error message.
+    pub fn duplicate_file(index: u32) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.duplicate_file(index as usize) {
+                Ok(_) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Deletes a workspace file by index; returns an empty string on success or an error message.
+    pub fn delete_file(index: u32) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.delete_file(index as usize) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Rescans `{workspace}` from disk while preserving unsaved dirty buffers.
+    pub fn refresh_workspace() {
+        if let Ok(mut guard) = shared_session().lock() {
+            guard.refresh_workspace();
         }
     }
 
@@ -446,7 +508,8 @@ impl KisekiStudio {
         };
         let file = guard.current_file();
         let Some(lang) = file.kind.lsp_language() else {
-            return "[]".to_owned();
+            let items = wgsl_completions(&file.content, line, column);
+            return serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_owned());
         };
         let pos = Position::new(line, column);
         let raw_items = match lang {
@@ -464,6 +527,7 @@ impl KisekiStudio {
                     Some(CompletionItemKind::VARIABLE) => "variable",
                     Some(CompletionItemKind::FIELD) => "field",
                     Some(CompletionItemKind::PROPERTY) => "property",
+                    Some(CompletionItemKind::VALUE) => "value",
                     _ => "text",
                 };
                 let documentation = item.documentation.map(|d| match d {
@@ -538,18 +602,69 @@ impl KisekiStudio {
     }
 }
 
+fn wgsl_completions(source: &str, line: u32, column: u32) -> Vec<LspCompletionItemDto> {
+    let line_text = source.lines().nth(line as usize).unwrap_or("");
+    let col = (column as usize).min(line_text.len());
+    let prefix = line_text[..col].trim_start();
+    if prefix.starts_with("//") {
+        if prefix.contains('@') {
+            return vec![LspCompletionItemDto {
+                label: "@atlas".to_owned(),
+                kind: "property",
+                detail: Some("// @atlas <id> = <symbol>".to_owned()),
+                documentation: Some(
+                    "Expose a numeric atlas branch to `.dmk` files via `import asset { <symbol> }`."
+                        .to_owned(),
+                ),
+                insert_text: Some("@atlas 8 = custom_shape".to_owned()),
+            }];
+        }
+        return Vec::new();
+    }
+    let entries: &[(&str, &str, &str, &str)] = &[
+        ("u_camera.cam_right.w", "variable", "f32 (sim_time)", "Current simulation time in seconds."),
+        ("in.local_uv", "field", "vec2<f32>", "Local quad/capsule UV coordinates."),
+        ("in.color", "field", "vec4<f32>", "Linear RGBA color from ExportInstanceAbi."),
+        ("in.emissive", "field", "f32", "HDR emissive multiplier."),
+        ("in.atlas_id", "field", "f32", "Resolved host atlas/asset ID."),
+        ("in.dissolve", "field", "f32", "Dissolve progress in 0.0..1.0."),
+        ("in.capsule_meta", "field", "vec2<f32>", "[half_len, tube_r] for capsules (tube_r < 0 for 3D rings)."),
+        ("smoothstep", "function", "smoothstep(e0, e1, x)", "Hermite interpolation between e0 and e1."),
+        ("clamp", "function", "clamp(x, min, max)", "Clamp value to [min, max]."),
+        ("mix", "function", "mix(a, b, t)", "Linear interpolation between a and b."),
+        ("length", "function", "length(v)", "Euclidean vector length."),
+        ("dot", "function", "dot(a, b)", "Vector dot product."),
+        ("normalize", "function", "normalize(v)", "Unit-length vector."),
+        ("exp", "function", "exp(x)", "Natural exponential e^x."),
+        ("vec2<f32>", "keyword", "type", "2D f32 vector."),
+        ("vec3<f32>", "keyword", "type", "3D f32 vector."),
+        ("vec4<f32>", "keyword", "type", "4D f32 vector."),
+    ];
+    entries
+        .iter()
+        .map(|&(label, kind, detail, doc)| LspCompletionItemDto {
+            label: label.to_owned(),
+            kind,
+            detail: Some(detail.to_owned()),
+            documentation: Some(doc.to_owned()),
+            insert_text: Some(label.to_owned()),
+        })
+        .collect()
+}
+
 fn wgsl_semantic_tokens(source: &str) -> Vec<SemanticTokenDto> {
     let mut out = Vec::new();
     for (line_idx, raw) in source.lines().enumerate() {
         let line = line_idx as u32;
         let bytes = raw.as_bytes();
+        let to_u16 = |b: usize| raw[..b.min(raw.len())].encode_utf16().count() as u32;
         let mut i = 0;
         while i < bytes.len() {
             if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
                 out.push(SemanticTokenDto {
                     line,
-                    start_col: i as u32,
-                    end_col: bytes.len() as u32,
+                    start_col: to_u16(i),
+                    end_col: to_u16(bytes.len()),
                     token: "comment",
                 });
                 break;
@@ -562,9 +677,9 @@ fn wgsl_semantic_tokens(source: &str) -> Vec<SemanticTokenDto> {
                 }
                 out.push(SemanticTokenDto {
                     line,
-                    start_col: start as u32,
-                    end_col: i as u32,
-                    token: "property",
+                    start_col: to_u16(start),
+                    end_col: to_u16(i),
+                    token: "attr",
                 });
                 continue;
             }
@@ -577,8 +692,8 @@ fn wgsl_semantic_tokens(source: &str) -> Vec<SemanticTokenDto> {
                 }
                 out.push(SemanticTokenDto {
                     line,
-                    start_col: start as u32,
-                    end_col: i as u32,
+                    start_col: to_u16(start),
+                    end_col: to_u16(i),
                     token: "number",
                 });
                 continue;
@@ -594,21 +709,21 @@ fn wgsl_semantic_tokens(source: &str) -> Vec<SemanticTokenDto> {
                     | "for" | "while" | "loop" | "break" | "continue" | "discard" | "switch"
                     | "case" | "default" => Some("keyword"),
                     "f32" | "u32" | "i32" | "bool" | "vec2" | "vec3" | "vec4" | "mat4x4"
-                    | "mat3x3" | "array" | "uniform" => Some("type"),
-                    _ if i < bytes.len() && bytes[i] == b'(' => Some("function"),
+                    | "mat3x3" | "array" | "uniform" => Some("built"),
+                    _ if i < bytes.len() && bytes[i] == b'(' => Some("title"),
                     _ => None,
                 };
                 if let Some(tok) = token {
                     out.push(SemanticTokenDto {
                         line,
-                        start_col: start as u32,
-                        end_col: i as u32,
+                        start_col: to_u16(start),
+                        end_col: to_u16(i),
                         token: tok,
                     });
                 }
                 continue;
             }
-            i += 1;
+            i += raw[i..].chars().next().map_or(1, char::len_utf8);
         }
     }
     out

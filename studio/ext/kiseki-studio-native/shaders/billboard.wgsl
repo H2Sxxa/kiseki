@@ -21,6 +21,7 @@
 // @atlas 5 = sparkle_4
 // @atlas 6 = beam_rainbow
 // @atlas 7 = beam_laser
+// @atlas 8 = beam_solid
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -66,8 +67,22 @@ fn vs_main(
     var world_rel: vec3<f32>;
     var out_uv: vec2<f32>;
     var capsule_meta = vec2<f32>(0.0, 0.0);
+    let atlas = u32(max(material_meta.z + 0.5, 0.0));
 
-    if (tube_r > 0.0 && half_len > 1e-4) {
+    if (atlas == 4u && tube_r > 0.0 && half_len > 1e-4) {
+        // 3D Oriented Ring: `half_axis` is the ring plane normal; quad lies in the 3D plane perpendicular to it.
+        let normal = half_axis / half_len;
+        let ref_up = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(normal.y) < 0.9);
+        let u_axis = normalize(cross(ref_up, normal));
+        let v_axis = cross(normal, u_axis);
+        let ring_r = max(tube_r, 0.14) * 1.45;
+        world_rel = pos_radius.xyz
+            + u_axis * (uv.x * ring_r)
+            + v_axis * (uv.y * ring_r);
+        out_uv = uv;
+        // Negative `capsule_meta.y` tags a 3D oriented ring for `fs_main`.
+        capsule_meta = vec2<f32>(ring_r, -1.0);
+    } else if (tube_r > 0.0 && half_len > 1e-4) {
         // Oriented 3D capsule billboard: aligns quad X with the capsule spine and quad Y perpendicular to camera view.
         let axis_dir = half_axis / half_len;
         let to_cam = -pos_radius.xyz;
@@ -127,9 +142,8 @@ fn sd_diamond(p_in: vec2<f32>, r: f32) -> f32 {
 
 fn sd_sparkle4(p_in: vec2<f32>, r: f32) -> f32 {
     let p = abs(p_in);
-    let d_diag = (p.x + p.y) * 0.70710678;
-    let arm = min(max(p.x * 2.8, p.y), max(p.y * 2.8, p.x));
-    return min(arm, d_diag * 1.65) - r;
+    // Sharp concave 4-point star sparkle
+    return (pow(p.x, 0.55) + pow(p.y, 0.55) - pow(r, 0.55)) * 0.55;
 }
 
 fn rainbow_palette(t: f32) -> vec3<f32> {
@@ -144,6 +158,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let fade = clamp(1.0 - in.dissolve, 0.0, 1.0);
     let glow_boost = max(in.emissive, 1.2);
 
+    // 3D Oriented Shockwave Ring (wraps around a beam axis in true 3D perspective; pure additive glow)
+    if (in.capsule_meta.y < -0.5) {
+        let r = length(in.local_uv);
+        if (r > 1.0) {
+            discard;
+        }
+        let d_ring = abs(r - 0.72) - 0.028;
+        let core = smoothstep(0.032, -0.014, d_ring);
+        let halo = exp(-max(d_ring, 0.0) * 14.0) * 0.55;
+        let vis = in.color.a * fade;
+        let out_rgb = (in.color.rgb * (halo + core * glow_boost) + vec3<f32>(core * 0.95)) * vis;
+        if (max(out_rgb.r, max(out_rgb.g, out_rgb.b)) <= 0.002) {
+            discard;
+        }
+        // Pure additive glow (`alpha = 0`) so the 3D hoop wraps luminously without occluding the beam.
+        return vec4<f32>(out_rgb, 0.0);
+    }
+
     // 3D Oriented Capsule Primitive (continuous volumetric beam / traditional laser)
     if (in.capsule_meta.y > 0.0) {
         let half_len = in.capsule_meta.x;
@@ -153,8 +185,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let cx = clamp(in.local_uv.x, -half_len, half_len);
         let dist = length(in.local_uv - vec2<f32>(cx, 0.0));
 
-        if (atlas == 6u) {
-            // Master Spark volumetric cannon:
+        if (atlas == 6u || atlas == 8u) {
+            // Volumetric long cannon beam (`beam_rainbow` = 7-color plasma, `beam_solid` = shot `color:` monochrome):
             //   - Focused muzzle flare + trumpet expansion near `along = 0.0`
             //   - Unidirectional forward plasma surge waves
             //   - Smooth far-end fade so the beam extends cleanly into the horizon
@@ -175,8 +207,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let body = exp(-norm_d * norm_d * 1.85) * wave * streak * end_fade;
             let halo = exp(-norm_d * norm_d * 0.72) * 0.58 * end_fade;
 
-            let band = in.local_uv.y / (eff_r * 1.55) + in.local_uv.x * 0.035 - sim_time * 1.15;
-            let sheath_rgb = mix(in.color.rgb, rainbow_palette(band), 0.92);
+            var sheath_rgb = in.color.rgb;
+            if (atlas == 6u) {
+                let band = in.local_uv.y / (eff_r * 1.55) + in.local_uv.x * 0.035 - sim_time * 1.15;
+                // Multiplicative tint: `color: 1, 1, 1, 1` gives full-spectrum rainbow,
+                // while tinted colors shift the rainbow into warm gold, aurora cyan, crimson prism, etc.
+                sheath_rgb = in.color.rgb * rainbow_palette(band);
+            }
             let rgb = sheath_rgb * (halo + body * glow_boost)
                 + vec3<f32>((core * 1.45 + muzzle_flare));
             let alpha = clamp((core + body * 0.88 + halo * 0.65 + muzzle_flare * 0.75) * in.color.a * fade, 0.0, 1.0);
@@ -276,11 +313,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         halo = exp(-r2 * 2.2) * 0.42;
     }
 
-    let rgb = in.color.rgb * (halo + core * glow_boost) + vec3<f32>(white_hot * 0.85);
-    let alpha = clamp((core + halo) * in.color.a * fade, 0.0, 1.0);
-    if (alpha <= 0.002) {
+    // Premultiplied emissive output: solid `core` occludes (`alpha`), while `halo`
+    // contributes pure additive glow (`alpha -> 0`) so bright beams behind stars never darken.
+    let vis = in.color.a * fade;
+    let out_rgb = (in.color.rgb * (core * glow_boost + halo * 0.92) + vec3<f32>(white_hot * 0.85)) * vis;
+    let out_alpha = clamp(core * vis, 0.0, 1.0);
+    if (max(out_alpha, max(out_rgb.r, max(out_rgb.g, out_rgb.b))) <= 0.002) {
         discard;
     }
-    // Premultiplied alpha sRGB output as required by nsh-gpu.
-    return vec4<f32>(rgb * alpha, alpha);
+    return vec4<f32>(out_rgb, out_alpha);
 }

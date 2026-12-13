@@ -1,8 +1,9 @@
-import { colorScheme, setColorScheme, signal } from "nsh";
+import { batch, colorScheme, setColorScheme, signal } from "nsh";
 import { KisekiStudio } from "kiseki-studio-native";
 
 export interface FileSummary {
   name: string;
+  relPath: string;
   kind: "dmk" | "world" | "wgsl";
   dirty: boolean;
   lines: number;
@@ -35,6 +36,7 @@ export interface ReplayMarker {
 export type WorldBindingKind = "directive" | "sibling" | "override" | "empty";
 
 export interface StudioSnapshot {
+  workspaceName: string;
   files: FileSummary[];
   activeFile: number;
   activeDmk: number;
@@ -69,6 +71,7 @@ export type StudioRoute = "studio" | "replay" | "settings";
 export type ThemePreference = "dark" | "light" | "system";
 
 const DEFAULT_SNAPSHOT: StudioSnapshot = {
+  workspaceName: "assets",
   files: [],
   activeFile: 0,
   activeDmk: 0,
@@ -116,6 +119,7 @@ function readSnapshot(): StudioSnapshot {
 // Private reactive signals owned solely by studioStore
 const _initial = readSnapshot();
 const _snap = signal<StudioSnapshot>(_initial);
+const _workspaceName = signal<string>(_initial.workspaceName);
 const _files = signal<FileSummary[]>(_initial.files);
 const _activeFile = signal<number>(_initial.activeFile);
 const _activeDmk = signal<number>(_initial.activeDmk);
@@ -148,36 +152,44 @@ let _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let _tickerStarted = false;
 
 function syncWorkspaceSignals(next: StudioSnapshot) {
-  const prevFiles = _files();
-  const filesChanged =
-    prevFiles.length !== next.files.length ||
-    prevFiles.some(
-      (f, i) =>
-        f.name !== next.files[i].name ||
-        f.kind !== next.files[i].kind ||
-        f.dirty !== next.files[i].dirty ||
-        f.lines !== next.files[i].lines,
-    );
-  if (filesChanged) _files.set(next.files);
-  if (_activeFile() !== next.activeFile) _activeFile.set(next.activeFile);
-  if (_activeDmk() !== next.activeDmk) _activeDmk.set(next.activeDmk);
-  if (_activeWorld() !== next.activeWorld) _activeWorld.set(next.activeWorld);
-  if (_activeShader() !== next.activeShader)
-    _activeShader.set(next.activeShader);
-  if (_worldBinding() !== next.worldBinding)
-    _worldBinding.set(next.worldBinding);
-  if (_source() !== next.source) _source.set(next.source);
+  batch(() => {
+    // Update `_source` BEFORE `_activeFile` inside one reactive batch so `<Editor>`
+    // receives the new buffer text and its matching decorations in a single pass.
+    if (_source() !== next.source) _source.set(next.source);
+    if (_workspaceName() !== next.workspaceName) {
+      _workspaceName.set(next.workspaceName);
+    }
+    const prevFiles = _files();
+    const filesChanged =
+      prevFiles.length !== next.files.length ||
+      prevFiles.some(
+        (f, i) =>
+          f.name !== next.files[i].name ||
+          f.relPath !== next.files[i].relPath ||
+          f.kind !== next.files[i].kind ||
+          f.dirty !== next.files[i].dirty ||
+          f.lines !== next.files[i].lines,
+      );
+    if (filesChanged) _files.set(next.files);
+    if (_activeFile() !== next.activeFile) _activeFile.set(next.activeFile);
+    if (_activeDmk() !== next.activeDmk) _activeDmk.set(next.activeDmk);
+    if (_activeWorld() !== next.activeWorld) _activeWorld.set(next.activeWorld);
+    if (_activeShader() !== next.activeShader)
+      _activeShader.set(next.activeShader);
+    if (_worldBinding() !== next.worldBinding)
+      _worldBinding.set(next.worldBinding);
 
-  const prevDiags = _diagnostics();
-  const diagsChanged =
-    prevDiags.length !== next.diagnostics.length ||
-    prevDiags.some(
-      (d, i) =>
-        d.line !== next.diagnostics[i].line ||
-        d.message !== next.diagnostics[i].message,
-    );
-  if (diagsChanged) _diagnostics.set(next.diagnostics);
-  syncActiveLinesSignal(next.activeLines);
+    const prevDiags = _diagnostics();
+    const diagsChanged =
+      prevDiags.length !== next.diagnostics.length ||
+      prevDiags.some(
+        (d, i) =>
+          d.line !== next.diagnostics[i].line ||
+          d.message !== next.diagnostics[i].message,
+      );
+    if (diagsChanged) _diagnostics.set(next.diagnostics);
+    syncActiveLinesSignal(next.activeLines);
+  });
 }
 
 function syncActiveLinesSignal(nextLines: ActiveLine[]) {
@@ -191,17 +203,19 @@ function syncActiveLinesSignal(nextLines: ActiveLine[]) {
   if (changed) _activeLines.set(nextLines);
 }
 
-/** Starts the single 30 FPS deterministic simulation ticker once. */
+/** Starts the lightweight 10 Hz HUD telemetry poller (`GpuView` renders natively at 60/120+ FPS). */
 export function startStudioTicker() {
   if (_tickerStarted) return;
   _tickerStarted = true;
   setInterval(() => {
-    KisekiStudio.tick(0.033);
+    KisekiStudio.tick(0.1);
     const next = readSnapshot();
-    _frameTick.set(_frameTick() + 1);
-    _snap.set(next);
-    syncActiveLinesSignal(next.activeLines);
-  }, 33);
+    batch(() => {
+      _frameTick.set(_frameTick() + 1);
+      _snap.set(next);
+      syncActiveLinesSignal(next.activeLines);
+    });
+  }, 100);
 }
 
 function refresh() {
@@ -213,6 +227,7 @@ function refresh() {
 
 // Tracked read-only accessors
 export const studioSnap = () => _snap();
+export const workspaceName = () => _workspaceName();
 export const workspaceFiles = () => _files();
 export const activeFileIndex = () => _activeFile();
 export const activeDmkIndex = () => _activeDmk();
@@ -309,14 +324,16 @@ export function toggleEditorPanel() {
 }
 
 export function setEditorOpen(open: boolean) {
-  if (open) {
-    if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);
-    if (_editorWidth() > 560) _editorWidth.set(400);
-  }
-  _editorOpen.set(open);
-  if (!open && !_fileTreeOpen() && !_playerOpen()) {
-    _playerOpen.set(true);
-  }
+  batch(() => {
+    if (open) {
+      if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);
+      if (_editorWidth() > 560) _editorWidth.set(400);
+    }
+    _editorOpen.set(open);
+    if (!open && !_fileTreeOpen() && !_playerOpen()) {
+      _playerOpen.set(true);
+    }
+  });
 }
 
 export function togglePlayerPanel() {
@@ -324,14 +341,16 @@ export function togglePlayerPanel() {
 }
 
 export function setPlayerOpen(open: boolean) {
-  if (open) {
-    if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);
-    if (_editorWidth() > 520) _editorWidth.set(400);
-  }
-  _playerOpen.set(open);
-  if (!open && !_fileTreeOpen() && !_editorOpen()) {
-    _editorOpen.set(true);
-  }
+  batch(() => {
+    if (open) {
+      if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);
+      if (_editorWidth() > 520) _editorWidth.set(400);
+    }
+    _playerOpen.set(open);
+    if (!open && !_fileTreeOpen() && !_editorOpen()) {
+      _editorOpen.set(true);
+    }
+  });
 }
 
 export function setEditorPanelWidth(width: number) {
@@ -399,6 +418,61 @@ export function setWorldOverride(worldIndex: number) {
 export function clearWorldOverride() {
   if (typeof KisekiStudio.setWorldOverride === "function") {
     KisekiStudio.setWorldOverride(-2);
+  }
+  refresh();
+}
+
+export function setShaderOverride(shaderIndex: number) {
+  if (typeof KisekiStudio.setShaderOverride === "function") {
+    KisekiStudio.setShaderOverride(shaderIndex);
+  }
+  refresh();
+}
+
+export function saveWorkspaceFile(index: number) {
+  const err =
+    typeof KisekiStudio.saveFile === "function"
+      ? KisekiStudio.saveFile(index)
+      : KisekiStudio.saveActiveFile();
+  _saveNotice.set(err ? `Err: ${err}` : "Saved");
+  refresh();
+  setTimeout(() => _saveNotice.set(""), 1800);
+}
+
+export function renameWorkspaceFile(index: number, newName: string): string {
+  if (typeof KisekiStudio.renameFile !== "function") return "";
+  const err = KisekiStudio.renameFile(index, newName);
+  if (err) {
+    _saveNotice.set(`Err: ${err}`);
+    setTimeout(() => _saveNotice.set(""), 2200);
+  }
+  refresh();
+  return err;
+}
+
+export function duplicateWorkspaceFile(index: number) {
+  if (typeof KisekiStudio.duplicateFile !== "function") return;
+  const err = KisekiStudio.duplicateFile(index);
+  if (err) {
+    _saveNotice.set(`Err: ${err}`);
+    setTimeout(() => _saveNotice.set(""), 2200);
+  }
+  refresh();
+}
+
+export function deleteWorkspaceFile(index: number) {
+  if (typeof KisekiStudio.deleteFile !== "function") return;
+  const err = KisekiStudio.deleteFile(index);
+  if (err) {
+    _saveNotice.set(`Err: ${err}`);
+    setTimeout(() => _saveNotice.set(""), 2200);
+  }
+  refresh();
+}
+
+export function refreshWorkspaceFiles() {
+  if (typeof KisekiStudio.refreshWorkspace === "function") {
+    KisekiStudio.refreshWorkspace();
   }
   refresh();
 }

@@ -54,26 +54,29 @@ export function NavRail() {
           width: 32,
           height: 32,
           borderRadius: 9,
-          backgroundColor: studioTokens().accent.primaryContainer,
+          backgroundColor:
+            activeRoute() === "studio"
+              ? studioTokens().accent.primaryContainer
+              : "transparent",
           alignItems: "center",
           justifyContent: "center",
-          marginBottom: 6,
+          marginBottom: 4,
         }}
       >
         <Icon
           icon={Orbit}
           size={18}
-          strokeWidth={1.85}
+          strokeWidth={1.9}
           label="Kiseki Studio"
           class={iconClass("primary")}
         />
       </View>
 
-      {/* Studio workbench pane & widget toggles */}
+      {/* Primary workspace pane toggles (quiet left-bar active state) */}
       <IconButton
         icon={FolderTree}
         label={t("nav.fileTree")}
-        variant="rail"
+        variant="railToggle"
         selected={activeRoute() === "studio" && isFileTreeOpen()}
         onPress={() => {
           if (activeRoute() !== "studio") {
@@ -86,7 +89,7 @@ export function NavRail() {
       <IconButton
         icon={FileCode}
         label={t("nav.editor")}
-        variant="rail"
+        variant="railToggle"
         selected={activeRoute() === "studio" && isEditorOpen()}
         onPress={() => {
           if (activeRoute() !== "studio") {
@@ -99,7 +102,7 @@ export function NavRail() {
       <IconButton
         icon={Play}
         label={t("nav.player")}
-        variant="rail"
+        variant="railToggle"
         selected={activeRoute() === "studio" && isPlayerOpen()}
         onPress={() => {
           if (activeRoute() !== "studio") {
@@ -109,10 +112,23 @@ export function NavRail() {
           }
         }}
       />
+
+      {/* Subtle separator between workspace panes and viewport HUD overlays */}
+      <View
+        style={{
+          width: 18,
+          height: 1,
+          backgroundColor: studioTokens().surface.highest,
+          marginTop: 3,
+          marginBottom: 3,
+        }}
+      />
+
+      {/* Viewport HUD overlay toggles */}
       <IconButton
         icon={Activity}
         label={t("nav.exec")}
-        variant="rail"
+        variant="railToggle"
         selected={activeRoute() === "studio" && isExecWidgetVisible()}
         onPress={() => {
           if (activeRoute() !== "studio") navigateTo("studio");
@@ -122,7 +138,7 @@ export function NavRail() {
       <IconButton
         icon={Boxes}
         label={t("nav.sandbox")}
-        variant="rail"
+        variant="railToggle"
         selected={activeRoute() === "studio" && isSandboxWidgetVisible()}
         onPress={() => {
           if (activeRoute() !== "studio") navigateTo("studio");
@@ -132,7 +148,7 @@ export function NavRail() {
       <IconButton
         icon={Clock}
         label={t("nav.timeline")}
-        variant="rail"
+        variant="railToggle"
         selected={activeRoute() === "studio" && isTimelineVisible()}
         onPress={() => {
           if (activeRoute() !== "studio") navigateTo("studio");

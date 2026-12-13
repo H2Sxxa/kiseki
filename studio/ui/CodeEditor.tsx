@@ -12,7 +12,15 @@ import type {
 } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
-import { ChevronDown, ChevronUp, CircleAlert, X } from "nsh-icon-lucide";
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleAlert,
+  Replace,
+  ReplaceAll,
+  X,
+} from "nsh-icon-lucide";
 import type { RichHoverDoc } from "../store/studioStore";
 import { StudioButton } from "./Button";
 import { IconButton } from "./IconButton";
@@ -48,7 +56,9 @@ export function CodeEditor(props: CodeEditorProps) {
   const editorHeight = signal(480);
   const hoverCard = signal<HoverCardState | null>(null);
   const findOpen = signal(false);
+  const replaceOpen = signal(false);
   const findQuery = signal("");
+  const replaceText = signal("");
   const findCase = signal(false);
   const searchResult = signal<EditorSearchResult>({ count: 0, current: null });
   let hoverAnchor: { x: number; y: number } | null = null;
@@ -62,12 +72,37 @@ export function CodeEditor(props: CodeEditorProps) {
 
   const closeFind = () => {
     findOpen.set(false);
+    replaceOpen.set(false);
     editorRef?.focus();
   };
 
   keymap.bind("mod+f", () => {
     dismissHover();
     findOpen.set(true);
+  });
+
+  keymap.bind("mod+h", () => {
+    dismissHover();
+    findOpen.set(true);
+    replaceOpen.set(true);
+  });
+
+  keymap.bind("escape", () => {
+    if (findOpen()) {
+      closeFind();
+    }
+  });
+
+  keymap.bind("f3", () => {
+    if (findOpen() && findQuery().length > 0) {
+      editorRef?.run("findNext");
+    }
+  });
+
+  keymap.bind("shift+f3", () => {
+    if (findOpen() && findQuery().length > 0) {
+      editorRef?.run("findPrevious");
+    }
   });
 
   return (
@@ -130,11 +165,11 @@ export function CodeEditor(props: CodeEditorProps) {
           findOpen.set(true);
         }}
         completion={Boolean(props.getCompletions)}
-        completionTriggerCharacters={[":", "(", "@"]}
+        completionTriggerCharacters={[":", "(", "@", "{", ",", "=", " "]}
         onCompletionRequest={(req) => {
           if (!props.getCompletions || !editorRef) return;
           const items = props.getCompletions(req);
-          editorRef.presentCompletions(req.id, items, false);
+          editorRef.presentCompletions(req.id, items, true);
         }}
         onHover={(e) => {
           const doc = props.getHover
@@ -249,7 +284,7 @@ export function CodeEditor(props: CodeEditorProps) {
         }}
       </View>
 
-      {/* Floating Ctrl+F Find Bar */}
+      {/* Floating Ctrl+F / Ctrl+H Find & Replace Bar */}
       {() => {
         if (!findOpen()) return null;
         const res = searchResult();
@@ -261,16 +296,23 @@ export function CodeEditor(props: CodeEditorProps) {
               : `${res.count}`;
         return (
           <View
+            captureKeys={["escape", "enter", "shift+enter"]}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                closeFind();
+              } else if (e.key === "Enter" && findQuery().length > 0) {
+                editorRef?.run(e.modifiers.shift ? "findPrevious" : "findNext");
+              }
+            }}
             style={{
               position: "absolute",
               top: 8,
               right: 12,
-              flexDirection: "row",
-              alignItems: "center",
+              flexDirection: "column",
               gap: 4,
-              paddingTop: 4,
-              paddingBottom: 4,
-              paddingLeft: 8,
+              paddingTop: 5,
+              paddingBottom: 5,
+              paddingLeft: 6,
               paddingRight: 6,
               borderRadius: 8,
               borderWidth: 1,
@@ -278,55 +320,139 @@ export function CodeEditor(props: CodeEditorProps) {
               backgroundColor: studioTokens().surface.high,
             }}
           >
-            <Input
-              value={findQuery()}
-              placeholder={t("editor.findPlaceholder")}
-              autoFocus
-              selectTextOnFocus
-              submitBehavior="submit"
-              onChange={({ value }) => findQuery.set(value)}
-              onSubmit={() => editorRef?.run("findNext")}
+            {/* Row 1: Find */}
+            <View
               style={{
-                width: 156,
-                height: 24,
-                fontSize: 12,
-                color: studioTokens().text.primary,
-                backgroundColor: studioTokens().surface.dim,
-                borderRadius: 5,
-                paddingLeft: 7,
-                paddingRight: 7,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
               }}
-            />
-            {matchLabel ? (
-              <Text
+            >
+              <IconButton
+                icon={replaceOpen() ? ChevronDown : ChevronRight}
+                label={t("editor.replace")}
+                onPress={() => replaceOpen.set(!replaceOpen())}
+              />
+              <Input
+                value={findQuery()}
+                placeholder={t("editor.findPlaceholder")}
+                autoFocus
+                selectTextOnFocus
+                submitBehavior="submit"
+                onChange={({ value }) => findQuery.set(value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    closeFind();
+                  } else if (e.key === "Enter" && findQuery().length > 0) {
+                    editorRef?.run(
+                      e.modifiers.shift ? "findPrevious" : "findNext",
+                    );
+                  }
+                }}
+                onSubmit={() => {
+                  if (findQuery().length > 0) editorRef?.run("findNext");
+                }}
                 style={{
-                  fontSize: 10.5,
-                  color: studioTokens().text.muted,
-                  marginLeft: 2,
-                  marginRight: 2,
+                  width: 156,
+                  height: 24,
+                  fontSize: 12,
+                  color: studioTokens().text.primary,
+                  backgroundColor: studioTokens().surface.dim,
+                  borderRadius: 5,
+                  paddingLeft: 7,
+                  paddingRight: 7,
+                }}
+              />
+              {matchLabel ? (
+                <Text
+                  style={{
+                    fontSize: 10.5,
+                    color: studioTokens().text.muted,
+                    marginLeft: 2,
+                    marginRight: 2,
+                  }}
+                >
+                  {matchLabel}
+                </Text>
+              ) : null}
+              <StudioButton
+                label="Aa"
+                variant="chip"
+                size="xs"
+                selected={findCase()}
+                onPress={() => findCase.set(!findCase())}
+              />
+              <IconButton
+                icon={ChevronUp}
+                label="Previous match (Shift+Enter / Shift+F3)"
+                onPress={() => editorRef?.run("findPrevious")}
+              />
+              <IconButton
+                icon={ChevronDown}
+                label="Next match (Enter / F3)"
+                onPress={() => editorRef?.run("findNext")}
+              />
+              <IconButton icon={X} label="Close (Esc)" onPress={closeFind} />
+            </View>
+
+            {/* Row 2: Replace (toggled via Ctrl+H or chevron) */}
+            {replaceOpen() ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  paddingLeft: 26,
                 }}
               >
-                {matchLabel}
-              </Text>
+                <Input
+                  value={replaceText()}
+                  placeholder={t("editor.replacePlaceholder")}
+                  submitBehavior="submit"
+                  onChange={({ value }) => replaceText.set(value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      closeFind();
+                    } else if (e.key === "Enter" && findQuery().length > 0) {
+                      editorRef?.replace(replaceText());
+                    }
+                  }}
+                  onSubmit={() => {
+                    if (findQuery().length > 0) {
+                      editorRef?.replace(replaceText());
+                    }
+                  }}
+                  style={{
+                    width: 156,
+                    height: 24,
+                    fontSize: 12,
+                    color: studioTokens().text.primary,
+                    backgroundColor: studioTokens().surface.dim,
+                    borderRadius: 5,
+                    paddingLeft: 7,
+                    paddingRight: 7,
+                  }}
+                />
+                <IconButton
+                  icon={Replace}
+                  label={t("editor.replace")}
+                  onPress={() => {
+                    if (findQuery().length > 0) {
+                      editorRef?.replace(replaceText());
+                    }
+                  }}
+                />
+                <IconButton
+                  icon={ReplaceAll}
+                  label={t("editor.replaceAll")}
+                  onPress={() => {
+                    if (findQuery().length > 0) {
+                      void editorRef?.replaceAll(replaceText());
+                    }
+                  }}
+                />
+              </View>
             ) : null}
-            <StudioButton
-              label="Aa"
-              variant="chip"
-              size="xs"
-              selected={findCase()}
-              onPress={() => findCase.set(!findCase())}
-            />
-            <IconButton
-              icon={ChevronUp}
-              label="Previous match"
-              onPress={() => editorRef?.run("findPrevious")}
-            />
-            <IconButton
-              icon={ChevronDown}
-              label="Next match"
-              onPress={() => editorRef?.run("findNext")}
-            />
-            <IconButton icon={X} label="Close" onPress={closeFind} />
           </View>
         );
       }}
