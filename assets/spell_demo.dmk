@@ -1,4 +1,5 @@
 // Kiseki Goal 03 full-DSL showcase spell card (.dmk)
+// @world arena_demo.world
 // Preview with: cargo run -p kiseki-wgpu -- assets/spell_demo.dmk
 
 shot orbital_petal {

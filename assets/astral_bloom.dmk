@@ -1,0 +1,276 @@
+// Kiseki Showcase Spell Card: "Astral Bloom — Celestial Cathedral"
+// Designed for 3D orbiting preview & deterministic time-scrubbing showcase.
+//
+// Run live preview:
+//   cargo run -p kiseki-wgpu --release -- assets/astral_bloom.dmk
+//
+// Controls in kiseki-wgpu:
+//   Space       : Pause / resume clock
+//   Left / Right: Scrub time backward / forward (deterministic time-reversibility)
+//   R           : Hot-reload .dmk -> .kir live
+
+// -----------------------------------------------------------------------------
+// 1. Shot Templates (all 4 analytical trajectories + multi-primitive SDFs)
+// -----------------------------------------------------------------------------
+
+// Act I: Counter-rotating astrolabe core rings (cyan & magenta orbital arcs)
+shot astrolabe_cyan {
+    trajectory: arc(0.0, 1.5, 0.0; 2.8; 0.0; 135.0; 0.55)
+    sdf: sphere(0.22)
+    lifetime: 5.5
+    color: 0.12, 0.88, 1.0, 1.0
+    emissive: 2.3
+    atlas: 1
+}
+
+shot astrolabe_magenta {
+    trajectory: arc(0.0, 1.5, 0.0; 3.6; 15.0; -115.0; -0.35)
+    sdf: sphere(0.24)
+    lifetime: 5.5
+    color: 1.0, 0.16, 0.48, 1.0
+    emissive: 2.4
+    atlas: 2
+}
+
+// Act I: 3D Lotus Bloom petals baked as smooth Hermite splines
+shot lotus_petal_cyan {
+    trajectory: spline((0.0, 1.2, 0.0), (2.2, 3.6, 1.2), (5.8, 4.4, -1.0), (9.6, 1.8, 0.6), (12.8, -0.4, 0.0); 4.2)
+    sdf: smooth_union(sphere(0.20), capsule(0, 0, 0; 0, 0.42, 0; 0.12), 0.10)
+    lifetime: 4.2
+    color: 0.18, 0.94, 1.0, 1.0
+    emissive: 2.2
+    atlas: 1
+}
+
+shot lotus_petal_rose {
+    trajectory: spline((0.0, 1.2, 0.0), (2.4, 3.2, -1.2), (6.0, 4.0, 1.0), (9.8, 1.4, -0.6), (13.0, -0.6, 0.0); 4.2)
+    sdf: smooth_union(sphere(0.20), capsule(0, 0, 0; 0, 0.42, 0; 0.12), 0.10)
+    lifetime: 4.2
+    color: 1.0, 0.22, 0.55, 1.0
+    emissive: 2.3
+    atlas: 2
+}
+
+// Act II: Rising Double-Helix Spire (golden & violet ascending orbital ribbons)
+shot helix_gold {
+    trajectory: arc(0.0, -1.8, 0.0; 1.85; 0.0; 210.0; 2.45)
+    sdf: sphere(0.16)
+    lifetime: 3.8
+    color: 1.0, 0.84, 0.22, 1.0
+    emissive: 2.5
+    atlas: 3
+}
+
+shot helix_violet {
+    trajectory: arc(0.0, -1.8, 0.0; 1.85; 180.0; 210.0; 2.45)
+    sdf: sphere(0.16)
+    lifetime: 3.8
+    color: 0.65, 0.24, 1.0, 1.0
+    emissive: 2.3
+    atlas: 4
+}
+
+// Act II: Curved Scythe Blades (radial launch + lateral curving acceleration)
+shot scythe_blade_cw {
+    trajectory: accel(0.0, 1.6, 0.0; 4.6, 0.9, 0.0; -0.4, -0.5, 2.2)
+    sdf: smooth_union(sphere(0.18), capsule(0, 0, 0; 0.35, 0, 0; 0.10), 0.08)
+    lifetime: 3.4
+    color: 1.0, 0.32, 0.62, 1.0
+    emissive: 2.2
+    atlas: 2
+}
+
+shot scythe_blade_ccw {
+    trajectory: accel(0.0, 1.6, 0.0; 4.6, 0.9, 0.0; -0.4, -0.5, -2.2)
+    sdf: smooth_union(sphere(0.18), capsule(0, 0, 0; 0.35, 0, 0; 0.10), 0.08)
+    lifetime: 3.4
+    color: 0.16, 1.0, 0.74, 1.0
+    emissive: 2.1
+    atlas: 1
+}
+
+// Act III: Galactic Vortex Arms (fine stardust + bright nebular cores)
+shot galaxy_mint {
+    trajectory: accel(0.0, 1.4, 0.0; 3.2, 0.35, 1.4; 0.25, -0.18, -0.55)
+    sdf: sphere(0.13)
+    lifetime: 3.6
+    color: 0.20, 1.0, 0.76, 1.0
+    emissive: 2.1
+    atlas: 1
+}
+
+shot galaxy_indigo {
+    trajectory: accel(0.0, 1.4, 0.0; 3.0, -0.25, -1.4; 0.25, 0.22, 0.55)
+    sdf: sphere(0.13)
+    lifetime: 3.6
+    color: 0.55, 0.30, 1.0, 1.0
+    emissive: 2.2
+    atlas: 4
+}
+
+shot galaxy_starlight {
+    trajectory: linear(0.0, 1.5, 0.0; 4.2, 0.15, 0.0)
+    sdf: sphere(0.11)
+    lifetime: 3.2
+    color: 0.96, 0.98, 1.0, 1.0
+    emissive: 2.8
+    atlas: 3
+}
+
+// Act III: Celestial Fountain Canopy (parabolic firework arcs)
+shot canopy_gold {
+    trajectory: accel(0.0, 3.2, 0.0; 3.8, 5.2, 0.0; 0.0, -3.9, 0.0)
+    sdf: sphere(0.22)
+    lifetime: 3.6
+    color: 1.0, 0.86, 0.28, 1.0
+    emissive: 2.6
+    atlas: 3
+}
+
+shot canopy_crimson {
+    trajectory: accel(0.0, 3.2, 0.0; 4.6, 4.4, 0.0; 0.0, -3.7, 0.0)
+    sdf: sphere(0.19)
+    lifetime: 3.6
+    color: 1.0, 0.18, 0.42, 1.0
+    emissive: 2.4
+    atlas: 2
+}
+
+// Act IV: Supernova Finale — 3D Multi-Tier Crown + Butterfly Spline Wings
+shot crown_upper_rose {
+    trajectory: accel(0.0, 2.2, 0.0; 5.4, 2.8, 0.0; 0.0, -1.1, 0.0)
+    sdf: sphere(0.28)
+    lifetime: 3.0
+    color: 1.0, 0.20, 0.52, 1.0
+    emissive: 2.6
+    atlas: 2
+}
+
+shot crown_equator_white {
+    trajectory: linear(0.0, 1.8, 0.0; 6.4, 0.0, 0.0)
+    sdf: warp(sphere(0.24), bound: 1.25)
+    lifetime: 2.8
+    color: 0.94, 0.98, 1.0, 1.0
+    emissive: 3.0
+    atlas: 3
+}
+
+shot crown_lower_violet {
+    trajectory: accel(0.0, 1.2, 0.0; 5.2, -1.6, 0.0; 0.0, 0.8, 0.0)
+    sdf: sphere(0.26)
+    lifetime: 3.0
+    color: 0.58, 0.22, 1.0, 1.0
+    emissive: 2.5
+    atlas: 4
+}
+
+shot butterfly_wing {
+    trajectory: spline((0.0, 1.8, 0.0), (2.6, 4.6, 1.6), (6.2, 2.2, 2.4), (9.8, 4.8, 0.8), (12.6, 1.5, 0.0); 2.8)
+    sdf: smooth_union(sphere(0.18), capsule(0, 0, 0; 0, 0.36, 0; 0.11), 0.09)
+    lifetime: 2.8
+    color: 0.24, 0.92, 1.0, 1.0
+    emissive: 2.5
+    atlas: 1
+}
+
+// -----------------------------------------------------------------------------
+// 2. Reusable Emitters (ring, fan, spiral patterns)
+// -----------------------------------------------------------------------------
+
+emitter astrolabe_core {
+    repeat 28 ring(radius: 0.4, phase: 0.0, group: 1, mask: 2) {
+        emit(astrolabe_cyan)
+    }
+    repeat 28 ring(radius: 0.6, phase: 6.4, group: 1, mask: 2) {
+        emit(astrolabe_magenta)
+    }
+}
+
+emitter lotus_bloom {
+    repeat 24 ring(radius: 0.8, phase: 0.0, group: 1, mask: 2) {
+        alt(lotus_petal_cyan, lotus_petal_rose)
+    }
+}
+
+emitter double_helix_tower {
+    repeat 96 spiral(turns: 3.5, radius_start: 0.2, radius_end: 0.7, dt: 0.022, phase: 0.0, group: 1, mask: 2) {
+        alt(helix_gold, helix_violet)
+    }
+}
+
+emitter scythe_cross {
+    repeat 9 fan(spread: 72.0, radius: 1.0, phase: -36.0, group: 1, mask: 2) {
+        emit(scythe_blade_cw)
+    }
+    repeat 9 fan(spread: 72.0, radius: 1.0, phase: 144.0, group: 1, mask: 2) {
+        emit(scythe_blade_cw)
+    }
+    repeat 9 fan(spread: 72.0, radius: 1.0, phase: 54.0, group: 1, mask: 2) {
+        emit(scythe_blade_ccw)
+    }
+    repeat 9 fan(spread: 72.0, radius: 1.0, phase: 234.0, group: 1, mask: 2) {
+        emit(scythe_blade_ccw)
+    }
+}
+
+emitter galactic_vortex {
+    repeat 144 spiral(turns: 4.5, radius_start: 0.4, radius_end: 2.8, dt: 0.016, phase: 0.0, group: 1, mask: 2) {
+        alt(galaxy_mint, galaxy_starlight, galaxy_indigo)
+    }
+    repeat 144 spiral(turns: 4.5, radius_start: 0.4, radius_end: 2.8, dt: 0.016, phase: 180.0, group: 1, mask: 2) {
+        alt(galaxy_indigo, galaxy_starlight, galaxy_mint)
+    }
+}
+
+emitter celestial_fountain {
+    repeat 32 ring(radius: 0.9, phase: 0.0, group: 1, mask: 2) {
+        alt(canopy_gold, canopy_crimson)
+    }
+}
+
+emitter supernova_crown {
+    repeat 32 ring(radius: 1.0, phase: 0.0, group: 1, mask: 2) {
+        emit(crown_upper_rose)
+    }
+    repeat 40 ring(radius: 1.2, phase: 4.5, group: 1, mask: 2) {
+        emit(crown_equator_white)
+    }
+    repeat 32 ring(radius: 1.0, phase: 9.0, group: 1, mask: 2) {
+        emit(crown_lower_violet)
+    }
+}
+
+emitter butterfly_kaleidoscope {
+    repeat 20 ring(radius: 0.7, phase: 0.0, group: 1, mask: 2) {
+        emit(butterfly_wing)
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 3. Spell Card Timeline (choreographed for 7.5s continuous loop)
+// -----------------------------------------------------------------------------
+
+spell astral_bloom_overture {
+    duration: 7.5
+
+    phase act1_astrolabe_ignition {
+        emit astrolabe_core(at: 0.0, repeat: 3, every: 2.0, phase_step: 15.0)
+        emit supernova_crown(at: 0.0, repeat: 1, every: 1.0, phase_step: 0.0)
+        emit lotus_bloom(at: 0.15, repeat: 4, every: 0.48, phase_step: 11.25)
+    }
+
+    phase act2_helix_and_scythes {
+        emit double_helix_tower(at: 1.1, repeat: 2, every: 1.9, phase_step: 90.0)
+        emit scythe_cross(at: 1.5, repeat: 4, every: 0.65, phase_step: 22.5)
+    }
+
+    phase act3_galactic_vortex {
+        emit galactic_vortex(at: 2.6, repeat: 2, every: 1.5, phase_step: 45.0)
+        emit celestial_fountain(at: 3.1, repeat: 4, every: 0.65, phase_step: 18.0)
+    }
+
+    phase act4_supernova_finale {
+        emit butterfly_kaleidoscope(at: 4.5, repeat: 3, every: 0.65, phase_step: 18.0)
+        emit supernova_crown(at: 4.8, repeat: 3, every: 0.75, phase_step: 15.0)
+    }
+}
