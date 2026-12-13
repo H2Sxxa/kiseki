@@ -41,9 +41,9 @@ Work through one phase at a time in order unless directed otherwise. Check off a
 - [x] **Exit Gate**: `.kir` round-trip test passes; incompatible major schema versions are rejected atomically.
 
 ## Phase 5: `kiseki-dsl` Minimal Compiler
-- [ ] Verify `crates/kiseki-dsl` depends only on `kiseki-ir`.
-- [ ] Implement minimal `.dmk` parser, static Lipschitz validation, isomorphic `Repeat` branch folding, and `.kir` emitter.
-- [ ] **Exit Gate**: Compiling an alternating `Repeat` ring folds into `<= 2` shared curve templates; unprovable Lipschitz expressions fail at compile time.
+- [x] Verify `crates/kiseki-dsl` depends only on `kiseki-ir`.
+- [x] Implement minimal `.dmk` parser, static Lipschitz validation, isomorphic `Repeat` branch folding, and `.kir` emitter.
+- [x] **Exit Gate**: Compiling an alternating `Repeat` ring folds into `<= 2` shared curve templates; unprovable Lipschitz expressions fail at compile time.
 
 ## Phase 6: `kiseki-render` Two-Tier Extraction & Export ABI
 > **Scope Guard**: Complete `kiseki-render` before integrating any host (studio or Minecraft) so host adapters never dictate Render IR.

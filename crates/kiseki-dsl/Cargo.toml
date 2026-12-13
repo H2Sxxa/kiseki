@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 kiseki-ir = { path = "../kiseki-ir" }
+thiserror = "2"

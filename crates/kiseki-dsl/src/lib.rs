@@ -5,5 +5,11 @@
 
 pub mod ast;
 pub mod compiler;
+pub mod error;
 pub mod parser;
 pub mod sdf;
+
+pub use compiler::{ProgramHeader, compile_dmk_to_kir, compile_dmk_to_program, lower_module};
+pub use error::DslError;
+pub use parser::parse_dmk;
+pub use sdf::lower_and_validate_sdf;
