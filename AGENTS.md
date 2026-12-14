@@ -2,7 +2,7 @@
 
 ## 1. Authority & Scope
 - `ARCHITECTURE.md` (v2.2) is the canonical architecture spec; read it before designing or coding.
-- `GOAL.md` is the living milestone index, with detailed checklists in `goals/*.md`. Work on the active goal file, refine items or add nested sub-items (`  - [ ]`) as needed, and check off `- [ ]` -> `- [x]` only after its gate passes.
+- `GOAL.md` is the living milestone index. Completed checklists are archived under `docs/archived/`; active checklists live in `goals/*.md`. Work on the active goal file, refine items or add nested sub-items (`  - [ ]`) as needed, and check off `- [ ]` -> `- [x]` only after its gate passes.
 - Direct user instructions override both files. Do not implement logic outside the active phase or an explicit task.
 
 ## 2. Workspace Boundaries
