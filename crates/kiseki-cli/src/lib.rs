@@ -35,6 +35,10 @@ pub enum CliError {
     /// `.kir` header or bytecode validation failed.
     #[error("IR bytecode error: {0}")]
     Ir(#[from] IrError),
+
+    /// MCP stdio server failed.
+    #[error("MCP server error: {0}")]
+    Mcp(#[from] kiseki_mcp::McpError),
 }
 
 impl From<DslError> for CliError {
@@ -216,6 +220,10 @@ pub fn run_cli(args: &[String]) -> Result<String, CliError> {
                 .ok_or_else(|| CliError::Usage("inspect requires <input.kir>".to_string()))?;
             inspect_file(Path::new(input))
         }
+        "mcp" => {
+            kiseki_mcp::run_stdio_server()?;
+            Ok(String::new())
+        }
         "-h" | "--help" | "help" => Ok(usage_text().to_string()),
         other => Err(CliError::Usage(format!(
             "unknown command '{other}'\n{}",
@@ -225,5 +233,5 @@ pub fn run_cli(args: &[String]) -> Result<String, CliError> {
 }
 
 fn usage_text() -> &'static str {
-    "Usage:\n  kiseki compile <input.dmk> [-o <output.kir>]\n  kiseki check <input.dmk>\n  kiseki inspect <input.kir>"
+    "Usage:\n  kiseki compile <input.dmk> [-o <output.kir>]\n  kiseki check <input.dmk>\n  kiseki inspect <input.kir>\n  kiseki mcp"
 }

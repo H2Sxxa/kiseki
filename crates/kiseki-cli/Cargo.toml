@@ -15,4 +15,5 @@ path = "src/main.rs"
 [dependencies]
 kiseki-dsl = { path = "../kiseki-dsl" }
 kiseki-ir = { path = "../kiseki-ir" }
+kiseki-mcp = { path = "../kiseki-mcp" }
 thiserror = "2"

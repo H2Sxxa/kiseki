@@ -1,0 +1,37 @@
+{
+  "prompts": [
+    {
+      "name": "author_spell_card",
+      "description": "Guided workflow for authoring a decoupled, verified 3D .dmk spell card.",
+      "arguments": [
+        {
+          "name": "concept",
+          "description": "Short description of the spell card theme or danmaku mechanics.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "author_world_arena",
+      "description": "Guided workflow for authoring a .world arena with entities, tags, and terrain.",
+      "arguments": [
+        {
+          "name": "concept",
+          "description": "Short description of the arena layout and moving entities.",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "author_custom_shader",
+      "description": "Guided workflow for authoring a custom .wgsl billboard shader with // @atlas bindings.",
+      "arguments": [
+        {
+          "name": "concept",
+          "description": "Short description of the visual effect or custom bullet shapes.",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

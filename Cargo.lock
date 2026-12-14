@@ -515,6 +515,7 @@ version = "0.1.0"
 dependencies = [
  "kiseki-dsl",
  "kiseki-ir",
+ "kiseki-mcp",
  "thiserror",
 ]
 
@@ -551,6 +552,21 @@ dependencies = [
  "kiseki-ir",
  "kiseki-world",
  "tokio",
+ "tower-lsp",
+]
+
+[[package]]
+name = "kiseki-mcp"
+version = "0.1.0"
+dependencies = [
+ "kiseki-core",
+ "kiseki-dsl",
+ "kiseki-ir",
+ "kiseki-lsp",
+ "kiseki-world",
+ "serde",
+ "serde_json",
+ "thiserror",
  "tower-lsp",
 ]
 

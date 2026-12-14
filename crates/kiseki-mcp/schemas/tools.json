@@ -1,0 +1,163 @@
+{
+  "tools": [
+    {
+      "name": "get_guide",
+      "description": "Retrieve authoritative Kiseki authoring guides for spells (.dmk), danmaku shapes/patterns, worlds (.world), rendering/WGSL shaders, or end-to-end workflow.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "enum": ["spells", "danmaku", "worlds", "rendering", "workflow"],
+            "description": "Guide topic to fetch."
+          }
+        },
+        "required": ["topic"]
+      }
+    },
+    {
+      "name": "validate_dmk",
+      "description": "Validate .dmk spell card source code using the real kiseki-lsp / kiseki-dsl compiler and return line-accurate diagnostics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Full .dmk source text."
+          }
+        },
+        "required": ["source"]
+      }
+    },
+    {
+      "name": "validate_world",
+      "description": "Validate .world scenario source code using the real kiseki-lsp / kiseki-world parser and return line-accurate diagnostics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Full .world source text."
+          }
+        },
+        "required": ["source"]
+      }
+    },
+    {
+      "name": "inspect_spell",
+      "description": "Compile a .dmk spell (with optional .world), run deterministic headless simulation + triggers, and report spawn counts, Lipschitz bound, split units, and active unit counts/bounds at sampled timestamps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dmk_source": {
+            "type": "string",
+            "description": "Full .dmk source text."
+          },
+          "world_source": {
+            "type": "string",
+            "description": "Optional paired .world source text."
+          },
+          "sample_times": {
+            "type": "array",
+            "items": { "type": "number" },
+            "description": "Optional list of timestamps in seconds to sample (defaults to 5 evenly spaced points)."
+          }
+        },
+        "required": ["dmk_source"]
+      }
+    },
+    {
+      "name": "list_workspace_assets",
+      "description": "List .dmk spells, .world scenarios, and .wgsl shaders in the Kiseki workspace.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "description": "Optional path to workspace or assets directory (auto-detects ./assets by default)."
+          }
+        }
+      }
+    },
+    {
+      "name": "studio_status",
+      "description": "Query the live running Kiseki Studio instance for active files, simulation clock, render style, telemetry, and diagnostics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "studio_open_scene",
+      "description": "Open a spell (.dmk), world (.world), or custom shader (.wgsl) in the live running Kiseki Studio by file name or relative path.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dmk": {
+            "type": "string",
+            "description": "Spell file name or relative path (e.g. 'touhou_phantasm.dmk')."
+          },
+          "world": {
+            "type": "string",
+            "description": "World file name/path, or 'auto' / 'empty' to reset/clear override."
+          },
+          "shader": {
+            "type": "string",
+            "description": "Shader file name/path, or 'builtin' to restore default shader."
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "Rescan workspace files from disk before selecting."
+          }
+        }
+      }
+    },
+    {
+      "name": "studio_control",
+      "description": "Control playback, simulation time, 3D/2D render style, camera preset, and viewport overlays in the live running Kiseki Studio.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simTime": {
+            "type": "number",
+            "description": "Scrub simulation clock to timestamp in seconds."
+          },
+          "playing": {
+            "type": "boolean",
+            "description": "Play or pause simulation."
+          },
+          "playbackSpeed": {
+            "type": "number",
+            "description": "Playback multiplier (0.1..=4.0)."
+          },
+          "renderStyle": {
+            "type": "string",
+            "enum": ["3d", "2d"],
+            "description": "Switch between 3D instanced meshes and 2D SDF billboards."
+          },
+          "cameraPreset": {
+            "type": "string",
+            "enum": ["persp", "top", "side"],
+            "description": "Apply camera preset."
+          },
+          "autoOrbit": {
+            "type": "boolean",
+            "description": "Toggle camera auto-orbit."
+          },
+          "showGrid": {
+            "type": "boolean",
+            "description": "Toggle ground grid."
+          },
+          "showTarget": {
+            "type": "boolean",
+            "description": "Toggle world entity gizmos."
+          },
+          "showTerrain": {
+            "type": "boolean",
+            "description": "Toggle SDF terrain barriers."
+          }
+        }
+      }
+    }
+  ]
+}

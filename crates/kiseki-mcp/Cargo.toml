@@ -1,0 +1,24 @@
+[package]
+name = "kiseki-mcp"
+description = "Model Context Protocol (MCP) server for kiseki spell, world, shader authoring and Studio live control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kiseki-mcp"
+path = "src/main.rs"
+
+[dependencies]
+kiseki-core = { path = "../kiseki-core" }
+kiseki-dsl = { path = "../kiseki-dsl" }
+kiseki-ir = { path = "../kiseki-ir" }
+kiseki-lsp = { path = "../kiseki-lsp" }
+kiseki-world = { path = "../kiseki-world" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tower-lsp = "0.20"
