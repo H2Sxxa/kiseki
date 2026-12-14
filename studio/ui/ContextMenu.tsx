@@ -1,4 +1,5 @@
 import {
+  createMotion,
   signal,
   Text,
   View,
@@ -8,6 +9,7 @@ import {
   type ViewStyle,
 } from "nsh";
 import { Icon } from "nsh-icon";
+import { M3_MOTION, M3_SPRING, M3_TRANSITION } from "./motion";
 import { iconClass, STUDIO_RADIUS, studioTokens } from "./theme";
 
 interface ActiveContextMenu {
@@ -68,6 +70,46 @@ export function StudioContextMenu(props: StudioContextMenuProps) {
   );
 }
 
+function ContextMenuCard(props: {
+  left: number;
+  top: number;
+  minWidth: number;
+  content: JSX.Element;
+}) {
+  const tk = studioTokens();
+  const motion = createMotion({
+    enter: M3_MOTION.menuEnter,
+    spring: M3_SPRING.fastSpatial,
+  });
+
+  return (
+    <View
+      onPressDown={() => {
+        _insideMenuPress = true;
+        queueMicrotask(() => {
+          _insideMenuPress = false;
+        });
+      }}
+      class="shadow-xl"
+      style={{
+        position: "absolute",
+        left: props.left,
+        top: props.top,
+        minWidth: props.minWidth,
+        backgroundColor: tk.surface.high,
+        borderWidth: 1,
+        borderColor: tk.surface.highest,
+        borderRadius: STUDIO_RADIUS.md,
+        padding: 4,
+        gap: 1,
+        ...motion.style,
+      }}
+    >
+      {props.content}
+    </View>
+  );
+}
+
 /** Root overlay host mounted once in `App.tsx` to render the active `StudioContextMenu`. */
 export function StudioContextMenuHost() {
   return (
@@ -75,7 +117,6 @@ export function StudioContextMenuHost() {
       {() => {
         const menu = _activeMenu();
         if (!menu) return null;
-        const tk = studioTokens();
         const win = windowSize();
         const estWidth = Math.max(menu.minWidth, 196);
         const estHeight = 240;
@@ -97,29 +138,12 @@ export function StudioContextMenuHost() {
               left: 0,
             }}
           >
-            <View
-              onPressDown={() => {
-                _insideMenuPress = true;
-                queueMicrotask(() => {
-                  _insideMenuPress = false;
-                });
-              }}
-              class="shadow-xl"
-              style={{
-                position: "absolute",
-                left,
-                top,
-                minWidth: menu.minWidth,
-                backgroundColor: tk.surface.high,
-                borderWidth: 1,
-                borderColor: tk.surface.highest,
-                borderRadius: STUDIO_RADIUS.md,
-                padding: 4,
-                gap: 1,
-              }}
-            >
-              {menu.content}
-            </View>
+            <ContextMenuCard
+              left={left}
+              top={top}
+              minWidth={menu.minWidth}
+              content={menu.content}
+            />
           </View>
         );
       }}
@@ -148,8 +172,8 @@ export function StudioMenuItem(props: StudioMenuItemProps) {
         props.disabled
           ? "opacity-40"
           : props.destructive
-            ? "hover:bg-red-500/15"
-            : "hover:bg-white/10"
+            ? "hover:bg-red-500/15 active:scale-95"
+            : "hover:bg-white/10 active:scale-95"
       }
       style={{
         height: 28,
@@ -159,6 +183,7 @@ export function StudioMenuItem(props: StudioMenuItemProps) {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
+        ...M3_TRANSITION.button,
       }}
     >
       {props.icon ? (

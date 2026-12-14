@@ -1,14 +1,19 @@
-import { Text, View } from "nsh";
+import { createMotion, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import { Activity } from "nsh-icon-lucide";
 import { activeExecLines, activeUnitCount } from "../store/studioStore";
-import { iconClass, studioTokens, Surface } from "../ui";
+import { iconClass, M3_MOTION, M3_SPRING, studioTokens, Surface } from "../ui";
 
 /** Compact floating widget displaying active `.dmk` / `.world` lines without overlapping text. */
 export function ExecutionWidget() {
+  const widgetMotion = createMotion({
+    enter: M3_MOTION.widgetEnter,
+    spring: M3_SPRING.defaultSpatial,
+  });
+
   return (
-    <Surface variant="float" style={{ padding: 9, gap: 5 }}>
+    <Surface variant="float" style={{ padding: 9, gap: 5, ...widgetMotion.style }}>
       <View
         style={{
           flexDirection: "row",

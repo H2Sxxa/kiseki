@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { createMotion, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   ChevronDown,
@@ -22,6 +22,8 @@ import {
 } from "../store/studioStore";
 import {
   IconButton,
+  M3_MOTION,
+  M3_SPRING,
   STUDIO_RADIUS,
   studioTokens,
   StudioButton,
@@ -39,6 +41,10 @@ const SPEED_STEPS = [0.25, 0.5, 1.0, 2.0];
 /** Center-bottom floating deterministic `f64` timeline transport & ReplayLog event jumper. */
 export function TimelineDock(props: TimelineDockProps) {
   const isCompact = () => props.compact?.() ?? false;
+  const dockMotion = createMotion({
+    enter: M3_MOTION.dockEnter,
+    spring: M3_SPRING.defaultSpatial,
+  });
   const cycleSpeed = () => {
     const cur = playbackSpeed();
     const idx = SPEED_STEPS.findIndex((s) => Math.abs(s - cur) < 0.05);
@@ -60,6 +66,7 @@ export function TimelineDock(props: TimelineDockProps) {
         paddingLeft: 12,
         paddingRight: 12,
         gap: 8,
+        ...dockMotion.style,
       }}
     >
       <View

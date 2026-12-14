@@ -1,6 +1,7 @@
 import { Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
+import { M3_TRANSITION } from "./motion";
 import { iconClass, STUDIO_RADIUS, studioTokens } from "./theme";
 
 export type ButtonVariant = "primary" | "tonal" | "ghost" | "chip";
@@ -24,7 +25,18 @@ export function StudioButton(props: StudioButtonProps) {
   const height = size === "xs" ? 22 : size === "sm" ? 28 : 32;
   const padX = size === "xs" ? 8 : size === "sm" ? 10 : 12;
   const fontSize = size === "xs" ? 10.5 : size === "sm" ? 12 : 12.5;
-  const radius = size === "xs" ? STUDIO_RADIUS.sm : STUDIO_RADIUS.md;
+  const restingRadius =
+    variant === "primary" || variant === "tonal"
+      ? STUDIO_RADIUS.pill
+      : size === "xs"
+        ? STUDIO_RADIUS.sm
+        : STUDIO_RADIUS.md;
+  const radius = () =>
+    props.selected
+      ? size === "xs"
+        ? STUDIO_RADIUS.md
+        : STUDIO_RADIUS.lg
+      : restingRadius;
 
   const bgColor = () => {
     const tk = studioTokens();
@@ -78,16 +90,18 @@ export function StudioButton(props: StudioButtonProps) {
       selected={props.selected}
       disabled={props.disabled}
       onPress={props.onPress}
+      class={props.disabled ? "opacity-45" : "active:scale-95"}
       style={{
         height,
         paddingLeft: padX,
         paddingRight: padX,
-        borderRadius: radius,
+        borderRadius: radius(),
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
         gap: 6,
         backgroundColor: bgColor(),
+        ...M3_TRANSITION.button,
       }}
     >
       {props.icon ? (

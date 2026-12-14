@@ -27,3 +27,9 @@ export { WorkspaceSplit } from "./WorkspaceSplit";
 export type { WorkspacePaneConfig, WorkspaceSplitProps } from "./WorkspaceSplit";
 export { iconClass, STUDIO_RADIUS, studioTokens } from "./theme";
 export type { IconRole, StudioPalette } from "./theme";
+export {
+  M3_LAYOUT_SPRING,
+  M3_MOTION,
+  M3_SPRING,
+  M3_TRANSITION,
+} from "./motion";

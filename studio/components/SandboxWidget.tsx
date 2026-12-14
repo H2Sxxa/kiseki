@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { createMotion, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import { Globe } from "nsh-icon-lucide";
@@ -13,12 +13,24 @@ import {
   worldBindingSource,
   worldEntities,
 } from "../store/studioStore";
-import { iconClass, StudioButton, studioTokens, Surface } from "../ui";
+import {
+  iconClass,
+  M3_MOTION,
+  M3_SPRING,
+  StudioButton,
+  studioTokens,
+  Surface,
+} from "../ui";
 
 /** Compact floating widget inspecting the active programmable `.world` scenario & SDF telemetry. */
 export function SandboxWidget() {
+  const widgetMotion = createMotion({
+    enter: M3_MOTION.widgetEnter,
+    spring: M3_SPRING.defaultSpatial,
+  });
+
   return (
-    <Surface variant="float" style={{ padding: 9, gap: 6 }}>
+    <Surface variant="float" style={{ padding: 9, gap: 6, ...widgetMotion.style }}>
       <View
         style={{
           flexDirection: "row",

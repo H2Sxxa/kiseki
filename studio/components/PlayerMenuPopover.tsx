@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { createMotion, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
@@ -24,6 +24,9 @@ import {
 } from "../store/studioStore";
 import {
   iconClass,
+  M3_MOTION,
+  M3_SPRING,
+  M3_TRANSITION,
   STUDIO_RADIUS,
   studioTokens,
   StudioButton,
@@ -62,18 +65,21 @@ export function PlayerMenuPopover() {
         style={{
           width: 32,
           height: 32,
-          borderRadius: STUDIO_RADIUS.md,
+          borderRadius: open() ? STUDIO_RADIUS.pill : STUDIO_RADIUS.md,
           alignItems: "center",
           justifyContent: "center",
+          ...M3_TRANSITION.button,
         }}
       >
         <View
           onPress={toggleMenu}
+          class="active:scale-90"
           style={{
             width: 32,
             height: 32,
             alignItems: "center",
             justifyContent: "center",
+            ...M3_TRANSITION.button,
           }}
         >
           <Icon
@@ -92,6 +98,10 @@ export function PlayerMenuPopover() {
         const tk = studioTokens();
 
         if (view() === "replay") {
+          const replayMotion = createMotion({
+            enter: M3_MOTION.menuEnter,
+            spring: M3_SPRING.fastSpatial,
+          });
           return (
             <Surface
               variant="panel"
@@ -100,6 +110,7 @@ export function PlayerMenuPopover() {
                 padding: 14,
                 gap: 10,
                 borderRadius: STUDIO_RADIUS.lg,
+                ...replayMotion.style,
               }}
             >
               {/* ReplayLog Header */}
@@ -262,6 +273,10 @@ export function PlayerMenuPopover() {
           );
         }
 
+        const menuMotion = createMotion({
+          enter: M3_MOTION.menuEnter,
+          spring: M3_SPRING.fastSpatial,
+        });
         return (
           <Surface
             variant="panel"
@@ -270,6 +285,7 @@ export function PlayerMenuPopover() {
               padding: 14,
               gap: 12,
               borderRadius: STUDIO_RADIUS.lg,
+              ...menuMotion.style,
             }}
           >
             <Text

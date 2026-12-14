@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "nsh-icon";
+import { M3_TRANSITION } from "./motion";
 import { iconClass, studioTokens } from "./theme";
 
 export type IconButtonVariant =
@@ -52,30 +53,43 @@ export function IconButton(props: IconButtonProps) {
     return iconClass("secondary");
   };
 
+  const radius = () => {
+    if (variant === "primary") return props.selected ? 9 : 14;
+    if (variant === "rail" || variant === "railToggle") {
+      return props.selected ? 11 : 8;
+    }
+    return props.selected ? 10 : dims.radius;
+  };
+
   return (
     <BaseButton
       selected={variant === "railToggle" ? false : props.selected}
       accessibilityLabel={props.label}
       onPress={props.onPress}
+      class="active:scale-90"
       style={{
         width: dims.width,
         height: dims.height,
-        borderRadius: dims.radius,
+        borderRadius: radius(),
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: bgColor(),
+        ...M3_TRANSITION.button,
       }}
     >
-      {variant === "railToggle" && props.selected ? (
+      {variant === "railToggle" ? (
         <View
           style={{
             position: "absolute",
             left: 2,
             top: 8,
             bottom: 8,
-            width: 2,
-            borderRadius: 1,
+            width: 2.5,
+            borderRadius: 2,
             backgroundColor: studioTokens().accent.primary,
+            opacity: props.selected ? 1 : 0,
+            transform: [{ scaleY: props.selected ? 1 : 0.25 }],
+            ...M3_TRANSITION.button,
           }}
         />
       ) : null}

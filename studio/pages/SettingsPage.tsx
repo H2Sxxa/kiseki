@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { createMotion, effect, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
@@ -13,6 +13,9 @@ import {
 import { navigateTo } from "../store/studioStore";
 import {
   iconClass,
+  M3_MOTION,
+  M3_SPRING,
+  M3_TRANSITION,
   STUDIO_RADIUS,
   StudioButton,
   studioTokens,
@@ -29,6 +32,22 @@ type SettingsSection = "general" | "editor" | "widgets" | "mcp" | "kernel";
 /** Two-column Studio Settings page with Theme, Viewport, Editor, Widgets, MCP Server & Kernel diagnostics. */
 export function SettingsPage() {
   const section = signal<SettingsSection>("general");
+  const contentMotion = createMotion({
+    enter: M3_MOTION.sectionEnter,
+    spring: M3_SPRING.defaultSpatial,
+  });
+
+  let initialized = false;
+  effect(() => {
+    section();
+    if (!initialized) {
+      initialized = true;
+      return;
+    }
+    contentMotion.play(M3_MOTION.sectionEnter, {
+      spring: M3_SPRING.defaultSpatial,
+    });
+  });
 
   const sectionItems: {
     id: SettingsSection;
@@ -89,11 +108,13 @@ export function SettingsPage() {
         {sectionItems.map((item) => (
           <View
             onPress={() => section.set(item.id)}
+            class="active:scale-95"
             style={{
               height: 34,
               paddingLeft: 10,
               paddingRight: 10,
-              borderRadius: STUDIO_RADIUS.md,
+              borderRadius:
+                section() === item.id ? STUDIO_RADIUS.pill : STUDIO_RADIUS.md,
               flexDirection: "row",
               alignItems: "center",
               gap: 9,
@@ -101,6 +122,7 @@ export function SettingsPage() {
                 section() === item.id
                   ? studioTokens().accent.primaryContainer
                   : "transparent",
+              ...M3_TRANSITION.button,
             }}
           >
             <Icon
@@ -141,7 +163,14 @@ export function SettingsPage() {
 
       {/* Right Column: Active Category Content */}
       <Scroll style={{ flex: 1, padding: 28 }}>
-        <View style={{ gap: 22, maxWidth: 740, width: "100%" }}>
+        <View
+          style={{
+            gap: 22,
+            maxWidth: 740,
+            width: "100%",
+            ...contentMotion.style,
+          }}
+        >
           {() => {
             switch (section()) {
               case "general":

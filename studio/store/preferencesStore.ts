@@ -1,5 +1,14 @@
-import { batch, colorScheme, computed, locale, setColorScheme, signal } from "nsh";
+import {
+  batch,
+  colorScheme,
+  computed,
+  LayoutAnimation,
+  locale,
+  setColorScheme,
+  signal,
+} from "nsh";
 import { setLocale } from "nsh/i18n";
+import { M3_LAYOUT_SPRING } from "../ui/motion";
 import {
   loadPersistedConfig,
   parseThemePreference,
@@ -150,6 +159,7 @@ export function toggleFileTreePanel() {
 }
 
 export function setFileTreeOpen(open: boolean) {
+  LayoutAnimation.configureNext(M3_LAYOUT_SPRING);
   batch(() => {
     if (open && _fileTreeWidth() > 260) {
       _fileTreeWidth.set(216);
@@ -171,6 +181,7 @@ export function toggleEditorPanel() {
 }
 
 export function setEditorOpen(open: boolean) {
+  LayoutAnimation.configureNext(M3_LAYOUT_SPRING);
   batch(() => {
     if (open) {
       if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);
@@ -189,6 +200,7 @@ export function togglePlayerPanel() {
 }
 
 export function setPlayerOpen(open: boolean) {
+  LayoutAnimation.configureNext(M3_LAYOUT_SPRING);
   batch(() => {
     if (open) {
       if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);

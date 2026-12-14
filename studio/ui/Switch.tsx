@@ -1,5 +1,6 @@
 import { Text, View } from "nsh";
 import { Switch as BaseSwitch } from "nsh/base";
+import { M3_TRANSITION } from "./motion";
 import { STUDIO_RADIUS, studioTokens } from "./theme";
 
 export interface StudioSwitchProps {
@@ -41,24 +42,31 @@ export function StudioSwitch(props: StudioSwitchProps) {
         checked={props.checked}
         accessibilityLabel={props.label}
         onChange={({ checked }) => props.onChange(checked)}
+        class="active:scale-95"
         trackStyle={{
-          width: 36,
-          height: 20,
+          width: 38,
+          height: 22,
           borderRadius: STUDIO_RADIUS.pill,
-          padding: 2,
+          padding: 3,
           justifyContent: "center",
-          alignItems: props.checked ? "flex-end" : "flex-start",
+          alignItems: "flex-start",
           backgroundColor: props.checked
             ? studioTokens().accent.primary
             : studioTokens().surface.highest,
+          ...M3_TRANSITION.color,
         }}
         thumbStyle={{
           width: 16,
           height: 16,
           borderRadius: 8,
+          transform: [
+            { translateX: props.checked ? 16 : 0 },
+            { scale: props.checked ? 1 : 0.78 },
+          ],
           backgroundColor: props.checked
             ? studioTokens().accent.onPrimary
             : studioTokens().text.secondary,
+          ...M3_TRANSITION.button,
         }}
       />
     </View>
