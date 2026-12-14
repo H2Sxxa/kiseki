@@ -392,6 +392,18 @@ impl StudioSession {
             .to_owned()
     }
 
+    /// Returns the absolute project root directory (parent of `assets/` when applicable), POSIX-formatted.
+    pub fn project_root_path(&self) -> String {
+        let abs = fs::canonicalize(&self.workspace_dir).unwrap_or_else(|_| self.workspace_dir.clone());
+        let root = if abs.file_name().and_then(|n| n.to_str()) == Some("assets") {
+            abs.parent().unwrap_or(&abs)
+        } else {
+            &abs
+        };
+        let s = root.to_string_lossy().replace('\\', "/");
+        s.strip_prefix("//?/").unwrap_or(&s).to_owned()
+    }
+
     /// Returns the currently open file in the code editor.
     pub fn current_file(&self) -> &WorkspaceFileEntry {
         &self.files[self.active_file]

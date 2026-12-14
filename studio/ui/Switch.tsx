@@ -17,17 +17,21 @@ export function StudioSwitch(props: StudioSwitchProps) {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: 12,
+        gap: 20,
       }}
     >
-      <View style={{ gap: 2, flexShrink: 1 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text
-          style={{ fontSize: 12.5, color: studioTokens().text.primary }}
+          style={{
+            fontSize: 13,
+            fontWeight: "500",
+            color: studioTokens().text.primary,
+          }}
         >
           {props.label}
         </Text>
         {props.description ? (
-          <Text style={{ fontSize: 11, color: studioTokens().text.muted }}>
+          <Text style={{ fontSize: 11.5, color: studioTokens().text.muted }}>
             {props.description}
           </Text>
         ) : null}

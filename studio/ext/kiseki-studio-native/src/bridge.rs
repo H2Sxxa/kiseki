@@ -1,9 +1,10 @@
 //! Lightweight stdlib-only loopback HTTP/1.1 bridge exposing Kiseki Studio's live
 //! [`StudioSession`] to `kiseki-mcp` (`studio_status`, `studio_open_scene`, `studio_control`).
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::OnceLock;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -12,37 +13,160 @@ use serde_json::{Value, json};
 
 use crate::session::{RenderStyle, SharedSession, StudioSession, WorkspaceFileKind};
 
-const DEFAULT_BRIDGE_ADDR: &str = "127.0.0.1:47321";
+const DEFAULT_BRIDGE_PORT: u16 = 47321;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
+const POLL_SLEEP: Duration = Duration::from_millis(80);
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
-static BRIDGE_STARTED: OnceLock<()> = OnceLock::new();
-
-/// Starts the loopback Studio control bridge thread once per process.
-///
-/// Honors `KISEKI_STUDIO_BRIDGE_ADDR` (defaults to `127.0.0.1:47321`; set to `"off"` to disable).
-pub fn ensure_started(session: SharedSession) {
-    BRIDGE_STARTED.get_or_init(|| {
-        let addr = std::env::var("KISEKI_STUDIO_BRIDGE_ADDR")
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| DEFAULT_BRIDGE_ADDR.to_owned());
-        if addr.eq_ignore_ascii_case("off") {
-            return;
-        }
-        let Ok(listener) = TcpListener::bind(&addr) else {
-            return;
-        };
-        let _ = thread::Builder::new()
-            .name("kiseki-studio-bridge".to_owned())
-            .spawn(move || serve_loop(listener, session));
-    });
+/// Snapshot of the Studio MCP loopback bridge state exposed to Studio Settings UI.
+#[derive(Clone, Debug)]
+pub struct BridgeRuntimeState {
+    pub enabled: bool,
+    pub running: bool,
+    pub port: u16,
+    pub addr: String,
+    pub error: Option<String>,
 }
 
-fn serve_loop(listener: TcpListener, session: SharedSession) {
-    for stream in listener.incoming().flatten() {
-        let _ = handle_connection(stream, &session);
+struct BridgeController {
+    enabled: bool,
+    running: bool,
+    port: u16,
+    error: Option<String>,
+    stop_flag: Option<Arc<AtomicBool>>,
+}
+
+static BRIDGE_CTRL: OnceLock<Mutex<BridgeController>> = OnceLock::new();
+
+fn controller() -> &'static Mutex<BridgeController> {
+    BRIDGE_CTRL.get_or_init(|| {
+        Mutex::new(BridgeController {
+            enabled: false,
+            running: false,
+            port: DEFAULT_BRIDGE_PORT,
+            error: None,
+            stop_flag: None,
+        })
+    })
+}
+
+/// Initializes and starts the loopback Studio control bridge once per process.
+///
+/// Honors `KISEKI_STUDIO_BRIDGE_ADDR` (defaults to `127.0.0.1:47321`; set to `"off"` to start disabled).
+pub fn ensure_started(session: SharedSession) {
+    let raw = std::env::var("KISEKI_STUDIO_BRIDGE_ADDR")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    let (enabled, port) = match raw.as_deref() {
+        Some(v) if v.eq_ignore_ascii_case("off") => (false, DEFAULT_BRIDGE_PORT),
+        Some(v) => {
+            let parsed_port = v
+                .parse::<SocketAddr>()
+                .map(|sa| sa.port())
+                .or_else(|_| v.parse::<u16>())
+                .unwrap_or(DEFAULT_BRIDGE_PORT);
+            (true, parsed_port)
+        }
+        None => (true, DEFAULT_BRIDGE_PORT),
+    };
+    let _ = configure(session, enabled, port);
+}
+
+/// Reconfigures the loopback MCP bridge at runtime (start, stop, or rebind port).
+pub fn configure(session: SharedSession, enabled: bool, port: u16) -> Result<(), String> {
+    if port < 1024 {
+        return Err("port must be between 1024 and 65535".to_owned());
+    }
+    let Ok(mut ctrl) = controller().lock() else {
+        return Err("bridge controller lock poisoned".to_owned());
+    };
+
+    if ctrl.enabled == enabled && ctrl.port == port && (!enabled || ctrl.running) {
+        return Ok(());
+    }
+
+    if let Some(prev_stop) = ctrl.stop_flag.take() {
+        prev_stop.store(true, Ordering::Relaxed);
+    }
+    ctrl.enabled = enabled;
+    ctrl.port = port;
+    ctrl.running = false;
+    ctrl.error = None;
+
+    if !enabled {
+        return Ok(());
+    }
+
+    let addr = format!("127.0.0.1:{port}");
+    let listener = match TcpListener::bind(&addr) {
+        Ok(l) => l,
+        Err(err) => {
+            let msg = format!("failed to bind {addr}: {err}");
+            ctrl.error = Some(msg.clone());
+            return Err(msg);
+        }
+    };
+    if let Err(err) = listener.set_nonblocking(true) {
+        let msg = format!("failed to configure listener: {err}");
+        ctrl.error = Some(msg.clone());
+        return Err(msg);
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop);
+    match thread::Builder::new()
+        .name(format!("kiseki-studio-bridge-{port}"))
+        .spawn(move || serve_loop(listener, session, stop_worker))
+    {
+        Ok(_) => {
+            ctrl.stop_flag = Some(stop);
+            ctrl.running = true;
+            Ok(())
+        }
+        Err(err) => {
+            let msg = format!("failed to spawn bridge thread: {err}");
+            ctrl.error = Some(msg.clone());
+            Err(msg)
+        }
+    }
+}
+
+/// Returns the current runtime state of the Studio MCP bridge.
+pub fn runtime_state() -> BridgeRuntimeState {
+    match controller().lock() {
+        Ok(ctrl) => BridgeRuntimeState {
+            enabled: ctrl.enabled,
+            running: ctrl.running,
+            port: ctrl.port,
+            addr: format!("127.0.0.1:{}", ctrl.port),
+            error: ctrl.error.clone(),
+        },
+        Err(_) => BridgeRuntimeState {
+            enabled: false,
+            running: false,
+            port: DEFAULT_BRIDGE_PORT,
+            addr: format!("127.0.0.1:{DEFAULT_BRIDGE_PORT}"),
+            error: Some("bridge controller lock poisoned".to_owned()),
+        },
+    }
+}
+
+fn serve_loop(listener: TcpListener, session: SharedSession, stop: Arc<AtomicBool>) {
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = handle_connection(stream, &session);
+            }
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(POLL_SLEEP);
+            }
+            Err(_) => {
+                thread::sleep(POLL_SLEEP);
+            }
+        }
     }
 }
 

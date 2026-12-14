@@ -38,6 +38,12 @@ export type RenderStyle = "3d" | "2d";
 
 export interface StudioSnapshot {
   workspaceName: string;
+  projectRoot: string;
+  mcpEnabled: boolean;
+  mcpRunning: boolean;
+  mcpPort: number;
+  mcpAddr: string;
+  mcpError: string;
   files: FileSummary[];
   activeFile: number;
   activeDmk: number;
@@ -74,6 +80,12 @@ export type ThemePreference = "dark" | "light" | "system";
 
 const DEFAULT_SNAPSHOT: StudioSnapshot = {
   workspaceName: "assets",
+  projectRoot: ".",
+  mcpEnabled: true,
+  mcpRunning: false,
+  mcpPort: 47321,
+  mcpAddr: "127.0.0.1:47321",
+  mcpError: "",
   files: [],
   activeFile: 0,
   activeDmk: 0,
@@ -671,6 +683,15 @@ export function setRenderStyle(style: RenderStyle) {
     KisekiStudio.setRenderStyle(style);
   }
   refresh();
+}
+
+export function setMcpBridge(enabled: boolean, port: number): string {
+  const err =
+    typeof KisekiStudio.setMcpBridge === "function"
+      ? KisekiStudio.setMcpBridge(enabled, port)
+      : "";
+  refresh();
+  return err;
 }
 
 export function toggleRenderStyle() {

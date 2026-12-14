@@ -1,4 +1,6 @@
 import { locale, Scroll, signal, Text, View } from "nsh";
+import type { JSX } from "nsh";
+import { Input } from "nsh/base";
 import { setLocale, t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
@@ -9,6 +11,7 @@ import {
   Monitor,
   Moon,
   Orbit,
+  Plug,
   Settings,
   SlidersHorizontal,
   Sun,
@@ -36,7 +39,9 @@ import {
   setEditorLiveExecHighlight,
   setEditorParamHints,
   setEditorSoftWrap,
+  setMcpBridge,
   setRenderStyle,
+  setShowGrid,
   setThemePreference,
   studioSnap,
   themePreference,
@@ -56,13 +61,115 @@ import {
   Surface,
 } from "../ui";
 
-type SettingsSection = "general" | "editor" | "widgets" | "kernel";
+type SettingsSection = "general" | "editor" | "widgets" | "mcp" | "kernel";
 
 const FONT_SIZE_OPTIONS = [11, 12, 13, 14, 16];
+const MCP_TOOL_NAMES = [
+  "get_guide",
+  "validate_dmk",
+  "validate_world",
+  "inspect_spell",
+  "list_workspace_assets",
+  "studio_status",
+  "studio_open_scene",
+  "studio_control",
+];
 
-/** Two-column Studio Settings page with live Light/Dark theme, Editor preferences & `zh-CN`/`en-US` i18n. */
+function SettingsSectionHeader(props: { title: () => string; desc: () => string }) {
+  return (
+    <View style={{ gap: 4 }}>
+      <Text
+        style={{
+          fontSize: 17,
+          fontWeight: "600",
+          color: studioTokens().text.primary,
+        }}
+      >
+        {props.title}
+      </Text>
+      <Text
+        style={{
+          fontSize: 12,
+          color: studioTokens().text.secondary,
+        }}
+      >
+        {props.desc}
+      </Text>
+    </View>
+  );
+}
+
+function SettingsRow(props: {
+  title: () => string;
+  description: () => string;
+  children?: JSX.Element;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 20,
+      }}
+    >
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text
+          style={{
+            fontSize: 13,
+            fontWeight: "500",
+            color: studioTokens().text.primary,
+          }}
+        >
+          {props.title}
+        </Text>
+        <Text
+          style={{
+            fontSize: 11.5,
+            color: studioTokens().text.muted,
+          }}
+        >
+          {props.description}
+        </Text>
+      </View>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          flexShrink: 0,
+        }}
+      >
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
+function SettingsDivider() {
+  return (
+    <View
+      style={{
+        height: 1,
+        backgroundColor: studioTokens().surface.high,
+      }}
+    />
+  );
+}
+
+function buildMcpClientConfigJson(projectRoot: string, port: number): string {
+  const envBlock =
+    port !== 47321
+      ? `,\n      "env": {\n        "KISEKI_STUDIO_BRIDGE_ADDR": "127.0.0.1:${port}"\n      }`
+      : "";
+  return `{\n  "mcpServers": {\n    "kiseki": {\n      "command": "cargo",\n      "args": ["run", "--quiet", "-p", "kiseki-mcp", "--bin", "kiseki-mcp"],\n      "cwd": "${projectRoot}"${envBlock}\n    }\n  }\n}`;
+}
+
+/** Two-column Studio Settings page with Theme, Viewport, Editor, Widgets, MCP Server & Kernel diagnostics. */
 export function SettingsPage() {
   const section = signal<SettingsSection>("general");
+  const portDraft = signal<string>(String(studioSnap().mcpPort));
+  const mcpFeedback = signal<string>("");
 
   const sectionItems: {
     id: SettingsSection;
@@ -72,10 +179,21 @@ export function SettingsPage() {
     { id: "general", label: () => t("settings.sec.general"), icon: Globe },
     { id: "editor", label: () => t("settings.sec.editor"), icon: FileCode },
     { id: "widgets", label: () => t("settings.sec.widgets"), icon: Boxes },
+    { id: "mcp", label: () => t("settings.sec.mcp"), icon: Plug },
     { id: "kernel", label: () => t("settings.sec.kernel"), icon: Activity },
   ];
 
   const isZh = () => locale().toLowerCase().startsWith("zh");
+
+  const applyMcpPort = () => {
+    const parsed = Number.parseInt(portDraft().trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 1024 || parsed > 65535) {
+      mcpFeedback.set("1024–65535");
+      return;
+    }
+    const err = setMcpBridge(studioSnap().mcpEnabled, parsed);
+    mcpFeedback.set(err ? err : t("settings.mcp.saved"));
+  };
 
   return (
     <Surface
@@ -175,62 +293,24 @@ export function SettingsPage() {
       </View>
 
       {/* Right Column: Active Category Content */}
-      <Scroll style={{ flex: 1, padding: 24 }}>
-        <View style={{ gap: 16, maxWidth: 620 }}>
+      <Scroll style={{ flex: 1, padding: 28 }}>
+        <View style={{ gap: 22, maxWidth: 740, width: "100%" }}>
           {() => {
             const active = section();
 
             if (active === "general") {
               return (
-                <View style={{ gap: 14 }}>
-                  <View style={{ gap: 3 }}>
-                    <Text
-                      style={{
-                        fontSize: 16,
-                        fontWeight: "600",
-                        color: studioTokens().text.primary,
-                      }}
-                    >
-                      {() => t("settings.general.heading")}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        color: studioTokens().text.secondary,
-                      }}
-                    >
-                      {() => t("settings.general.desc")}
-                    </Text>
-                  </View>
-
-                  <Surface variant="inset" style={{ padding: 16, gap: 16 }}>
-                    {/* Theme Appearance Switcher */}
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                      }}
-                    >
-                      <View style={{ gap: 2 }}>
-                        <Text
-                          style={{
-                            fontSize: 12.5,
-                            color: studioTokens().text.primary,
-                          }}
-                        >
-                          {() => t("settings.general.theme")}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            color: studioTokens().text.muted,
-                          }}
-                        >
-                          {() => t("settings.general.themeDesc")}
-                        </Text>
-                      </View>
-                      <View style={{ flexDirection: "row", gap: 6 }}>
+                <View style={{ gap: 22 }}>
+                  <View style={{ gap: 12 }}>
+                    <SettingsSectionHeader
+                      title={() => t("settings.general.heading")}
+                      desc={() => t("settings.general.desc")}
+                    />
+                    <Surface variant="inset" style={{ padding: 18, gap: 14 }}>
+                      <SettingsRow
+                        title={() => t("settings.general.theme")}
+                        description={() => t("settings.general.themeDesc")}
+                      >
                         <StudioButton
                           icon={Moon}
                           label={t("settings.general.themeDark")}
@@ -255,36 +335,14 @@ export function SettingsPage() {
                           selected={themePreference() === "system"}
                           onPress={() => setThemePreference("system")}
                         />
-                      </View>
-                    </View>
+                      </SettingsRow>
 
-                    {/* Language Switcher */}
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                      }}
-                    >
-                      <View style={{ gap: 2 }}>
-                        <Text
-                          style={{
-                            fontSize: 12.5,
-                            color: studioTokens().text.primary,
-                          }}
-                        >
-                          {() => t("settings.general.language")}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            color: studioTokens().text.muted,
-                          }}
-                        >
-                          {() => t("settings.general.languageDesc")}
-                        </Text>
-                      </View>
-                      <View style={{ flexDirection: "row", gap: 6 }}>
+                      <SettingsDivider />
+
+                      <SettingsRow
+                        title={() => t("settings.general.language")}
+                        description={() => t("settings.general.languageDesc")}
+                      >
                         <StudioButton
                           label="简体中文"
                           variant="chip"
@@ -299,37 +357,20 @@ export function SettingsPage() {
                           selected={!isZh()}
                           onPress={() => setLocale("en-US")}
                         />
-                      </View>
-                    </View>
+                      </SettingsRow>
+                    </Surface>
+                  </View>
 
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 12,
-                      }}
-                    >
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            fontWeight: "500",
-                            color: studioTokens().text.primary,
-                          }}
-                        >
-                          {() => t("settings.viewport.renderStyle")}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 11.5,
-                            color: studioTokens().text.muted,
-                          }}
-                        >
-                          {() => t("settings.viewport.renderStyleDesc")}
-                        </Text>
-                      </View>
-                      <View style={{ flexDirection: "row", gap: 4 }}>
+                  <View style={{ gap: 12 }}>
+                    <SettingsSectionHeader
+                      title={() => t("settings.viewport.heading")}
+                      desc={() => t("settings.viewport.desc")}
+                    />
+                    <Surface variant="inset" style={{ padding: 18, gap: 14 }}>
+                      <SettingsRow
+                        title={() => t("settings.viewport.renderStyle")}
+                        description={() => t("settings.viewport.renderStyleDesc")}
+                      >
                         <StudioButton
                           label={t("settings.viewport.style3d")}
                           variant="chip"
@@ -344,44 +385,40 @@ export function SettingsPage() {
                           selected={studioSnap().renderStyle === "2d"}
                           onPress={() => setRenderStyle("2d")}
                         />
-                      </View>
-                    </View>
+                      </SettingsRow>
 
-                    <StudioSwitch
-                      label={t("settings.viewport.autoOrbit")}
-                      description={t("settings.viewport.autoOrbitDesc")}
-                      checked={studioSnap().autoOrbit}
-                      onChange={setAutoOrbit}
-                    />
-                  </Surface>
+                      <SettingsDivider />
+
+                      <StudioSwitch
+                        label={t("settings.viewport.autoOrbit")}
+                        description={t("settings.viewport.autoOrbitDesc")}
+                        checked={studioSnap().autoOrbit}
+                        onChange={setAutoOrbit}
+                      />
+
+                      <SettingsDivider />
+
+                      <StudioSwitch
+                        label={t("settings.viewport.grid")}
+                        description={t("settings.viewport.gridDesc")}
+                        checked={studioSnap().showGrid}
+                        onChange={setShowGrid}
+                      />
+                    </Surface>
+                  </View>
                 </View>
               );
             }
 
             if (active === "editor") {
               return (
-                <View style={{ gap: 14 }}>
-                  <View style={{ gap: 3 }}>
-                    <Text
-                      style={{
-                        fontSize: 16,
-                        fontWeight: "600",
-                        color: studioTokens().text.primary,
-                      }}
-                    >
-                      {() => t("settings.editor.heading")}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        color: studioTokens().text.secondary,
-                      }}
-                    >
-                      {() => t("settings.editor.desc")}
-                    </Text>
-                  </View>
+                <View style={{ gap: 12 }}>
+                  <SettingsSectionHeader
+                    title={() => t("settings.editor.heading")}
+                    desc={() => t("settings.editor.desc")}
+                  />
 
-                  <Surface variant="inset" style={{ padding: 16, gap: 16 }}>
+                  <Surface variant="inset" style={{ padding: 18, gap: 14 }}>
                     <StudioSwitch
                       label={t("settings.editor.autoSave")}
                       description={t("settings.editor.autoSaveDesc")}
@@ -389,43 +426,24 @@ export function SettingsPage() {
                       onChange={setEditorAutoSave}
                     />
 
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                      }}
+                    <SettingsDivider />
+
+                    <SettingsRow
+                      title={() => t("settings.editor.fontSize")}
+                      description={() => t("settings.editor.fontSizeDesc")}
                     >
-                      <View style={{ gap: 2 }}>
-                        <Text
-                          style={{
-                            fontSize: 12.5,
-                            color: studioTokens().text.primary,
-                          }}
-                        >
-                          {() => t("settings.editor.fontSize")}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            color: studioTokens().text.muted,
-                          }}
-                        >
-                          {() => t("settings.editor.fontSizeDesc")}
-                        </Text>
-                      </View>
-                      <View style={{ flexDirection: "row", gap: 6 }}>
-                        {FONT_SIZE_OPTIONS.map((sz) => (
-                          <StudioButton
-                            label={`${sz}px`}
-                            variant="chip"
-                            size="xs"
-                            selected={editorFontSize() === sz}
-                            onPress={() => setEditorFontSize(sz)}
-                          />
-                        ))}
-                      </View>
-                    </View>
+                      {FONT_SIZE_OPTIONS.map((sz) => (
+                        <StudioButton
+                          label={`${sz}px`}
+                          variant="chip"
+                          size="xs"
+                          selected={editorFontSize() === sz}
+                          onPress={() => setEditorFontSize(sz)}
+                        />
+                      ))}
+                    </SettingsRow>
+
+                    <SettingsDivider />
 
                     <StudioSwitch
                       label={t("settings.editor.softWrap")}
@@ -434,12 +452,16 @@ export function SettingsPage() {
                       onChange={setEditorSoftWrap}
                     />
 
+                    <SettingsDivider />
+
                     <StudioSwitch
                       label={t("settings.editor.lineNumbers")}
                       description={t("settings.editor.lineNumbersDesc")}
                       checked={editorLineNumbers()}
                       onChange={setEditorLineNumbers}
                     />
+
+                    <SettingsDivider />
 
                     <StudioSwitch
                       label={t("settings.editor.indentGuides")}
@@ -448,12 +470,16 @@ export function SettingsPage() {
                       onChange={setEditorIndentGuides}
                     />
 
+                    <SettingsDivider />
+
                     <StudioSwitch
                       label={t("settings.editor.liveHighlight")}
                       description={t("settings.editor.liveHighlightDesc")}
                       checked={editorLiveExecHighlight()}
                       onChange={setEditorLiveExecHighlight}
                     />
+
+                    <SettingsDivider />
 
                     <StudioSwitch
                       label={t("settings.editor.paramHints")}
@@ -468,58 +494,48 @@ export function SettingsPage() {
 
             if (active === "widgets") {
               return (
-                <View style={{ gap: 14 }}>
-                  <View style={{ gap: 3 }}>
-                    <Text
-                      style={{
-                        fontSize: 16,
-                        fontWeight: "600",
-                        color: studioTokens().text.primary,
-                      }}
-                    >
-                      {() => t("settings.widgets.heading")}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        color: studioTokens().text.secondary,
-                      }}
-                    >
-                      {() => t("settings.widgets.desc")}
-                    </Text>
-                  </View>
+                <View style={{ gap: 12 }}>
+                  <SettingsSectionHeader
+                    title={() => t("settings.widgets.heading")}
+                    desc={() => t("settings.widgets.desc")}
+                  />
 
-                  <Surface variant="inset" style={{ padding: 16, gap: 16 }}>
+                  <Surface variant="inset" style={{ padding: 18, gap: 14 }}>
                     <StudioSwitch
                       label={t("settings.widgets.fileTree")}
                       description={t("settings.widgets.fileTreeDesc")}
                       checked={isFileTreeOpen()}
                       onChange={() => toggleFileTreePanel()}
                     />
+                    <SettingsDivider />
                     <StudioSwitch
                       label={t("settings.widgets.editor")}
                       description={t("settings.widgets.editorDesc")}
                       checked={isEditorOpen()}
                       onChange={() => toggleEditorPanel()}
                     />
+                    <SettingsDivider />
                     <StudioSwitch
                       label={t("settings.widgets.player")}
                       description={t("settings.widgets.playerDesc")}
                       checked={isPlayerOpen()}
                       onChange={() => togglePlayerPanel()}
                     />
+                    <SettingsDivider />
                     <StudioSwitch
                       label={t("settings.widgets.exec")}
                       description={t("settings.widgets.execDesc")}
                       checked={isExecWidgetVisible()}
                       onChange={() => toggleExecWidget()}
                     />
+                    <SettingsDivider />
                     <StudioSwitch
                       label={t("settings.widgets.sandbox")}
                       description={t("settings.widgets.sandboxDesc")}
                       checked={isSandboxWidgetVisible()}
                       onChange={() => toggleSandboxWidget()}
                     />
+                    <SettingsDivider />
                     <StudioSwitch
                       label={t("settings.widgets.timeline")}
                       description={t("settings.widgets.timelineDesc")}
@@ -531,29 +547,217 @@ export function SettingsPage() {
               );
             }
 
-            return (
-              <View style={{ gap: 14 }}>
-                <View style={{ gap: 3 }}>
-                  <Text
+            if (active === "mcp") {
+              const snap = studioSnap();
+              const tk = studioTokens();
+              const configJson = buildMcpClientConfigJson(
+                snap.projectRoot,
+                snap.mcpPort,
+              );
+              return (
+                <View style={{ gap: 18 }}>
+                  <View
                     style={{
-                      fontSize: 16,
-                      fontWeight: "600",
-                      color: studioTokens().text.primary,
+                      flexDirection: "row",
+                      alignItems: "flex-start",
+                      justifyContent: "space-between",
+                      gap: 16,
                     }}
                   >
-                    {() => t("settings.kernel.heading")}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: studioTokens().text.secondary,
-                    }}
-                  >
-                    {() => t("settings.kernel.desc")}
-                  </Text>
-                </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <SettingsSectionHeader
+                        title={() => t("settings.mcp.heading")}
+                        desc={() => t("settings.mcp.desc")}
+                      />
+                    </View>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingLeft: 10,
+                        paddingRight: 10,
+                        height: 26,
+                        borderRadius: STUDIO_RADIUS.pill,
+                        backgroundColor: tk.surface.high,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: 4,
+                          backgroundColor: snap.mcpRunning
+                            ? "#34d399"
+                            : tk.text.muted,
+                        }}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: "500",
+                          color: snap.mcpRunning
+                            ? tk.text.primary
+                            : tk.text.muted,
+                        }}
+                      >
+                        {() =>
+                          snap.mcpRunning
+                            ? t("settings.mcp.statusRunning", {
+                                addr: snap.mcpAddr,
+                              })
+                            : t("settings.mcp.statusStopped")
+                        }
+                      </Text>
+                    </View>
+                  </View>
 
-                <Surface variant="inset" style={{ padding: 16, gap: 10 }}>
+                  <Surface variant="inset" style={{ padding: 18, gap: 14 }}>
+                    <StudioSwitch
+                      label={t("settings.mcp.enable")}
+                      description={t("settings.mcp.enableDesc")}
+                      checked={snap.mcpEnabled}
+                      onChange={(enabled) => {
+                        const err = setMcpBridge(enabled, snap.mcpPort);
+                        mcpFeedback.set(err);
+                      }}
+                    />
+
+                    <SettingsDivider />
+
+                    <SettingsRow
+                      title={() => t("settings.mcp.port")}
+                      description={() => t("settings.mcp.portDesc")}
+                    >
+                      <Input
+                        value={portDraft()}
+                        onChange={({ value }) => {
+                          portDraft.set(value);
+                          mcpFeedback.set("");
+                        }}
+                        onSubmit={applyMcpPort}
+                        style={{
+                          width: 86,
+                          height: 28,
+                          paddingLeft: 8,
+                          paddingRight: 8,
+                          borderRadius: STUDIO_RADIUS.md,
+                          backgroundColor: tk.surface.high,
+                          color: tk.text.primary,
+                          fontSize: 12,
+                        }}
+                      />
+                      <StudioButton
+                        label={t("settings.mcp.apply")}
+                        variant="tonal"
+                        size="sm"
+                        onPress={applyMcpPort}
+                      />
+                    </SettingsRow>
+
+                    {snap.mcpError || mcpFeedback() ? (
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          color: snap.mcpError
+                            ? tk.status.danger
+                            : "#34d399",
+                        }}
+                      >
+                        {snap.mcpError || mcpFeedback()}
+                      </Text>
+                    ) : null}
+                  </Surface>
+
+                  <Surface variant="inset" style={{ padding: 18, gap: 10 }}>
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: "600",
+                        color: tk.text.primary,
+                      }}
+                    >
+                      {() => t("settings.mcp.configHeading")}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        color: tk.text.muted,
+                      }}
+                    >
+                      {() => t("settings.mcp.configDesc")}
+                    </Text>
+                    <View
+                      style={{
+                        padding: 12,
+                        borderRadius: STUDIO_RADIUS.md,
+                        backgroundColor: tk.surface.base,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          color: tk.text.secondary,
+                        }}
+                      >
+                        {configJson}
+                      </Text>
+                    </View>
+
+                    <SettingsDivider />
+
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: "500",
+                        color: tk.text.secondary,
+                      }}
+                    >
+                      {() => t("settings.mcp.toolsHeading")}
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        flexWrap: "wrap",
+                        gap: 6,
+                      }}
+                    >
+                      {MCP_TOOL_NAMES.map((name) => (
+                        <View
+                          style={{
+                            paddingLeft: 8,
+                            paddingRight: 8,
+                            height: 22,
+                            borderRadius: STUDIO_RADIUS.sm,
+                            backgroundColor: tk.surface.high,
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              color: tk.text.secondary,
+                            }}
+                          >
+                            {name}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </Surface>
+                </View>
+              );
+            }
+
+            return (
+              <View style={{ gap: 12 }}>
+                <SettingsSectionHeader
+                  title={() => t("settings.kernel.heading")}
+                  desc={() => t("settings.kernel.desc")}
+                />
+
+                <Surface variant="inset" style={{ padding: 18, gap: 10 }}>
                   <View
                     style={{
                       flexDirection: "row",
@@ -569,7 +773,7 @@ export function SettingsPage() {
                     />
                     <Text
                       style={{
-                        fontSize: 12.5,
+                        fontSize: 13,
                         fontWeight: "600",
                         color: studioTokens().text.primary,
                       }}

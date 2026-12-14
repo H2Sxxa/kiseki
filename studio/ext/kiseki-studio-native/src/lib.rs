@@ -136,6 +136,12 @@ struct LspCompletionItemDto {
 #[serde(rename_all = "camelCase")]
 struct StudioSnapshotDto {
     workspace_name: String,
+    project_root: String,
+    mcp_enabled: bool,
+    mcp_running: bool,
+    mcp_port: u16,
+    mcp_addr: String,
+    mcp_error: String,
     files: Vec<FileSummaryDto>,
     active_file: usize,
     active_dmk: usize,
@@ -221,8 +227,15 @@ impl KisekiStudio {
             .map(|(name, pose)| EntityPoseDto { name, pose })
             .collect();
 
+        let mcp = bridge::runtime_state();
         let dto = StudioSnapshotDto {
             workspace_name: guard.workspace_name(),
+            project_root: guard.project_root_path(),
+            mcp_enabled: mcp.enabled,
+            mcp_running: mcp.running,
+            mcp_port: mcp.port,
+            mcp_addr: mcp.addr,
+            mcp_error: mcp.error.unwrap_or_default(),
             files,
             active_file: guard.active_file,
             active_dmk: guard.active_dmk,
@@ -399,6 +412,17 @@ impl KisekiStudio {
     pub fn set_render_style(style: String) {
         if let Ok(mut guard) = shared_session().lock() {
             guard.render_style = crate::session::RenderStyle::from_str_tag(&style);
+        }
+    }
+
+    /// Enables/disables or rebinds the Studio loopback MCP bridge (`port` in `1024..=65535`).
+    pub fn set_mcp_bridge(enabled: bool, port: u32) -> String {
+        let Ok(port_u16) = u16::try_from(port) else {
+            return "port must be between 1024 and 65535".to_owned();
+        };
+        match bridge::configure(shared_session(), enabled, port_u16) {
+            Ok(()) => String::new(),
+            Err(err) => err,
         }
     }
 
