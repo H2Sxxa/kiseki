@@ -6,17 +6,17 @@
 
 use bytemuck::{Pod, Zeroable};
 use kiseki_core::AnalyticSolid;
-use kiseki_render::{CameraSnapshot, ExportInstanceAbi};
+use kiseki_render::{CameraSnapshot, ExportBatch, ExportInstanceAbi};
 use nsh_gpu::wgpu::util::DeviceExt;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
 
 use crate::mesh3d::{
     BulletMeshKind, DEFAULT_MESH3D_WGSL, MeshRange, MeshVertex, build_mesh_library,
 };
+use crate::scene_lines::{LineVertex, MAX_LINE_VERTICES, SceneOverlays, build_scene_lines};
 use crate::session::{DEFAULT_BILLBOARD_WGSL, DEFAULT_LINE_WGSL, RenderStyle, SharedSession};
 
 const MAX_INSTANCES: usize = 65_536;
-const MAX_LINE_VERTICES: usize = 16_384;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[repr(C)]
@@ -28,11 +28,20 @@ struct CameraUniform {
     cam_up: [f32; 4],
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct LineVertex {
-    pos: [f32; 3],
-    color: [f32; 4],
+struct FrameSnapshot {
+    camera: CameraSnapshot,
+    sim_time: f64,
+    batch: ExportBatch,
+    show_grid: bool,
+    show_target: bool,
+    entities: Vec<(String, [f64; 3])>,
+    show_terrain: bool,
+    blocks: Vec<[i32; 3]>,
+    solids: Vec<(String, AnalyticSolid)>,
+    emitter_origin: [f64; 3],
+    shader_rev: u64,
+    shader_src: Option<String>,
+    use_mesh3d: bool,
 }
 
 struct GpuResources {
@@ -450,6 +459,115 @@ impl KisekiViewportRenderer {
             line_buf,
         }
     }
+    fn snapshot_frame(&self, aspect: f64) -> Option<FrameSnapshot> {
+        let mut session = self.session.lock().ok()?;
+        session.advance_clock();
+        let camera = session.camera(aspect);
+        let batch = session.extract_batch(&camera);
+        let current_rev = self.resources.as_ref().map_or(0, |r| r.shader_revision);
+        let shader_src = if session.shader_valid && session.shader_revision != current_rev {
+            Some(session.active_shader_source().to_owned())
+        } else {
+            None
+        };
+        Some(FrameSnapshot {
+            camera,
+            sim_time: session.sim_time,
+            batch,
+            show_grid: session.show_grid,
+            show_target: session.show_target,
+            entities: session.evaluated_entities(),
+            show_terrain: session.show_terrain,
+            blocks: session.current_terrain_blocks(),
+            solids: session.current_solids(),
+            emitter_origin: session.emitter_origin(),
+            shader_rev: session.shader_revision,
+            shader_src,
+            use_mesh3d: session.active_shader.is_none()
+                && session.render_style == RenderStyle::Mesh3d,
+        })
+    }
+
+    fn ensure_resources(
+        &mut self,
+        frame: &GpuFrame<'_>,
+        width: u32,
+        height: u32,
+        shader_rev: u64,
+        shader_src: Option<&str>,
+    ) {
+        let needs_rebuild = self
+            .resources
+            .as_ref()
+            .is_none_or(|r| r.format != frame.format());
+        if needs_rebuild {
+            let initial_src = shader_src.unwrap_or(DEFAULT_BILLBOARD_WGSL);
+            self.resources = Some(Self::build_resources(
+                frame.device(),
+                frame.format(),
+                width,
+                height,
+                initial_src,
+                shader_rev,
+            ));
+            return;
+        }
+        let Some(res) = self.resources.as_mut() else {
+            return;
+        };
+        if res.depth_size != (width, height) {
+            res.depth_view = Self::create_depth_view(frame.device(), width, height);
+            res.depth_size = (width, height);
+        }
+        if let Some(src) = shader_src {
+            let _scope = frame
+                .device()
+                .push_error_scope(wgpu::ErrorFilter::Validation);
+            let next_pipeline = Self::build_billboard_pipeline(
+                frame.device(),
+                &res.pipeline_layout,
+                res.format,
+                src,
+            );
+            drop(_scope);
+            res.billboard_pipeline = next_pipeline;
+            res.shader_revision = shader_rev;
+        }
+    }
+
+    fn partition_instances(
+        &mut self,
+        src: &[ExportInstanceAbi],
+        use_mesh3d: bool,
+    ) -> ([(u32, u32); BulletMeshKind::COUNT], u32) {
+        self.ordered_instances.clear();
+        for b in &mut self.mesh_buckets {
+            b.clear();
+        }
+        let mut mesh_draw_ranges = [(0u32, 0u32); BulletMeshKind::COUNT];
+        let billboard_start: u32;
+
+        if use_mesh3d {
+            for &inst in src {
+                if let Some(kind) = mesh_kind_for_instance(&inst) {
+                    self.mesh_buckets[kind as usize].push(inst);
+                }
+            }
+            for kind in BulletMeshKind::all() {
+                let start = self.ordered_instances.len() as u32;
+                let bucket = &self.mesh_buckets[kind as usize];
+                self.ordered_instances.extend_from_slice(bucket);
+                mesh_draw_ranges[kind as usize] = (start, bucket.len() as u32);
+            }
+            billboard_start = self.ordered_instances.len() as u32;
+            push_sorted_billboards(&mut self.ordered_instances, src, true);
+        } else {
+            billboard_start = 0;
+            push_sorted_billboards(&mut self.ordered_instances, src, false);
+        }
+
+        (mesh_draw_ranges, billboard_start)
+    }
 }
 
 impl GpuRenderer for KisekiViewportRenderer {
@@ -462,112 +580,45 @@ impl GpuRenderer for KisekiViewportRenderer {
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
         let width = frame.width().max(1);
         let height = frame.height().max(1);
-        let aspect = width as f64 / height as f64;
-
-        let (
-            camera,
-            sim_time,
-            batch,
-            show_grid,
-            show_target,
-            entities,
-            show_terrain,
-            blocks,
-            solids,
-            emitter_origin,
-            shader_rev,
-            shader_src,
-            use_mesh3d,
-        ) = {
-            let Ok(mut session) = self.session.lock() else {
-                return;
-            };
-            session.advance_clock();
-            let cam = session.camera(aspect);
-            let batch = session.extract_batch(&cam);
-            let current_rev = self.resources.as_ref().map_or(0, |r| r.shader_revision);
-            let shader_src = if session.shader_valid && session.shader_revision != current_rev {
-                Some(session.active_shader_source().to_owned())
-            } else {
-                None
-            };
-            (
-                cam,
-                session.sim_time,
-                batch,
-                session.show_grid,
-                session.show_target,
-                session.evaluated_entities(),
-                session.show_terrain,
-                session.current_terrain_blocks(),
-                session.current_solids(),
-                session.emitter_origin(),
-                session.shader_revision,
-                shader_src,
-                session.active_shader.is_none() && session.render_style == RenderStyle::Mesh3d,
-            )
+        let Some(snap) = self.snapshot_frame(width as f64 / height as f64) else {
+            return;
         };
 
-        let needs_rebuild = self
-            .resources
-            .as_ref()
-            .is_none_or(|r| r.format != frame.format());
-        if needs_rebuild {
-            let initial_src = shader_src.as_deref().unwrap_or(DEFAULT_BILLBOARD_WGSL);
-            self.resources = Some(Self::build_resources(
-                frame.device(),
-                frame.format(),
-                width,
-                height,
-                initial_src,
-                shader_rev,
-            ));
-        } else if let Some(res) = self.resources.as_mut() {
-            if res.depth_size != (width, height) {
-                res.depth_view = Self::create_depth_view(frame.device(), width, height);
-                res.depth_size = (width, height);
-            }
-            if let Some(src) = shader_src.as_deref() {
-                // Hot-reload custom WGSL inside an RAII validation scope so bad user edits cannot crash GPU.
-                let _scope = frame
-                    .device()
-                    .push_error_scope(wgpu::ErrorFilter::Validation);
-                let next_pipeline = Self::build_billboard_pipeline(
-                    frame.device(),
-                    &res.pipeline_layout,
-                    res.format,
-                    src,
-                );
-                drop(_scope);
-                res.billboard_pipeline = next_pipeline;
-                res.shader_revision = shader_rev;
-            }
-        }
+        self.ensure_resources(
+            frame,
+            width,
+            height,
+            snap.shader_rev,
+            snap.shader_src.as_deref(),
+        );
+
+        let src = &snap.batch.instances[..snap.batch.instances.len().min(MAX_INSTANCES)];
+        let (mesh_draw_ranges, billboard_start) = self.partition_instances(src, snap.use_mesh3d);
+
+        self.line_scratch.clear();
+        build_scene_lines(
+            &mut self.line_scratch,
+            &snap.camera,
+            &SceneOverlays {
+                show_grid: snap.show_grid,
+                show_target: snap.show_target,
+                entities: &snap.entities,
+                show_terrain: snap.show_terrain,
+                blocks: &snap.blocks,
+                solids: &snap.solids,
+                emitter_origin: snap.emitter_origin,
+            },
+        );
 
         let Some(res) = &self.resources else {
             return;
         };
 
-        let cam_uniform = pack_camera_uniform(&camera, sim_time);
+        let cam_uniform = pack_camera_uniform(&snap.camera, snap.sim_time);
         frame
             .queue()
             .write_buffer(&res.camera_buf, 0, bytemuck::bytes_of(&cam_uniform));
 
-        // Build camera-relative analytical grid, SDF colliders, emitter gizmo, and entity crosshairs
-        self.line_scratch.clear();
-        build_scene_lines(
-            &mut self.line_scratch,
-            &camera,
-            &SceneOverlays {
-                show_grid,
-                show_target,
-                entities: &entities,
-                show_terrain,
-                blocks: &blocks,
-                solids: &solids,
-                emitter_origin,
-            },
-        );
         let line_count = self.line_scratch.len().min(MAX_LINE_VERTICES);
         if line_count > 0 {
             frame.queue().write_buffer(
@@ -575,73 +626,6 @@ impl GpuRenderer for KisekiViewportRenderer {
                 0,
                 bytemuck::cast_slice(&self.line_scratch[..line_count]),
             );
-        }
-
-        // Partition instances:
-        //   - When using built-in renderer: solid bullets go to DanmakuCore 3D instanced mesh buckets,
-        //     while capsule beams & 3D oriented rings go to the volumetric billboard pass.
-        //   - When using a custom user `.wgsl`: all instances go to `billboard_pipeline`.
-        self.ordered_instances.clear();
-        for b in &mut self.mesh_buckets {
-            b.clear();
-        }
-        let src = &batch.instances[..batch.instances.len().min(MAX_INSTANCES)];
-        let mut mesh_draw_ranges: [(u32, u32); BulletMeshKind::COUNT] =
-            [(0, 0); BulletMeshKind::COUNT];
-        let billboard_start: u32;
-
-        if use_mesh3d {
-            for &inst in src {
-                if inst.shape_extent[3] <= 0.0
-                    && let Some(kind) =
-                        BulletMeshKind::from_atlas((inst.material_meta[2] + 0.5).max(0.0) as u32)
-                {
-                    self.mesh_buckets[kind as usize].push(inst);
-                }
-            }
-            for kind in BulletMeshKind::all() {
-                let start = self.ordered_instances.len() as u32;
-                let bucket = &self.mesh_buckets[kind as usize];
-                self.ordered_instances.extend_from_slice(bucket);
-                mesh_draw_ranges[kind as usize] = (start, bucket.len() as u32);
-            }
-            billboard_start = self.ordered_instances.len() as u32;
-            // Non-mesh billboards (loose lasers, energy rings, volumetric beams)
-            for &inst in src {
-                let is_mesh = inst.shape_extent[3] <= 0.0
-                    && BulletMeshKind::from_atlas((inst.material_meta[2] + 0.5).max(0.0) as u32)
-                        .is_some();
-                if !is_mesh && !is_volumetric_beam(&inst) && !is_oriented_ring(&inst) {
-                    self.ordered_instances.push(inst);
-                }
-            }
-            for &inst in src {
-                if is_volumetric_beam(&inst) {
-                    self.ordered_instances.push(inst);
-                }
-            }
-            for &inst in src {
-                if is_oriented_ring(&inst) {
-                    self.ordered_instances.push(inst);
-                }
-            }
-        } else {
-            billboard_start = 0;
-            for &inst in src {
-                if !is_volumetric_beam(&inst) && !is_oriented_ring(&inst) {
-                    self.ordered_instances.push(inst);
-                }
-            }
-            for &inst in src {
-                if is_volumetric_beam(&inst) {
-                    self.ordered_instances.push(inst);
-                }
-            }
-            for &inst in src {
-                if is_oriented_ring(&inst) {
-                    self.ordered_instances.push(inst);
-                }
-            }
         }
 
         let inst_count = self.ordered_instances.len();
@@ -693,48 +677,74 @@ impl GpuRenderer for KisekiViewportRenderer {
             rpass.draw(0..line_count as u32, 0..1);
         }
 
-        // Pass 1 & 2: DanmakuCore 3D instanced dual-shell bullets (opaque depth-writing core + additive Fresnel aura)
-        if use_mesh3d && billboard_start > 0 {
-            rpass.set_bind_group(0, &res.camera_bind_group, &[]);
-            rpass.set_vertex_buffer(0, res.instance_buf.slice(..));
-            rpass.set_vertex_buffer(1, res.mesh_vb.slice(..));
-            rpass.set_index_buffer(res.mesh_ib.slice(..), wgpu::IndexFormat::Uint32);
-
-            rpass.set_pipeline(&res.mesh_core_pipeline);
-            for kind in BulletMeshKind::all() {
-                let (inst_start, count) = mesh_draw_ranges[kind as usize];
-                if count == 0 {
-                    continue;
-                }
-                let mr = res.mesh_ranges[kind as usize];
-                rpass.draw_indexed(
-                    mr.first_index..(mr.first_index + mr.index_count),
-                    0,
-                    inst_start..(inst_start + count),
-                );
-            }
-
-            rpass.set_pipeline(&res.mesh_shell_pipeline);
-            for kind in BulletMeshKind::all() {
-                let (inst_start, count) = mesh_draw_ranges[kind as usize];
-                if count == 0 {
-                    continue;
-                }
-                let mr = res.mesh_ranges[kind as usize];
-                rpass.draw_indexed(
-                    mr.first_index..(mr.first_index + mr.index_count),
-                    0,
-                    inst_start..(inst_start + count),
-                );
-            }
+        if snap.use_mesh3d && billboard_start > 0 {
+            encode_mesh3d_passes(&mut rpass, res, &mesh_draw_ranges);
         }
 
-        // Pass 3: Volumetric 3D capsule beams, loose lasers, 3D oriented rings (or custom user WGSL)
         if billboard_count > 0 {
             rpass.set_pipeline(&res.billboard_pipeline);
             rpass.set_bind_group(0, &res.camera_bind_group, &[]);
             rpass.set_vertex_buffer(0, res.instance_buf.slice(..));
             rpass.draw(0..6, billboard_start..(billboard_start + billboard_count));
+        }
+    }
+}
+
+fn mesh_kind_for_instance(inst: &ExportInstanceAbi) -> Option<BulletMeshKind> {
+    if inst.shape_extent[3] > 0.0 {
+        return None;
+    }
+    BulletMeshKind::from_atlas((inst.material_meta[2] + 0.5).max(0.0) as u32)
+}
+
+fn push_sorted_billboards(
+    out: &mut Vec<ExportInstanceAbi>,
+    src: &[ExportInstanceAbi],
+    skip_mesh_kinds: bool,
+) {
+    for &inst in src {
+        if skip_mesh_kinds && mesh_kind_for_instance(&inst).is_some() {
+            continue;
+        }
+        if !is_volumetric_beam(&inst) && !is_oriented_ring(&inst) {
+            out.push(inst);
+        }
+    }
+    for &inst in src {
+        if is_volumetric_beam(&inst) {
+            out.push(inst);
+        }
+    }
+    for &inst in src {
+        if is_oriented_ring(&inst) {
+            out.push(inst);
+        }
+    }
+}
+
+fn encode_mesh3d_passes<'a>(
+    rpass: &mut wgpu::RenderPass<'a>,
+    res: &'a GpuResources,
+    mesh_draw_ranges: &[(u32, u32); BulletMeshKind::COUNT],
+) {
+    rpass.set_bind_group(0, &res.camera_bind_group, &[]);
+    rpass.set_vertex_buffer(0, res.instance_buf.slice(..));
+    rpass.set_vertex_buffer(1, res.mesh_vb.slice(..));
+    rpass.set_index_buffer(res.mesh_ib.slice(..), wgpu::IndexFormat::Uint32);
+
+    for pipeline in [&res.mesh_core_pipeline, &res.mesh_shell_pipeline] {
+        rpass.set_pipeline(pipeline);
+        for kind in BulletMeshKind::all() {
+            let (inst_start, count) = mesh_draw_ranges[kind as usize];
+            if count == 0 {
+                continue;
+            }
+            let mr = res.mesh_ranges[kind as usize];
+            rpass.draw_indexed(
+                mr.first_index..(mr.first_index + mr.index_count),
+                0,
+                inst_start..(inst_start + count),
+            );
         }
     }
 }
@@ -747,207 +757,6 @@ fn is_oriented_ring(inst: &ExportInstanceAbi) -> bool {
 fn is_volumetric_beam(inst: &ExportInstanceAbi) -> bool {
     let atlas = (inst.material_meta[2] + 0.5).max(0.0) as u32;
     inst.shape_extent[3] > 0.0 && atlas != 4 && atlas != 7
-}
-
-fn push_line(
-    out: &mut Vec<LineVertex>,
-    cam: &CameraSnapshot,
-    a: [f64; 3],
-    b: [f64; 3],
-    color: [f32; 4],
-) {
-    if out.len() + 2 > MAX_LINE_VERTICES {
-        return;
-    }
-    let pa = [
-        (a[0] - cam.position.x) as f32,
-        (a[1] - cam.position.y) as f32,
-        (a[2] - cam.position.z) as f32,
-    ];
-    let pb = [
-        (b[0] - cam.position.x) as f32,
-        (b[1] - cam.position.y) as f32,
-        (b[2] - cam.position.z) as f32,
-    ];
-    out.push(LineVertex { pos: pa, color });
-    out.push(LineVertex { pos: pb, color });
-}
-
-struct SceneOverlays<'a> {
-    show_grid: bool,
-    show_target: bool,
-    entities: &'a [(String, [f64; 3])],
-    show_terrain: bool,
-    blocks: &'a [[i32; 3]],
-    solids: &'a [(String, AnalyticSolid)],
-    emitter_origin: [f64; 3],
-}
-
-fn push_box_wireframe(
-    out: &mut Vec<LineVertex>,
-    cam: &CameraSnapshot,
-    min: [f64; 3],
-    max: [f64; 3],
-    col: [f32; 4],
-) {
-    let [x0, y0, z0] = min;
-    let [x1, y1, z1] = max;
-    let edges = [
-        ([x0, y0, z0], [x1, y0, z0]),
-        ([x1, y0, z0], [x1, y0, z1]),
-        ([x1, y0, z1], [x0, y0, z1]),
-        ([x0, y0, z1], [x0, y0, z0]),
-        ([x0, y1, z0], [x1, y1, z0]),
-        ([x1, y1, z0], [x1, y1, z1]),
-        ([x1, y1, z1], [x0, y1, z1]),
-        ([x0, y1, z1], [x0, y1, z0]),
-        ([x0, y0, z0], [x0, y1, z0]),
-        ([x1, y0, z0], [x1, y1, z0]),
-        ([x1, y0, z1], [x1, y1, z1]),
-        ([x0, y0, z1], [x0, y1, z1]),
-    ];
-    for (a, b) in edges {
-        push_line(out, cam, a, b, col);
-    }
-}
-
-fn push_ring_wireframe(
-    out: &mut Vec<LineVertex>,
-    cam: &CameraSnapshot,
-    center: [f64; 3],
-    u: [f64; 3],
-    v: [f64; 3],
-    radius: f64,
-    col: [f32; 4],
-) {
-    const SEGS: usize = 20;
-    for i in 0..SEGS {
-        let a0 = (i as f64 / SEGS as f64) * std::f64::consts::TAU;
-        let a1 = ((i + 1) as f64 / SEGS as f64) * std::f64::consts::TAU;
-        let p0 = [
-            center[0] + radius * (a0.cos() * u[0] + a0.sin() * v[0]),
-            center[1] + radius * (a0.cos() * u[1] + a0.sin() * v[1]),
-            center[2] + radius * (a0.cos() * u[2] + a0.sin() * v[2]),
-        ];
-        let p1 = [
-            center[0] + radius * (a1.cos() * u[0] + a1.sin() * v[0]),
-            center[1] + radius * (a1.cos() * u[1] + a1.sin() * v[1]),
-            center[2] + radius * (a1.cos() * u[2] + a1.sin() * v[2]),
-        ];
-        push_line(out, cam, p0, p1, col);
-    }
-}
-
-fn build_scene_lines(
-    out: &mut Vec<LineVertex>,
-    cam: &CameraSnapshot,
-    overlays: &SceneOverlays<'_>,
-) {
-    // 1. Subtle architectural ground grid on y = 0
-    if overlays.show_grid {
-        for i in -8..=8 {
-            let f = i as f64;
-            let col = if i == 0 {
-                [0.65, 0.72, 0.84, 0.22]
-            } else {
-                [0.55, 0.62, 0.74, 0.08]
-            };
-            push_line(out, cam, [f, 0.0, -8.0], [f, 0.0, 8.0], col);
-            push_line(out, cam, [-8.0, 0.0, f], [8.0, 0.0, f], col);
-        }
-    }
-
-    // 2. Active spell emitter origin core gizmo
-    {
-        let [ox, oy, oz] = overlays.emitter_origin;
-        let col = [0.76, 0.88, 1.0, 0.72];
-        let s = 0.28;
-        push_line(out, cam, [ox - s, oy, oz], [ox + s, oy, oz], col);
-        push_line(out, cam, [ox, oy - s, oz], [ox, oy + s, oz], col);
-        push_line(out, cam, [ox, oy, oz - s], [ox, oy, oz + s], col);
-    }
-
-    // 3. Universal SDF Colliders (Analytic Solids + Voxel Terrain)
-    if overlays.show_terrain {
-        let solid_col = [0.45, 0.85, 0.98, 0.58];
-        for (_, solid) in overlays.solids {
-            match *solid {
-                AnalyticSolid::Box { min, max } => {
-                    push_box_wireframe(
-                        out,
-                        cam,
-                        [min.x, min.y, min.z],
-                        [max.x, max.y, max.z],
-                        solid_col,
-                    );
-                }
-                AnalyticSolid::Sphere { center, radius } => {
-                    let c = [center.x, center.y, center.z];
-                    push_ring_wireframe(out, cam, c, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], radius, solid_col);
-                    push_ring_wireframe(out, cam, c, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], radius, solid_col);
-                    push_ring_wireframe(out, cam, c, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], radius, solid_col);
-                }
-                AnalyticSolid::Capsule { a, b, radius } => {
-                    let pa = [a.x, a.y, a.z];
-                    let pb = [b.x, b.y, b.z];
-                    let dx = pb[0] - pa[0];
-                    let dy = pb[1] - pa[1];
-                    let dz = pb[2] - pa[2];
-                    let len = (dx * dx + dy * dy + dz * dz).sqrt();
-                    if len <= 1e-6 {
-                        push_ring_wireframe(out, cam, pa, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], radius, solid_col);
-                    } else {
-                        let axis = [dx / len, dy / len, dz / len];
-                        let up = if axis[1].abs() < 0.9 {
-                            [0.0, 1.0, 0.0]
-                        } else {
-                            [1.0, 0.0, 0.0]
-                        };
-                        let ux = axis[1] * up[2] - axis[2] * up[1];
-                        let uy = axis[2] * up[0] - axis[0] * up[2];
-                        let uz = axis[0] * up[1] - axis[1] * up[0];
-                        let u_len = (ux * ux + uy * uy + uz * uz).sqrt().max(1e-6);
-                        let u = [ux / u_len, uy / u_len, uz / u_len];
-                        let v = [
-                            axis[1] * u[2] - axis[2] * u[1],
-                            axis[2] * u[0] - axis[0] * u[2],
-                            axis[0] * u[1] - axis[1] * u[0],
-                        ];
-                        push_ring_wireframe(out, cam, pa, u, v, radius, solid_col);
-                        push_ring_wireframe(out, cam, pb, u, v, radius, solid_col);
-                        for dir in [u, [-u[0], -u[1], -u[2]], v, [-v[0], -v[1], -v[2]]] {
-                            let p0 = [pa[0] + radius * dir[0], pa[1] + radius * dir[1], pa[2] + radius * dir[2]];
-                            let p1 = [pb[0] + radius * dir[0], pb[1] + radius * dir[1], pb[2] + radius * dir[2]];
-                            push_line(out, cam, p0, p1, solid_col);
-                        }
-                    }
-                }
-                AnalyticSolid::Plane { .. } => {}
-            }
-        }
-
-        let vox_col = [0.66, 0.78, 0.98, 0.45];
-        for &[vx, vy, vz] in overlays.blocks {
-            let x0 = vx as f64;
-            let y0 = vy as f64;
-            let z0 = vz as f64;
-            push_box_wireframe(out, cam, [x0, y0, z0], [x0 + 1.0, y0 + 1.0, z0 + 1.0], vox_col);
-        }
-    }
-
-    // 4. Programmable World Entities (`player_0`, etc.) 3D crosshair gizmos + drop lines
-    if overlays.show_target {
-        let col = [0.66, 0.78, 0.98, 0.92];
-        let drop_col = [0.66, 0.78, 0.98, 0.28];
-        let s = 0.55;
-        for (_, target_pose) in overlays.entities {
-            let [tx, ty, tz] = *target_pose;
-            push_line(out, cam, [tx - s, ty, tz], [tx + s, ty, tz], col);
-            push_line(out, cam, [tx, ty - s, tz], [tx, ty + s, tz], col);
-            push_line(out, cam, [tx, ty, tz - s], [tx, ty, tz + s], col);
-            push_line(out, cam, [tx, 0.0, tz], [tx, ty, tz], drop_col);
-        }
-    }
 }
 
 fn pack_camera_uniform(camera: &CameraSnapshot, sim_time: f64) -> CameraUniform {

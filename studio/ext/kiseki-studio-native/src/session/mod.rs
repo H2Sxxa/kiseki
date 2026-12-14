@@ -1,0 +1,785 @@
+//! Deterministic `kiseki` simulation session, `.dmk` + `.world` workspace file manager,
+//! live execution line tracker, and programmable `ReplayLog` / SDF terrain sandbox.
+
+mod camera;
+mod workspace;
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use kiseki_core::{
+    AdvancementConfig, AnalyticSolid, CompositeEnvironmentSnapshot, EnvironmentField, ReplayLog,
+    SimulationWorld, WallBarrier,
+};
+use kiseki_dsl::compile_dmk_to_kir;
+use kiseki_ir::CURRENT_SCHEMA_VERSION;
+use kiseki_lsp::{diagnose_dmk, diagnose_world};
+use kiseki_render::{
+    CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds, TerrainBarrierContext,
+};
+
+use kiseki_world::{
+    CompiledWorld, WorldBindingSource, WorldCandidate, parse_world_script_diagnostics,
+    resolve_world_binding,
+};
+
+use crate::wgsl::parse_wgsl_asset_bindings;
+use workspace::discover_workspace_files;
+
+pub use workspace::{WorkspaceFileEntry, WorkspaceFileKind};
+
+/// Default bundled `.dmk` spell card used when `assets/spells/spell_demo.dmk` is absent.
+pub const DEFAULT_DMK_SOURCE: &str = include_str!("../../../../../assets/spells/spell_demo.dmk");
+
+/// Default bundled `.world` scenario used when `assets/worlds/arena_demo.world` is absent.
+pub const DEFAULT_WORLD_SOURCE: &str = include_str!("../../../../../assets/worlds/arena_demo.world");
+
+/// Default built-in WGSL billboard shader with procedural 2D SDF `atlas` shapes.
+pub const DEFAULT_BILLBOARD_WGSL: &str = include_str!("../../shaders/billboard.wgsl");
+
+/// Default built-in WGSL line shader for analytical grid, colliders, and entity gizmos.
+pub const DEFAULT_LINE_WGSL: &str = include_str!("../../shaders/line.wgsl");
+
+/// Built-in viewport bullet rendering style selectable in Studio Settings or toolbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RenderStyle {
+    /// DanmakuCore-style dual-shell 3D instanced crystal meshes with Depth32Float occlusion.
+    #[default]
+    Mesh3d,
+    /// Classic 2D camera-facing procedural SDF billboards (traditional STG look).
+    Billboard2d,
+}
+
+impl RenderStyle {
+    /// Lowercase tag serialized to TSX (`"3d"` or `"2d"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mesh3d => "3d",
+            Self::Billboard2d => "2d",
+        }
+    }
+
+    /// Parses `"2d"` / `"billboard"` as `Billboard2d`, otherwise `Mesh3d`.
+    pub fn from_str_tag(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("2d") || s.eq_ignore_ascii_case("billboard") {
+            Self::Billboard2d
+        } else {
+            Self::Mesh3d
+        }
+    }
+}
+
+/// Parsed `emit` statement schedule extracted from `.dmk` source for live line tracking.
+#[derive(Clone, Debug)]
+pub struct EmitLineSchedule {
+    /// 1-based line number in the `.dmk` source.
+    pub line: u32,
+    /// Enclosing `phase` name (or `"root"`).
+    pub phase: String,
+    /// Emitter identifier referenced by `emit`.
+    pub emitter: String,
+    /// First emission timestamp in seconds.
+    pub start_t: f64,
+    /// Active end timestamp in seconds (including shot lifetime estimate).
+    pub end_t: f64,
+    /// Approximate unit count per burst for display.
+    pub burst_units: usize,
+    /// Accent hex color for the live trace dot.
+    pub dot_color: &'static str,
+}
+
+/// Active `.dmk` or `.world` line currently executing at timestamp `t`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveEmitLine {
+    /// 1-based source line number.
+    pub line: u32,
+    /// Enclosing phase or world tag.
+    pub phase: String,
+    /// Emitter or world action identifier.
+    pub emitter: String,
+    /// Estimated active units from this line.
+    pub active_units: usize,
+    /// Accent dot hex color.
+    pub dot_color: &'static str,
+}
+
+/// Actionable compiler diagnostic mapped to a 0-based editor line/column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompileDiagnostic {
+    /// 0-based line index.
+    pub line: u32,
+    /// 0-based column index.
+    pub column: u32,
+    /// Human-readable error message with hint.
+    pub message: String,
+}
+
+/// Live telemetry snapshot exposed to the UI widgets.
+#[derive(Clone, Debug)]
+pub struct StudioTelemetry {
+    /// Total live rendered units at the current timestamp.
+    pub active_units: usize,
+    /// Units clamped by the SDF voxel terrain barrier (`t_wall`).
+    pub wall_clamped: usize,
+    /// Active solid voxel count at the current timestamp.
+    pub voxel_count: usize,
+    /// Proven Lipschitz upper bound `L` of the active SDF environment.
+    pub lipschitz_bound: f64,
+    /// Number of recorded `HostEvent`s in the `ReplayLog`.
+    pub replay_events: usize,
+    /// Active spell duration in seconds.
+    pub duration: f64,
+    /// Active compiled `.kir` schema version string.
+    pub kir_version: String,
+    /// Name of the active `.world` scenario.
+    pub world_name: String,
+}
+
+/// Thread-safe shared handle between the `nsh` UI thread and renderers.
+pub type SharedSession = Arc<Mutex<StudioSession>>;
+
+/// Full deterministic `kiseki-studio` simulation state pairing a `.dmk` spell with a `.world` scenario.
+pub struct StudioSession {
+    /// Workspace `.dmk`, `.world`, and `.wgsl` files.
+    pub files: Vec<WorkspaceFileEntry>,
+    /// Discovered workspace root directory (`{workspace}/spells`, `worlds`, `shaders`).
+    workspace_dir: PathBuf,
+    /// Index of the file currently open in the code editor.
+    pub active_file: usize,
+    /// Index of the active `.dmk` spell card loaded into the kernel.
+    pub active_dmk: usize,
+    /// Index of the active `.world` scenario loaded into the kernel (`None` = empty world).
+    pub active_world: Option<usize>,
+    /// How `active_world` was bound (`directive`, `sibling`, `override`, or `empty`).
+    pub world_binding: WorldBindingSource,
+    /// Optional manual override (`None` = auto-resolve, `Some(None)` = forced empty, `Some(Some(i))` = forced world).
+    world_override: Option<Option<usize>>,
+    /// Index of the active custom `.wgsl` shader (`None` = built-in `billboard.wgsl`).
+    pub active_shader: Option<usize>,
+    /// Monotonic revision bumped whenever the active `.wgsl` shader changes.
+    pub shader_revision: u64,
+    /// Whether the active `.wgsl` shader passed pre-flight structural validation.
+    pub shader_valid: bool,
+    /// Deterministic global simulation clock `t` (`f64`, seconds).
+    pub sim_time: f64,
+    /// Wall-clock timestamp of the most recent clock advancement (prevents double-ticking between GPU and UI).
+    last_clock_instant: Instant,
+    /// Whether playback is advancing automatically.
+    pub playing: bool,
+    /// Playback time-scale multiplier (e.g. `0.25`, `0.5`, `1.0`, `2.0`).
+    pub playback_speed: f64,
+    /// Whether the camera gently orbits during playback.
+    pub auto_orbit: bool,
+    /// Whether the 3D analytical ground grid is drawn.
+    pub show_grid: bool,
+    /// Built-in bullet rendering style (`Mesh3d` vs `Billboard2d`).
+    pub render_style: RenderStyle,
+    /// Camera yaw angle in radians.
+    pub orbit_yaw: f64,
+    /// Camera pitch angle in radians.
+    pub orbit_pitch: f64,
+    /// Camera orbit distance in world units.
+    pub orbit_distance: f64,
+    /// Camera look-at target `[x, y, z]` in world space.
+    pub camera_target: [f64; 3],
+    /// Whether programmable world entities (`player_0`, etc.) are drawn in the viewport.
+    pub show_target: bool,
+    /// Whether programmable SDF voxel terrain barriers are active and drawn.
+    pub show_terrain: bool,
+    /// Active compiler diagnostics for the currently open editor file.
+    pub diagnostics: Vec<CompileDiagnostic>,
+    /// Parsed `emit` schedules for live `.dmk` line highlighting.
+    pub emit_schedules: Vec<EmitLineSchedule>,
+    /// Latest live telemetry numbers updated on each render extraction.
+    pub telemetry: StudioTelemetry,
+    /// Monotonic revision counter bumped whenever `.kir`, `.world`, or replay state changes.
+    pub revision: u64,
+
+    // Deterministic kernel state
+    kir_bytes: Option<Vec<u8>>,
+    compiled_world: CompiledWorld,
+    world: SimulationWorld,
+    replay_log: ReplayLog,
+    barrier: WallBarrier,
+    advancement: AdvancementConfig,
+    engine: KisekiEngine,
+    lod_thresholds: LodThresholds,
+}
+
+impl StudioSession {
+    /// Initializes a studio session from `{workspace}/{spells,worlds,shaders}`.
+    pub fn new() -> Self {
+        let mut workspace_dir = PathBuf::from("assets");
+        let mut files = discover_workspace_files(&workspace_dir);
+        if files.is_empty() {
+            workspace_dir = PathBuf::from("../assets");
+            files = discover_workspace_files(&workspace_dir);
+        }
+        if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
+            files.push(WorkspaceFileEntry {
+                name: "spell_demo.dmk".to_owned(),
+                rel_path: "spells/spell_demo.dmk".to_owned(),
+                kind: WorkspaceFileKind::Dmk,
+                path: Some(workspace_dir.join("spells").join("spell_demo.dmk")),
+                content: DEFAULT_DMK_SOURCE.to_owned(),
+                dirty: false,
+            });
+        }
+        if !files.iter().any(|f| f.kind == WorkspaceFileKind::World) {
+            files.push(WorkspaceFileEntry {
+                name: "arena_demo.world".to_owned(),
+                rel_path: "worlds/arena_demo.world".to_owned(),
+                kind: WorkspaceFileKind::World,
+                path: Some(workspace_dir.join("worlds").join("arena_demo.world")),
+                content: DEFAULT_WORLD_SOURCE.to_owned(),
+                dirty: false,
+            });
+        }
+
+        let active_dmk = files
+            .iter()
+            .position(|f| f.kind == WorkspaceFileKind::Dmk)
+            .unwrap_or(0);
+
+        let mut session = Self {
+            files,
+            workspace_dir,
+            active_file: active_dmk,
+            active_dmk,
+            active_world: None,
+            world_binding: WorldBindingSource::Empty,
+            world_override: None,
+            active_shader: None,
+            shader_revision: 1,
+            shader_valid: true,
+            sim_time: 2.48,
+            last_clock_instant: Instant::now(),
+            playing: true,
+            playback_speed: 1.0,
+            auto_orbit: true,
+            show_grid: true,
+            render_style: RenderStyle::Mesh3d,
+            orbit_yaw: 0.58,
+            orbit_pitch: 0.42,
+            orbit_distance: 15.5,
+            camera_target: [0.0, 0.8, 0.0],
+            show_target: true,
+            show_terrain: true,
+            diagnostics: Vec::new(),
+            emit_schedules: Vec::new(),
+            telemetry: StudioTelemetry {
+                active_units: 0,
+                wall_clamped: 0,
+                voxel_count: 0,
+                lipschitz_bound: 1.0,
+                replay_events: 0,
+                duration: 12.0,
+                kir_version: "0.2.0".to_owned(),
+                world_name: String::new(),
+            },
+            revision: 1,
+            kir_bytes: None,
+            compiled_world: CompiledWorld::default(),
+            world: SimulationWorld::new(),
+            replay_log: ReplayLog::new(),
+            barrier: WallBarrier::new(),
+            advancement: AdvancementConfig {
+                max_iterations: 16,
+                epsilon: 1e-4,
+                normal_epsilon: 1e-3,
+            },
+            engine: KisekiEngine::new(),
+            lod_thresholds: LodThresholds {
+                high_max_dist: 28.0,
+                medium_max_dist: 64.0,
+                low_max_dist: 220.0,
+            },
+        };
+
+        let dmk_src = session.files[active_dmk].content.clone();
+        session.apply_world_for_active_dmk();
+        session.apply_shader_for_active_dmk();
+        session.compile_dmk_source(&dmk_src, true);
+        session
+    }
+
+    /// Advances `sim_time` (and optional `auto_orbit`) by real elapsed wall time since the last call.
+    ///
+    /// Safe to call from both the high-FPS `wgpu` render thread and the UI timer without double-ticking.
+    pub fn advance_clock(&mut self) {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_clock_instant)
+            .as_secs_f64()
+            .min(0.05);
+        self.last_clock_instant = now;
+        if self.playing && dt > 0.0 {
+            let dur = self.telemetry.duration.max(1.0);
+            let speed = self.playback_speed.clamp(0.1, 4.0);
+            self.sim_time = (self.sim_time + dt * speed) % dur;
+            if self.auto_orbit {
+                self.orbit_yaw += dt * 0.18;
+            }
+        }
+    }
+
+    /// Returns the display name of the active workspace root directory.
+    pub fn workspace_name(&self) -> String {
+        self.workspace_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("workspace")
+            .to_owned()
+    }
+
+    /// Returns the absolute project root directory (parent of `assets/` when applicable), POSIX-formatted.
+    pub fn project_root_path(&self) -> String {
+        let abs = fs::canonicalize(&self.workspace_dir).unwrap_or_else(|_| self.workspace_dir.clone());
+        let root = if abs.file_name().and_then(|n| n.to_str()) == Some("assets") {
+            abs.parent().unwrap_or(&abs)
+        } else {
+            &abs
+        };
+        let s = root.to_string_lossy().replace('\\', "/");
+        s.strip_prefix("//?/").unwrap_or(&s).to_owned()
+    }
+
+    /// Returns the currently open file in the code editor.
+    pub fn current_file(&self) -> &WorkspaceFileEntry {
+        &self.files[self.active_file]
+    }
+
+    /// Returns the active WGSL billboard shader source (custom `.wgsl` or built-in default).
+    pub fn active_shader_source(&self) -> &str {
+        if let Some(idx) = self.active_shader
+            && let Some(file) = self.files.get(idx)
+            && file.kind == WorkspaceFileKind::Wgsl
+        {
+            return file.content.as_str();
+        }
+        DEFAULT_BILLBOARD_WGSL
+    }
+
+    /// Evaluates all programmable world entities at `self.sim_time`.
+    pub fn evaluated_entities(&self) -> Vec<(String, [f64; 3])> {
+        self.compiled_world
+            .entities
+            .iter()
+            .map(|e| (e.name.clone(), e.path.eval(self.sim_time)))
+            .collect()
+    }
+
+    /// Returns the primary target pose (`player_0`, or first entity) at `self.sim_time`.
+    pub fn primary_target_pose(&self) -> [f64; 3] {
+        if let Some(first) = self.compiled_world.entities.first() {
+            first.path.eval(self.sim_time)
+        } else {
+            [0.0, 0.9, 0.0]
+        }
+    }
+
+    /// Returns the world-space `f64` emission origin of the paired `.dmk` spell at `self.sim_time`.
+    pub fn emitter_origin(&self) -> [f64; 3] {
+        self.compiled_world.emitter_origin_at(self.sim_time)
+    }
+
+    /// Returns the deterministic active solid voxel coordinates at `self.sim_time`.
+    pub fn current_terrain_blocks(&self) -> Vec<[i32; 3]> {
+        self.compiled_world.solid_voxels_at(self.sim_time)
+    }
+
+    /// Returns the deterministic active analytical 3D solids at `self.sim_time`.
+    pub fn current_solids(&self) -> Vec<(String, AnalyticSolid)> {
+        self.compiled_world.solids_at(self.sim_time)
+    }
+
+    /// Returns the timestamps and labels of recorded `HostEvent`s in the `ReplayLog`.
+    pub fn replay_markers(&self) -> Vec<(f64, &'static str)> {
+        self.replay_log
+            .events()
+            .iter()
+            .map(|ev| (ev.timestamp(), ev.label()))
+            .collect()
+    }
+
+    /// Selects a `.dmk` or `.world` file by index.
+    ///
+    /// Selecting a `.dmk` resets any temporary world override and resolves its paired `.world`
+    /// (`// @world` directive -> sibling match -> empty world). Selecting a `.world` opens it
+    /// in the editor and previews it as a manual override against the active `.dmk`.
+    pub fn select_file(&mut self, index: usize) {
+        if index >= self.files.len() {
+            return;
+        }
+        self.active_file = index;
+        let kind = self.files[index].kind;
+        let src = self.files[index].content.clone();
+        match kind {
+            WorkspaceFileKind::Dmk => {
+                self.active_dmk = index;
+                self.world_override = None;
+                self.apply_world_for_active_dmk();
+                self.apply_shader_for_active_dmk();
+                self.compile_dmk_source(&src, true);
+            }
+            WorkspaceFileKind::World => {
+                self.world_override = Some(Some(index));
+                self.active_world = Some(index);
+                self.world_binding = WorldBindingSource::ManualOverride;
+                self.compile_world_source(&src, true);
+            }
+            WorkspaceFileKind::Wgsl => {
+                self.active_shader = Some(index);
+                self.compile_wgsl_source(&src, true);
+            }
+        }
+    }
+
+    /// Manually overrides or restores the active `.world` without changing the open editor file.
+    ///
+    /// - `world_index <= -2`: clear override and restore automatic binding for the active `.dmk`.
+    /// - `world_index == -1`: override to a clean empty world (no terrain or host events).
+    /// - `world_index >= 0`: override to the specified `.world` file index.
+    pub fn set_world_override(&mut self, world_index: i32) {
+        if world_index <= -2 {
+            self.world_override = None;
+        } else if world_index == -1 {
+            self.world_override = Some(None);
+        } else {
+            let idx = world_index as usize;
+            if idx < self.files.len() && self.files[idx].kind == WorkspaceFileKind::World {
+                self.world_override = Some(Some(idx));
+            } else {
+                return;
+            }
+        }
+        self.apply_world_for_active_dmk();
+    }
+
+    /// Resolves and applies the `.world` (or clean empty world) for the currently active `.dmk`.
+    fn apply_world_for_active_dmk(&mut self) {
+        if let Some(forced) = self.world_override {
+            self.active_world = forced;
+            self.world_binding = WorldBindingSource::ManualOverride;
+        } else {
+            let dmk = &self.files[self.active_dmk];
+            let mut world_indices = Vec::new();
+            let mut candidates = Vec::new();
+            for (idx, f) in self.files.iter().enumerate() {
+                if f.kind == WorkspaceFileKind::World {
+                    world_indices.push(idx);
+                    candidates.push(WorldCandidate {
+                        path: f.path.as_deref(),
+                        name: f.name.as_str(),
+                    });
+                }
+            }
+            if let Some((cand_pos, source)) =
+                resolve_world_binding(dmk.path.as_deref(), &dmk.name, &dmk.content, &candidates)
+            {
+                self.active_world = Some(world_indices[cand_pos]);
+                self.world_binding = source;
+            } else {
+                self.active_world = None;
+                self.world_binding = WorldBindingSource::Empty;
+            }
+        }
+
+        if let Some(w_idx) = self.active_world {
+            let src = self.files[w_idx].content.clone();
+            let update_diags = self.active_file == w_idx;
+            self.compile_world_source(&src, update_diags);
+        } else {
+            self.compiled_world = CompiledWorld::default();
+            self.telemetry.world_name.clear();
+            self.rebuild_world_and_replay();
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Applies an edit from the `nsh` code editor and immediately recompiles `.dmk`, `.world`, or `.wgsl`.
+    pub fn update_active_source(&mut self, new_source: String) {
+        if self.files[self.active_file].content == new_source {
+            return;
+        }
+        let kind = self.files[self.active_file].kind;
+        self.files[self.active_file].content = new_source.clone();
+        self.files[self.active_file].dirty = true;
+        match kind {
+            WorkspaceFileKind::Dmk => {
+                if self.world_override.is_none() {
+                    self.apply_world_for_active_dmk();
+                }
+                self.apply_shader_for_active_dmk();
+                self.compile_dmk_source(&new_source, true);
+            }
+            WorkspaceFileKind::World => self.compile_world_source(&new_source, true),
+            WorkspaceFileKind::Wgsl => {
+                self.active_shader = Some(self.active_file);
+                self.compile_wgsl_source(&new_source, true);
+            }
+        }
+    }
+
+    /// Saves the currently open file back to disk when a path is known.
+    pub fn save_active_file(&mut self) -> Result<(), String> {
+        self.save_file(self.active_file)
+    }
+
+    /// Compiles `.dmk` source into `.kir` and rebuilds the simulation with the active `.world`.
+    fn compile_dmk_source(&mut self, source: &str, update_diagnostics: bool) {
+        self.emit_schedules = parse_emit_schedules(source);
+        self.telemetry.duration = parse_spell_duration(source).unwrap_or(12.0).max(1.0);
+
+        match compile_dmk_to_kir(source) {
+            Ok(kir_bytes) => {
+                if update_diagnostics {
+                    self.diagnostics.clear();
+                }
+                self.telemetry.kir_version = format!(
+                    "{}.{}.{}",
+                    CURRENT_SCHEMA_VERSION.major,
+                    CURRENT_SCHEMA_VERSION.minor,
+                    CURRENT_SCHEMA_VERSION.patch
+                );
+                self.kir_bytes = Some(kir_bytes);
+                self.rebuild_world_and_replay();
+            }
+            Err(_) => {
+                if update_diagnostics {
+                    self.diagnostics = diagnose_dmk(source)
+                        .into_iter()
+                        .map(|d| CompileDiagnostic {
+                            line: d.range.start.line,
+                            column: d.range.start.character,
+                            message: d.message,
+                        })
+                        .collect();
+                }
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Compiles `.world` declarative source into terrain, analytical entities, and `ReplayLog`.
+    fn compile_world_source(&mut self, source: &str, update_diagnostics: bool) {
+        match parse_world_script_diagnostics(source) {
+            Ok(compiled) => {
+                if update_diagnostics {
+                    self.diagnostics.clear();
+                }
+                self.telemetry.world_name = compiled.name.clone();
+                self.compiled_world = compiled;
+                self.rebuild_world_and_replay();
+            }
+            Err(_) => {
+                if update_diagnostics {
+                    self.diagnostics = diagnose_world(source)
+                        .into_iter()
+                        .map(|d| CompileDiagnostic {
+                            line: d.range.start.line,
+                            column: d.range.start.character,
+                            message: d.message,
+                        })
+                        .collect();
+                }
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Rebuilds the deterministic `SimulationWorld` and compiles the `.world` `ReplayLog`.
+    fn rebuild_world_and_replay(&mut self) {
+        let Some(kir_bytes) = &self.kir_bytes else {
+            return;
+        };
+        let host_bindings = parse_wgsl_asset_bindings(self.active_shader_source());
+        let mut world = SimulationWorld::new();
+        if let Err(err) = self.compiled_world.load_kir_into_world_with_bindings(
+            &mut world,
+            kir_bytes,
+            &host_bindings,
+        ) {
+            if self.current_file().kind == WorkspaceFileKind::Dmk && self.diagnostics.is_empty() {
+                self.diagnostics.push(CompileDiagnostic {
+                    line: 0,
+                    column: 0,
+                    message: format!(
+                        "{err} (declare '// @atlas <id> = <name>' in the active .wgsl shader)"
+                    ),
+                });
+            }
+            return;
+        }
+        let replay = self.compiled_world.compile_replay_log(&world);
+        let mut replay_env = self.compiled_world.build_environment_at(0.0);
+        if let Err(err) = replay.replay_all(&mut world, &mut replay_env)
+            && self.diagnostics.is_empty()
+        {
+            self.diagnostics.push(CompileDiagnostic {
+                line: 0,
+                column: 0,
+                message: format!("replay application failed: {err}"),
+            });
+        }
+
+        self.world = world;
+        self.replay_log = replay;
+        self.barrier = WallBarrier::new();
+        self.telemetry.lipschitz_bound = replay_env.lipschitz_bound().value();
+        self.telemetry.replay_events = self.replay_log.len();
+    }
+
+    /// Returns the currently executing lines for whichever file (`.dmk` or `.world`) is open.
+    pub fn active_emit_lines(&self) -> Vec<ActiveEmitLine> {
+        let t = self.sim_time;
+        match self.current_file().kind {
+            WorkspaceFileKind::Dmk => self
+                .emit_schedules
+                .iter()
+                .filter(|s| t >= s.start_t && t <= s.end_t)
+                .map(|s| ActiveEmitLine {
+                    line: s.line,
+                    phase: s.phase.clone(),
+                    emitter: s.emitter.clone(),
+                    active_units: s.burst_units,
+                    dot_color: s.dot_color,
+                })
+                .collect(),
+            WorkspaceFileKind::World => self
+                .compiled_world
+                .events
+                .iter()
+                .filter(|ev| t >= ev.t && t <= ev.t + 0.75)
+                .map(|ev| ActiveEmitLine {
+                    line: ev.line,
+                    phase: format!("t={:.2}s", ev.t),
+                    emitter: ev.action.tag().to_owned(),
+                    active_units: 1,
+                    dot_color: "#4ade80",
+                })
+                .collect(),
+            WorkspaceFileKind::Wgsl => Vec::new(),
+        }
+    }
+
+    /// Extracts a Tier-2 [`ExportBatch`] at `self.sim_time` using dynamic `.world` SDF terrain
+    /// clamping when `self.show_terrain` is enabled.
+    pub fn extract_batch(&mut self, camera: &CameraSnapshot) -> ExportBatch {
+        let t = self.sim_time;
+        let raw_batch = self
+            .engine
+            .extract_export_batch(&self.world, camera, &self.lod_thresholds, t)
+            .unwrap_or(ExportBatch {
+                instances: Vec::new(),
+            });
+
+        let voxels_now = self.compiled_world.solid_voxels_at(t);
+        let solids_now = self.compiled_world.solids_at(t);
+        self.telemetry.voxel_count = voxels_now.len() + solids_now.len();
+
+        if !self.show_terrain || (voxels_now.is_empty() && solids_now.is_empty()) {
+            self.telemetry.active_units = raw_batch.instances.len();
+            self.telemetry.wall_clamped = 0;
+            return raw_batch;
+        }
+
+        let terrain_now: CompositeEnvironmentSnapshot = self.compiled_world.build_environment_at(t);
+        self.telemetry.lipschitz_bound = terrain_now.lipschitz_bound().value();
+
+        let mut terrain_ctx = TerrainBarrierContext {
+            env: &terrain_now,
+            barrier: &mut self.barrier,
+            advancement: &self.advancement,
+        };
+        let terrain_batch = self
+            .engine
+            .extract_export_batch_with_terrain(
+                &self.world,
+                &mut terrain_ctx,
+                camera,
+                &self.lod_thresholds,
+                t,
+            )
+            .unwrap_or_else(|_| raw_batch.clone());
+
+        let clamped = raw_batch
+            .instances
+            .len()
+            .saturating_sub(terrain_batch.instances.len());
+        self.telemetry.active_units = terrain_batch.instances.len();
+        self.telemetry.wall_clamped = clamped;
+        terrain_batch
+    }
+}
+
+impl Default for StudioSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn parse_spell_duration(source: &str) -> Option<f64> {
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("duration:")
+            && let Ok(val) = rest.trim().parse::<f64>()
+        {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn parse_emit_schedules(source: &str) -> Vec<EmitLineSchedule> {
+    let palette = ["#38bdf8", "#fbbf24", "#fb7185", "#4ade80", "#a78bfa"];
+    let mut current_phase = "root".to_owned();
+    let mut schedules = Vec::new();
+
+    for (idx, raw) in source.lines().enumerate() {
+        let line_no = (idx + 1) as u32;
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed.strip_prefix("phase ") {
+            let phase_name = rest
+                .split(|c: char| c.is_whitespace() || c == '{')
+                .next()
+                .unwrap_or("phase");
+            current_phase = phase_name.to_owned();
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("emit ")
+            && let Some(paren) = rest.find('(')
+        {
+            let emitter = rest[..paren].trim().to_owned();
+            let args = rest[paren + 1..].trim_end_matches(')');
+            let start_t = extract_named_f64(args, "at:").unwrap_or(0.0);
+            let repeat = extract_named_f64(args, "repeat:").unwrap_or(1.0).max(1.0);
+            let every = extract_named_f64(args, "every:").unwrap_or(0.0).max(0.0);
+            let end_t = start_t + (repeat - 1.0) * every + 5.0;
+            let color = palette[schedules.len() % palette.len()];
+            schedules.push(EmitLineSchedule {
+                line: line_no,
+                phase: current_phase.clone(),
+                emitter,
+                start_t,
+                end_t,
+                burst_units: (repeat as usize) * 18,
+                dot_color: color,
+            });
+        }
+    }
+
+    schedules
+}
+
+fn extract_named_f64(args: &str, key: &str) -> Option<f64> {
+    let pos = args.find(key)?;
+    let tail = &args[pos + key.len()..];
+    let token = tail
+        .trim_start()
+        .split(|c: char| c == ',' || c == ')' || c.is_whitespace())
+        .next()?;
+    token.parse::<f64>().ok()
+}

@@ -1,0 +1,588 @@
+//! Deterministic chronological evaluation of declarative [`TriggerRule`] combinators.
+
+use kiseki_ir::{
+    AppearancePatch, LifecycleAction, ProximityKind, TagFilter, TrajectoryPrimitive, TriggerPatch,
+    TriggerRule, Vec3,
+};
+
+use crate::collision::{AdvancementConfig, WallBarrier};
+use crate::environment::EnvironmentField;
+use crate::error::CoreError;
+use crate::math::SimTime;
+use crate::replay::{HostEvent, ReplayEnvironment, ReplayLog};
+use crate::simulation::loader::rotate_yaw;
+use crate::simulation::SimulationWorld;
+use crate::storage::{SegmentHeader, SegmentId, SegmentRecord, UnitId};
+
+/// Evaluates the exact analytical `f64` velocity vector `dP/dt` of `traj` at local time `tau`.
+pub fn eval_trajectory_velocity(traj: &TrajectoryPrimitive, tau: f64) -> Vec3 {
+    match *traj {
+        TrajectoryPrimitive::Static { .. } => Vec3::ZERO,
+        TrajectoryPrimitive::Linear { velocity, .. } => velocity,
+        TrajectoryPrimitive::ConstantAcceleration {
+            velocity,
+            acceleration,
+            ..
+        } => Vec3::new(
+            velocity.x + acceleration.x * tau,
+            velocity.y + acceleration.y * tau,
+            velocity.z + acceleration.z * tau,
+        ),
+        TrajectoryPrimitive::CircularArc {
+            radius,
+            initial_angle,
+            angular_velocity,
+            axial_velocity,
+            ..
+        } => {
+            let theta = initial_angle + angular_velocity * tau;
+            let (s, c) = theta.sin_cos();
+            Vec3::new(
+                -radius * angular_velocity * s,
+                axial_velocity,
+                radius * angular_velocity * c,
+            )
+        }
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => {
+            let d = duration.max(1e-12);
+            let s = (tau / d).clamp(0.0, 1.0);
+            let dh00 = 6.0 * s * s - 6.0 * s;
+            let dh10 = 3.0 * s * s - 4.0 * s + 1.0;
+            let dh01 = -6.0 * s * s + 6.0 * s;
+            let dh11 = 3.0 * s * s - 2.0 * s;
+            Vec3::new(
+                (dh00 * p0.x + dh01 * p1.x) / d + dh10 * v0.x + dh11 * v1.x,
+                (dh00 * p0.y + dh01 * p1.y) / d + dh10 * v0.y + dh11 * v1.y,
+                (dh00 * p0.z + dh01 * p1.z) / d + dh10 * v0.z + dh11 * v1.z,
+            )
+        }
+    }
+}
+
+const MAX_PROXIMITY_TRANSITIONS: u32 = 8;
+const EXIT_HYSTERESIS: f64 = 0.15;
+const PROXIMITY_SAMPLE_STEP: f64 = 0.04;
+
+struct PendingTriggerEvent {
+    t: SimTime,
+    unit: UnitId,
+    split: Option<(TrajectoryPrimitive, SegmentHeader)>,
+    zone_update: Option<bool>,
+    fired_rule: Option<usize>,
+}
+
+struct UnitEvalWindow {
+    unit: UnitId,
+    t_birth: SimTime,
+    tail_seg_id: SegmentId,
+    seg: SegmentRecord,
+    seg_end: SimTime,
+}
+
+impl SimulationWorld {
+    /// Evaluates all declarative [`TriggerRule`]s (`WallReflect`, `Homing`, `Proximity`,
+    /// `TimedPatch`) up to `t_horizon` in deterministic chronological order, applying and
+    /// recording each Copy-on-Time-Split or Kill as a [`HostEvent`] in `replay`.
+    pub fn evaluate_triggers_up_to<E: EnvironmentField + ReplayEnvironment>(
+        &mut self,
+        env: &mut E,
+        barrier: &mut WallBarrier,
+        cfg: &AdvancementConfig,
+        t_horizon: SimTime,
+        replay: &mut ReplayLog,
+    ) -> Result<usize, CoreError> {
+        if !t_horizon.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t_horizon,
+                context: "SimulationWorld::evaluate_triggers_up_to",
+            });
+        }
+        if self.unit_triggers.is_empty() {
+            return Ok(0);
+        }
+
+        let mut trigger_units: Vec<UnitId> = self.unit_triggers.keys().copied().collect();
+        trigger_units.sort_unstable();
+
+        let mut total_fired = 0usize;
+        let max_passes = trigger_units.len().saturating_mul(16).max(16);
+
+        for _ in 0..max_passes {
+            let mut next_event: Option<PendingTriggerEvent> = None;
+
+            for &unit in &trigger_units {
+                let Some(win) = self.unit_tail_window(unit, t_horizon)? else {
+                    continue;
+                };
+                let rules = self.unit_triggers.get(&unit).cloned().unwrap_or_default();
+                for (rule_idx, rule) in rules.into_iter().enumerate() {
+                    let candidate =
+                        self.evaluate_single_rule(&win, rule_idx, rule, env, barrier, cfg)?;
+                    if let Some(ev) = candidate
+                        && next_event
+                            .as_ref()
+                            .is_none_or(|best| (ev.t, ev.unit) < (best.t, best.unit))
+                    {
+                        next_event = Some(ev);
+                    }
+                }
+            }
+
+            let Some(ev) = next_event else {
+                break;
+            };
+            self.apply_trigger_event(ev, env, replay)?;
+            total_fired += 1;
+        }
+
+        Ok(total_fired)
+    }
+
+    fn unit_tail_window(
+        &self,
+        unit: UnitId,
+        t_horizon: SimTime,
+    ) -> Result<Option<UnitEvalWindow>, CoreError> {
+        let idx = self.units.index(unit)?;
+        let t_birth = self.units.t_birth[idx];
+        let t_death = self.units.t_raw_death[idx].min(self.units.t_kill[idx]);
+        if t_birth >= t_horizon || t_birth >= t_death {
+            return Ok(None);
+        }
+        let offset = self.units.seg_offset[idx];
+        let count = self.units.seg_count[idx];
+        if count == 0 {
+            return Ok(None);
+        }
+        let tail_seg_id = if count == 1 && SegmentId(offset).is_columnar() {
+            SegmentId(offset)
+        } else {
+            SegmentId(offset + count - 1)
+        };
+        let Some(seg) = self.segment_record(tail_seg_id) else {
+            return Ok(None);
+        };
+        let seg_end = seg.t_end.min(t_death).min(t_horizon);
+        if seg.t_start >= seg_end {
+            return Ok(None);
+        }
+        Ok(Some(UnitEvalWindow {
+            unit,
+            t_birth,
+            tail_seg_id,
+            seg,
+            seg_end,
+        }))
+    }
+
+    fn evaluate_single_rule<E: EnvironmentField>(
+        &self,
+        win: &UnitEvalWindow,
+        rule_idx: usize,
+        rule: TriggerRule,
+        env: &E,
+        barrier: &mut WallBarrier,
+        cfg: &AdvancementConfig,
+    ) -> Result<Option<PendingTriggerEvent>, CoreError> {
+        match rule {
+            TriggerRule::WallReflect {
+                restitution,
+                max_bounces,
+            } => self.eval_wall_reflect(win, restitution, max_bounces, env, barrier, cfg),
+            TriggerRule::Homing {
+                at_local_t,
+                target_tag,
+                speed,
+            } => self.eval_homing(win, rule_idx, at_local_t, &target_tag, speed),
+            TriggerRule::TimedPatch { at_local_t, patch } => {
+                self.eval_timed_patch(win, rule_idx, at_local_t, &patch)
+            }
+            TriggerRule::Proximity {
+                kind,
+                filter,
+                radius,
+                patch,
+            } => self.eval_proximity(win, kind, &filter, radius, &patch),
+        }
+    }
+
+    fn eval_wall_reflect<E: EnvironmentField>(
+        &self,
+        win: &UnitEvalWindow,
+        restitution: f64,
+        max_bounces: u32,
+        env: &E,
+        barrier: &mut WallBarrier,
+        cfg: &AdvancementConfig,
+    ) -> Result<Option<PendingTriggerEvent>, CoreError> {
+        if win.seg.header.bounce_count >= max_bounces {
+            return Ok(None);
+        }
+        let Some(hit) = barrier.resolve_wall_hit(
+            self,
+            env,
+            win.unit,
+            win.seg.t_start,
+            win.seg_end,
+            cfg,
+        )?
+        else {
+            return Ok(None);
+        };
+        if hit.t_hit <= win.seg.t_start || hit.t_hit >= win.seg.t_end {
+            return Ok(None);
+        }
+        let vel = eval_trajectory_velocity(&win.seg.trajectory, hit.t_hit - win.seg.t_start);
+        let vn = vel.x * hit.normal.x + vel.y * hit.normal.y + vel.z * hit.normal.z;
+        if vn >= 0.0 {
+            return Ok(None);
+        }
+        let factor = 1.0 + restitution;
+        let reflected = Vec3::new(
+            vel.x - factor * vn * hit.normal.x,
+            vel.y - factor * vn * hit.normal.y,
+            vel.z - factor * vn * hit.normal.z,
+        );
+        let start_pos = Vec3::new(
+            hit.position.x + hit.normal.x * (cfg.epsilon * 4.0),
+            hit.position.y + hit.normal.y * (cfg.epsilon * 4.0),
+            hit.position.z + hit.normal.z * (cfg.epsilon * 4.0),
+        );
+        let next_traj = match win.seg.trajectory {
+            TrajectoryPrimitive::ConstantAcceleration { acceleration, .. } => {
+                TrajectoryPrimitive::constant_acceleration(start_pos, reflected, acceleration)?
+            }
+            _ => TrajectoryPrimitive::linear(start_pos, reflected)?,
+        };
+        let mut next_header = win.seg.header;
+        next_header.bounce_count = next_header.bounce_count.saturating_add(1);
+        next_header.trigger_generation = next_header.trigger_generation.saturating_add(1);
+        Ok(Some(PendingTriggerEvent {
+            t: hit.t_hit,
+            unit: win.unit,
+            split: Some((next_traj, next_header)),
+            zone_update: None,
+            fired_rule: None,
+        }))
+    }
+
+    fn eval_homing(
+        &self,
+        win: &UnitEvalWindow,
+        rule_idx: usize,
+        at_local_t: f64,
+        target_tag: &str,
+        speed: f64,
+    ) -> Result<Option<PendingTriggerEvent>, CoreError> {
+        if self.fired_rules.contains(&(win.unit, rule_idx)) {
+            return Ok(None);
+        }
+        let is_birth_aim = at_local_t <= 1e-9;
+        let t_split = if is_birth_aim {
+            win.t_birth + 1e-4
+        } else {
+            win.t_birth + at_local_t
+        };
+        if t_split <= win.seg.t_start || t_split >= win.seg_end {
+            return Ok(None);
+        }
+        let Some(snap) = self.entity_snapshot_at(target_tag, t_split) else {
+            return Ok(None);
+        };
+        let cur_pos = self.eval_segment_position(win.unit, win.tail_seg_id, t_split)?;
+        let delta = snap.position - cur_pos;
+        let len = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
+        if len <= 1e-9 {
+            return Ok(None);
+        }
+        let mut aim_dir = Vec3::new(delta.x / len, delta.y / len, delta.z / len);
+        if is_birth_aim && let Some(&base_dir) = self.unit_base_dir.get(&win.unit) {
+            let spread_yaw = base_dir.z.atan2(base_dir.x);
+            if spread_yaw.abs() > 1e-6 {
+                aim_dir = rotate_yaw(aim_dir, spread_yaw);
+            }
+        }
+        let vel = Vec3::new(aim_dir.x * speed, aim_dir.y * speed, aim_dir.z * speed);
+        let next_traj = TrajectoryPrimitive::linear(cur_pos, vel)?;
+        let mut next_header = win.seg.header;
+        next_header.trigger_generation = next_header.trigger_generation.saturating_add(1);
+        Ok(Some(PendingTriggerEvent {
+            t: t_split,
+            unit: win.unit,
+            split: Some((next_traj, next_header)),
+            zone_update: None,
+            fired_rule: Some(rule_idx),
+        }))
+    }
+
+    fn eval_timed_patch(
+        &self,
+        win: &UnitEvalWindow,
+        rule_idx: usize,
+        at_local_t: f64,
+        patch: &TriggerPatch,
+    ) -> Result<Option<PendingTriggerEvent>, CoreError> {
+        if self.fired_rules.contains(&(win.unit, rule_idx)) {
+            return Ok(None);
+        }
+        let t_split = win.t_birth + at_local_t;
+        if t_split <= win.seg.t_start || t_split >= win.seg_end {
+            return Ok(None);
+        }
+        let split = if patch.lifecycle == LifecycleAction::Kill {
+            None
+        } else {
+            Some(self.build_patched_segment(win, t_split, patch)?)
+        };
+        Ok(Some(PendingTriggerEvent {
+            t: t_split,
+            unit: win.unit,
+            split,
+            zone_update: None,
+            fired_rule: Some(rule_idx),
+        }))
+    }
+
+    fn eval_proximity(
+        &self,
+        win: &UnitEvalWindow,
+        kind: ProximityKind,
+        filter: &TagFilter,
+        radius: f64,
+        patch: &TriggerPatch,
+    ) -> Result<Option<PendingTriggerEvent>, CoreError> {
+        if win.seg.header.trigger_generation >= MAX_PROXIMITY_TRANSITIONS {
+            return Ok(None);
+        }
+        let currently_in = self.unit_in_zone.get(&win.unit).copied().unwrap_or(false);
+        let want_enter = kind == ProximityKind::Enter;
+        if want_enter == currently_in {
+            return Ok(None);
+        }
+        let Some((inc_mask, exc_mask)) = self.resolve_tag_filter(filter) else {
+            return Ok(None);
+        };
+        let thresh = if want_enter {
+            radius
+        } else {
+            radius + EXIT_HYSTERESIS
+        };
+        let thresh_sq = thresh * thresh;
+
+        let mut probe_t = win.seg.t_start + PROXIMITY_SAMPLE_STEP;
+        let mut found_t: Option<SimTime> = None;
+        while probe_t < win.seg_end {
+            let up = self.eval_segment_position(win.unit, win.tail_seg_id, probe_t)?;
+            let any_near =
+                self.any_matching_entity_within_sq(inc_mask, exc_mask, up, probe_t, thresh_sq);
+            if (want_enter && any_near) || (!want_enter && !any_near) {
+                found_t = Some(probe_t);
+                break;
+            }
+            probe_t += PROXIMITY_SAMPLE_STEP;
+        }
+        let Some(t_split) = found_t else {
+            return Ok(None);
+        };
+
+        let split = if patch.lifecycle == LifecycleAction::Kill {
+            None
+        } else {
+            Some(self.build_patched_segment(win, t_split, patch)?)
+        };
+        Ok(Some(PendingTriggerEvent {
+            t: t_split,
+            unit: win.unit,
+            split,
+            zone_update: Some(want_enter),
+            fired_rule: None,
+        }))
+    }
+
+    fn apply_trigger_event<E: ReplayEnvironment>(
+        &mut self,
+        ev: PendingTriggerEvent,
+        env: &mut E,
+        replay: &mut ReplayLog,
+    ) -> Result<(), CoreError> {
+        let host_ev = match ev.split {
+            Some((next_traj, next_header)) => {
+                HostEvent::split_unit(ev.t, ev.unit, next_traj, next_header)
+            }
+            None => HostEvent::kill_unit(ev.t, ev.unit),
+        };
+        replay.apply_and_record(host_ev, self, env)?;
+        if let Some(in_zone) = ev.zone_update {
+            self.unit_in_zone.insert(ev.unit, in_zone);
+        }
+        if let Some(r_idx) = ev.fired_rule {
+            self.fired_rules.insert((ev.unit, r_idx));
+        }
+        Ok(())
+    }
+
+    fn build_patched_segment(
+        &self,
+        win: &UnitEvalWindow,
+        t_split: SimTime,
+        patch: &TriggerPatch,
+    ) -> Result<(TrajectoryPrimitive, SegmentHeader), CoreError> {
+        let tau_split = t_split - win.seg.t_start;
+        let cur_pos = self.eval_segment_position(win.unit, win.tail_seg_id, t_split)?;
+        let next_traj = self.build_patched_trajectory(win.unit, &win.seg.trajectory, cur_pos, tau_split, patch)?;
+        let next_header = self.build_patched_header(win.unit, win.seg.header, patch);
+        Ok((next_traj, next_header))
+    }
+
+    fn build_patched_trajectory(
+        &self,
+        unit: UnitId,
+        traj: &TrajectoryPrimitive,
+        cur_pos: Vec3,
+        tau_split: f64,
+        patch: &TriggerPatch,
+    ) -> Result<TrajectoryPrimitive, CoreError> {
+        if let TrajectoryPrimitive::CircularArc {
+            center,
+            radius: arc_r,
+            initial_angle,
+            angular_velocity,
+            axial_velocity,
+        } = *traj
+            && patch.acceleration.is_none()
+        {
+            let base_w = self
+                .unit_base_omega
+                .get(&unit)
+                .copied()
+                .unwrap_or(angular_velocity);
+            let new_omega = if let Some(explicit_w) = patch.angular_velocity_rad {
+                explicit_w
+            } else if let Some(ang_s) = patch.angular_scale {
+                base_w * ang_s
+            } else if let Some(spd_s) = patch.speed_scale {
+                base_w * spd_s
+            } else {
+                angular_velocity
+            };
+            let new_axial = patch
+                .speed_scale
+                .map_or(axial_velocity, |spd_s| axial_velocity * spd_s);
+            let theta_now = initial_angle + angular_velocity * tau_split;
+            let new_center = Vec3::new(center.x, center.y + axial_velocity * tau_split, center.z);
+            return Ok(TrajectoryPrimitive::circular_arc(
+                new_center, arc_r, theta_now, new_omega, new_axial,
+            )?);
+        }
+
+        let cur_vel = eval_trajectory_velocity(traj, tau_split);
+        let cur_speed = (cur_vel.x * cur_vel.x + cur_vel.y * cur_vel.y + cur_vel.z * cur_vel.z).sqrt();
+        let base_speed = self.unit_base_speed.get(&unit).copied().unwrap_or(cur_speed);
+        let base_dir = self
+            .unit_base_dir
+            .get(&unit)
+            .copied()
+            .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+        let next_vel = if let Some(scale) = patch.speed_scale {
+            let target_speed = base_speed * scale;
+            if target_speed <= 1e-9 {
+                Vec3::ZERO
+            } else if cur_speed > 1e-9 {
+                let s = target_speed / cur_speed;
+                Vec3::new(cur_vel.x * s, cur_vel.y * s, cur_vel.z * s)
+            } else {
+                Vec3::new(
+                    base_dir.x * target_speed,
+                    base_dir.y * target_speed,
+                    base_dir.z * target_speed,
+                )
+            }
+        } else {
+            cur_vel
+        };
+        if let Some(acc) = patch.acceleration {
+            Ok(TrajectoryPrimitive::constant_acceleration(cur_pos, next_vel, acc)?)
+        } else if next_vel == Vec3::ZERO {
+            Ok(TrajectoryPrimitive::static_at(cur_pos)?)
+        } else {
+            Ok(TrajectoryPrimitive::linear(cur_pos, next_vel)?)
+        }
+    }
+
+    fn build_patched_header(
+        &self,
+        unit: UnitId,
+        mut next_header: SegmentHeader,
+        patch: &TriggerPatch,
+    ) -> SegmentHeader {
+        match patch.appearance {
+            AppearancePatch::Keep => {}
+            AppearancePatch::SetColor(rgba) => {
+                next_header.appearance.base_color = rgba;
+                next_header.appearance.color_cycle = None;
+            }
+            AppearancePatch::SetCycle(cycle) => {
+                next_header.appearance.color_cycle = Some(cycle);
+            }
+            AppearancePatch::RestoreBase => {
+                if let Some(&base_app) = self.unit_base_appearance.get(&unit) {
+                    next_header.appearance = base_app;
+                }
+            }
+        }
+        if let Some(em) = patch.emissive {
+            next_header.appearance.base_emissive = em;
+        }
+        next_header.trigger_generation = next_header.trigger_generation.saturating_add(1);
+        next_header
+    }
+
+    fn resolve_tag_filter(&self, filter: &TagFilter) -> Option<(u64, u64)> {
+        let mut inc = 0_u64;
+        for tag in &filter.include {
+            let bit = *self.tag_bits_registry.get(tag)?;
+            inc |= bit;
+        }
+        let mut exc = 0_u64;
+        for tag in &filter.exclude {
+            if let Some(&bit) = self.tag_bits_registry.get(tag) {
+                exc |= bit;
+            }
+        }
+        Some((inc, exc))
+    }
+
+    fn any_matching_entity_within_sq(
+        &self,
+        inc_mask: u64,
+        exc_mask: u64,
+        pos: Vec3,
+        t: SimTime,
+        radius_sq: f64,
+    ) -> bool {
+        for entries in self.entity_snapshots.values() {
+            let idx = entries.partition_point(|(ts, _)| *ts <= t);
+            if idx == 0 {
+                continue;
+            }
+            let (ts, snap) = &entries[idx - 1];
+            if (snap.tag_bits & inc_mask) != inc_mask || (snap.tag_bits & exc_mask) != 0 {
+                continue;
+            }
+            let dt = (t - *ts).max(0.0);
+            let dx = pos.x - (snap.position.x + snap.velocity.x * dt);
+            let dy = pos.y - (snap.position.y + snap.velocity.y * dt);
+            let dz = pos.z - (snap.position.z + snap.velocity.z * dt);
+            if dx * dx + dy * dy + dz * dz <= radius_sq {
+                return true;
+            }
+        }
+        false
+    }
+}

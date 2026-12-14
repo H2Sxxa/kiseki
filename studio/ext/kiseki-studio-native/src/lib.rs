@@ -9,9 +9,11 @@
 mod bridge;
 mod config;
 mod mesh3d;
+mod scene_lines;
 mod session;
 mod stage;
 mod viewport;
+mod wgsl;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -137,11 +139,11 @@ struct EntityPoseDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SemanticTokenDto {
-    line: u32,
-    start_col: u32,
-    end_col: u32,
-    token: &'static str,
+pub(crate) struct SemanticTokenDto {
+    pub(crate) line: u32,
+    pub(crate) start_col: u32,
+    pub(crate) end_col: u32,
+    pub(crate) token: &'static str,
 }
 
 #[derive(Serialize)]
@@ -172,12 +174,12 @@ struct RichHoverDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct LspCompletionItemDto {
-    label: String,
-    kind: &'static str,
-    detail: Option<String>,
-    documentation: Option<String>,
-    insert_text: Option<String>,
+pub(crate) struct LspCompletionItemDto {
+    pub(crate) label: String,
+    pub(crate) kind: &'static str,
+    pub(crate) detail: Option<String>,
+    pub(crate) documentation: Option<String>,
+    pub(crate) insert_text: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -608,7 +610,7 @@ impl KisekiStudio {
                     token: s.kind.as_str(),
                 })
                 .collect(),
-            None => wgsl_semantic_tokens(&file.content),
+            None => wgsl::wgsl_semantic_tokens(&file.content),
         };
         serde_json::to_string(&spans).unwrap_or_else(|_| "[]".to_owned())
     }
@@ -621,7 +623,7 @@ impl KisekiStudio {
         };
         let file = guard.current_file();
         let Some(lang) = file.kind.lsp_language() else {
-            let items = wgsl_completions(&file.content, line, column);
+            let items = wgsl::wgsl_completions(&file.content, line, column);
             return serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_owned());
         };
         let pos = Position::new(line, column);
@@ -713,131 +715,4 @@ impl KisekiStudio {
         };
         serde_json::to_string(&dto).unwrap_or_default()
     }
-}
-
-fn wgsl_completions(source: &str, line: u32, column: u32) -> Vec<LspCompletionItemDto> {
-    let line_text = source.lines().nth(line as usize).unwrap_or("");
-    let col = (column as usize).min(line_text.len());
-    let prefix = line_text[..col].trim_start();
-    if prefix.starts_with("//") {
-        if prefix.contains('@') {
-            return vec![LspCompletionItemDto {
-                label: "@atlas".to_owned(),
-                kind: "property",
-                detail: Some("// @atlas <id> = <symbol>".to_owned()),
-                documentation: Some(
-                    "Expose a numeric atlas branch to `.dmk` files via `import asset { <symbol> }`."
-                        .to_owned(),
-                ),
-                insert_text: Some("@atlas 8 = custom_shape".to_owned()),
-            }];
-        }
-        return Vec::new();
-    }
-    let entries: &[(&str, &str, &str, &str)] = &[
-        ("u_camera.cam_right.w", "variable", "f32 (sim_time)", "Current simulation time in seconds."),
-        ("in.local_uv", "field", "vec2<f32>", "Local quad/capsule UV coordinates."),
-        ("in.color", "field", "vec4<f32>", "Linear RGBA color from ExportInstanceAbi."),
-        ("in.emissive", "field", "f32", "HDR emissive multiplier."),
-        ("in.atlas_id", "field", "f32", "Resolved host atlas/asset ID."),
-        ("in.dissolve", "field", "f32", "Dissolve progress in 0.0..1.0."),
-        ("in.capsule_meta", "field", "vec2<f32>", "[half_len, tube_r] for capsules (tube_r < 0 for 3D rings)."),
-        ("smoothstep", "function", "smoothstep(e0, e1, x)", "Hermite interpolation between e0 and e1."),
-        ("clamp", "function", "clamp(x, min, max)", "Clamp value to [min, max]."),
-        ("mix", "function", "mix(a, b, t)", "Linear interpolation between a and b."),
-        ("length", "function", "length(v)", "Euclidean vector length."),
-        ("dot", "function", "dot(a, b)", "Vector dot product."),
-        ("normalize", "function", "normalize(v)", "Unit-length vector."),
-        ("exp", "function", "exp(x)", "Natural exponential e^x."),
-        ("vec2<f32>", "keyword", "type", "2D f32 vector."),
-        ("vec3<f32>", "keyword", "type", "3D f32 vector."),
-        ("vec4<f32>", "keyword", "type", "4D f32 vector."),
-    ];
-    entries
-        .iter()
-        .map(|&(label, kind, detail, doc)| LspCompletionItemDto {
-            label: label.to_owned(),
-            kind,
-            detail: Some(detail.to_owned()),
-            documentation: Some(doc.to_owned()),
-            insert_text: Some(label.to_owned()),
-        })
-        .collect()
-}
-
-fn wgsl_semantic_tokens(source: &str) -> Vec<SemanticTokenDto> {
-    let mut out = Vec::new();
-    for (line_idx, raw) in source.lines().enumerate() {
-        let line = line_idx as u32;
-        let bytes = raw.as_bytes();
-        let to_u16 = |b: usize| raw[..b.min(raw.len())].encode_utf16().count() as u32;
-        let mut i = 0;
-        while i < bytes.len() {
-            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-                out.push(SemanticTokenDto {
-                    line,
-                    start_col: to_u16(i),
-                    end_col: to_u16(bytes.len()),
-                    token: "comment",
-                });
-                break;
-            }
-            if bytes[i] == b'@' {
-                let start = i;
-                i += 1;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                    i += 1;
-                }
-                out.push(SemanticTokenDto {
-                    line,
-                    start_col: to_u16(start),
-                    end_col: to_u16(i),
-                    token: "attr",
-                });
-                continue;
-            }
-            if bytes[i].is_ascii_digit() {
-                let start = i;
-                while i < bytes.len()
-                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.')
-                {
-                    i += 1;
-                }
-                out.push(SemanticTokenDto {
-                    line,
-                    start_col: to_u16(start),
-                    end_col: to_u16(i),
-                    token: "number",
-                });
-                continue;
-            }
-            if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
-                let start = i;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                    i += 1;
-                }
-                let word = &raw[start..i];
-                let token = match word {
-                    "fn" | "struct" | "let" | "var" | "const" | "return" | "if" | "else"
-                    | "for" | "while" | "loop" | "break" | "continue" | "discard" | "switch"
-                    | "case" | "default" => Some("keyword"),
-                    "f32" | "u32" | "i32" | "bool" | "vec2" | "vec3" | "vec4" | "mat4x4"
-                    | "mat3x3" | "array" | "uniform" => Some("built"),
-                    _ if i < bytes.len() && bytes[i] == b'(' => Some("title"),
-                    _ => None,
-                };
-                if let Some(tok) = token {
-                    out.push(SemanticTokenDto {
-                        line,
-                        start_col: to_u16(start),
-                        end_col: to_u16(i),
-                        token: tok,
-                    });
-                }
-                continue;
-            }
-            i += raw[i..].chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    out
 }
