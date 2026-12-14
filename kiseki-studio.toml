@@ -1,12 +1,12 @@
 # Kiseki Studio configuration
 
 [general]
-theme = "dark"
+theme = "system"
 locale = "zh-CN"
 
 [viewport]
 render_style = "2d"
-auto_orbit = true
+auto_orbit = false
 show_grid = true
 
 [editor]

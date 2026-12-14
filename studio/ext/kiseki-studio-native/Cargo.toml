@@ -12,6 +12,7 @@ kiseki-core = { path = "../../../crates/kiseki-core" }
 kiseki-dsl = { path = "../../../crates/kiseki-dsl" }
 kiseki-ir = { path = "../../../crates/kiseki-ir" }
 kiseki-lsp = { path = "../../../crates/kiseki-lsp" }
+kiseki-mcp = { path = "../../../crates/kiseki-mcp" }
 kiseki-render = { path = "../../../crates/kiseki-render" }
 kiseki-world = { path = "../../../crates/kiseki-world" }
 tower-lsp = "0.20"

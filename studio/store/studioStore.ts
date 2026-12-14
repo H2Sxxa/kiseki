@@ -187,6 +187,11 @@ const _source = signal<string>(_initial.source);
 const _diagnostics = signal<CompileDiag[]>(_initial.diagnostics);
 const _activeLines = signal<ActiveLine[]>(_initial.activeLines);
 const _replayMarkers = signal<ReplayMarker[]>(_initial.replayMarkers);
+const _mcpEnabled = signal<boolean>(_initial.mcpEnabled);
+const _mcpRunning = signal<boolean>(_initial.mcpRunning);
+const _mcpPort = signal<number>(_initial.mcpPort);
+const _mcpAddr = signal<string>(_initial.mcpAddr);
+const _mcpError = signal<string>(_initial.mcpError);
 const _frameTick = signal(0);
 const _route = signal<StudioRoute>("studio");
 const _themePref = signal<ThemePreference>(_initialTheme);
@@ -286,7 +291,16 @@ function syncWorkspaceSignals(next: StudioSnapshot) {
       );
     if (markersChanged) _replayMarkers.set(next.replayMarkers);
     syncActiveLinesSignal(next.activeLines);
+    syncMcpSignals(next);
   });
+}
+
+function syncMcpSignals(next: StudioSnapshot) {
+  if (_mcpEnabled() !== next.mcpEnabled) _mcpEnabled.set(next.mcpEnabled);
+  if (_mcpRunning() !== next.mcpRunning) _mcpRunning.set(next.mcpRunning);
+  if (_mcpPort() !== next.mcpPort) _mcpPort.set(next.mcpPort);
+  if (_mcpAddr() !== next.mcpAddr) _mcpAddr.set(next.mcpAddr);
+  if (_mcpError() !== next.mcpError) _mcpError.set(next.mcpError);
 }
 
 function syncActiveLinesSignal(nextLines: ActiveLine[]) {
@@ -315,6 +329,7 @@ export function startStudioTicker() {
       _frameTick.set(_frameTick() + 1);
       _snap.set(next);
       syncActiveLinesSignal(next.activeLines);
+      syncMcpSignals(next);
     });
   }, 100);
 }
@@ -339,6 +354,11 @@ export const activeDmkSource = () => _source();
 export const activeDiagnostics = () => _diagnostics();
 export const activeExecLines = () => _activeLines();
 export const replayMarkers = () => _replayMarkers();
+export const mcpEnabled = () => _mcpEnabled();
+export const mcpRunning = () => _mcpRunning();
+export const mcpPort = () => _mcpPort();
+export const mcpAddr = () => _mcpAddr();
+export const mcpError = () => _mcpError();
 export const activeWorldName = () => _worldName();
 export const studioFrameTick = () => _frameTick();
 export const activeRoute = () => _route();

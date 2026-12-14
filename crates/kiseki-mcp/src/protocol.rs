@@ -11,7 +11,8 @@ use crate::inspect::{
 };
 use crate::studio_client::{get_json, post_json, studio_bridge_addr};
 
-const PROTOCOL_VERSION: &str = "2025-03-26";
+/// Supported Model Context Protocol revision.
+pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 const TOOLS_SCHEMA_JSON: &str = include_str!("../schemas/tools.json");
 const PROMPTS_SCHEMA_JSON: &str = include_str!("../schemas/prompts.json");
 
@@ -69,32 +70,94 @@ impl JsonRpcResponse {
     }
 }
 
-/// Stateful-free MCP server handling Kiseki guides, validation, simulation inspection,
-/// and live Kiseki Studio control over stdio JSON-RPC 2.0.
+/// Backend interface connecting `kiseki-mcp` live Studio tools (`studio_status`,
+/// `studio_open_scene`, `studio_control`) to a running Kiseki Studio instance.
+pub trait StudioBackend: Send + Sync {
+    /// Returns the live Studio status JSON payload.
+    fn status(&self) -> Result<Value, String>;
+    /// Opens a spell/world/shader scene in Studio and returns updated status JSON.
+    fn open_scene(&self, args: &Value) -> Result<Value, String>;
+    /// Controls Studio playback, camera, and viewport toggles, returning updated status JSON.
+    fn control(&self, args: &Value) -> Result<Value, String>;
+    /// Optional default workspace root used by `list_workspace_assets` when omitted in tool args.
+    fn default_workspace_root(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Default loopback HTTP/1.1 Studio backend used by the standalone `kiseki-mcp` stdio binary.
 #[derive(Clone, Debug)]
-pub struct McpServer {
+pub struct HttpStudioBackend {
     studio_addr: String,
 }
 
-impl Default for McpServer {
+impl HttpStudioBackend {
+    /// Creates an HTTP backend targeting `studio_addr` (`host:port`).
+    pub fn new(studio_addr: impl Into<String>) -> Self {
+        Self {
+            studio_addr: studio_addr.into(),
+        }
+    }
+}
+
+impl StudioBackend for HttpStudioBackend {
+    fn status(&self) -> Result<Value, String> {
+        get_json(&self.studio_addr, "/v1/status")
+    }
+
+    fn open_scene(&self, args: &Value) -> Result<Value, String> {
+        post_json(&self.studio_addr, "/v1/open", args)
+    }
+
+    fn control(&self, args: &Value) -> Result<Value, String> {
+        post_json(&self.studio_addr, "/v1/control", args)
+    }
+}
+
+/// Outcome of handling an MCP Streamable HTTP `POST /mcp` JSON-RPC payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HttpMcpResponse {
+    /// One or more JSON-RPC responses to send with HTTP `200 OK` (`application/json`).
+    Json(String),
+    /// Payload contained only notifications; reply with HTTP `202 Accepted` and empty body.
+    Accepted,
+    /// Malformed JSON payload; reply with HTTP `400 Bad Request` (`application/json`).
+    BadRequest(String),
+}
+
+/// Stateless MCP server handling Kiseki guides, validation, simulation inspection,
+/// and live Kiseki Studio control over stdio or Streamable HTTP JSON-RPC 2.0.
+#[derive(Clone, Debug)]
+pub struct McpServer<B: StudioBackend = HttpStudioBackend> {
+    backend: B,
+}
+
+impl Default for McpServer<HttpStudioBackend> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl McpServer {
+impl McpServer<HttpStudioBackend> {
     /// Creates an MCP server using `KISEKI_STUDIO_BRIDGE_ADDR` or the default loopback port.
     pub fn new() -> Self {
         Self {
-            studio_addr: studio_bridge_addr(),
+            backend: HttpStudioBackend::new(studio_bridge_addr()),
         }
     }
 
     /// Creates an MCP server targeting an explicit Studio bridge `host:port`.
     pub fn with_studio_addr(studio_addr: impl Into<String>) -> Self {
         Self {
-            studio_addr: studio_addr.into(),
+            backend: HttpStudioBackend::new(studio_addr),
         }
+    }
+}
+
+impl<B: StudioBackend> McpServer<B> {
+    /// Creates an MCP server backed by a custom [`StudioBackend`] (e.g. embedded in Studio).
+    pub fn with_backend(backend: B) -> Self {
+        Self { backend }
     }
 
     /// Processes a single JSON-RPC line and returns an optional JSON response line.
@@ -113,12 +176,89 @@ impl McpServer {
             }
         };
 
+        self.handle_request(req)
+            .and_then(|resp| serde_json::to_string(&resp).ok())
+    }
+
+    /// Processes a Streamable HTTP `POST /mcp` body (single JSON-RPC object or batch array).
+    pub fn handle_http_body(&self, body: &str) -> HttpMcpResponse {
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            let resp = JsonRpcResponse::err(Value::Null, -32700, "empty JSON-RPC body");
+            return HttpMcpResponse::BadRequest(
+                serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned()),
+            );
+        }
+
+        let value: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(err) => {
+                let resp = JsonRpcResponse::err(Value::Null, -32700, format!("parse error: {err}"));
+                return HttpMcpResponse::BadRequest(
+                    serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned()),
+                );
+            }
+        };
+
+        match value {
+            Value::Array(items) => {
+                if items.is_empty() {
+                    let resp = JsonRpcResponse::err(Value::Null, -32600, "empty batch");
+                    return HttpMcpResponse::BadRequest(
+                        serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned()),
+                    );
+                }
+                let mut responses = Vec::new();
+                for item in items {
+                    match serde_json::from_value::<JsonRpcRequest>(item) {
+                        Ok(req) => {
+                            if let Some(resp) = self.handle_request(req) {
+                                responses.push(resp);
+                            }
+                        }
+                        Err(err) => responses.push(JsonRpcResponse::err(
+                            Value::Null,
+                            -32600,
+                            format!("invalid request: {err}"),
+                        )),
+                    }
+                }
+                if responses.is_empty() {
+                    HttpMcpResponse::Accepted
+                } else {
+                    HttpMcpResponse::Json(
+                        serde_json::to_string(&responses).unwrap_or_else(|_| "[]".to_owned()),
+                    )
+                }
+            }
+            other => match serde_json::from_value::<JsonRpcRequest>(other) {
+                Ok(req) => match self.handle_request(req) {
+                    Some(resp) => HttpMcpResponse::Json(
+                        serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned()),
+                    ),
+                    None => HttpMcpResponse::Accepted,
+                },
+                Err(err) => {
+                    let resp = JsonRpcResponse::err(
+                        Value::Null,
+                        -32600,
+                        format!("invalid request: {err}"),
+                    );
+                    HttpMcpResponse::BadRequest(
+                        serde_json::to_string(&resp).unwrap_or_else(|_| "{}".to_owned()),
+                    )
+                }
+            },
+        }
+    }
+
+    fn handle_request(&self, req: JsonRpcRequest) -> Option<JsonRpcResponse> {
         let id = req.id?;
         let resp = match self.dispatch(&req.method, &req.params) {
             Ok(result) => JsonRpcResponse::ok(id, result),
             Err((code, msg)) => JsonRpcResponse::err(id, code, msg),
         };
-        serde_json::to_string(&resp).ok()
+        Some(resp)
     }
 
     fn dispatch(&self, method: &str, params: &Value) -> Result<Value, (i32, String)> {
@@ -147,7 +287,7 @@ impl McpServer {
             "validate_dmk" => tool_validate_dmk(args),
             "validate_world" => tool_validate_world(args),
             "inspect_spell" => tool_inspect_spell(args),
-            "list_workspace_assets" => tool_list_workspace_assets(args),
+            "list_workspace_assets" => self.tool_list_workspace_assets(args),
             "studio_status" => self.tool_studio_status(),
             "studio_open_scene" => self.tool_studio_open_scene(args),
             "studio_control" => self.tool_studio_control(args),
@@ -160,25 +300,33 @@ impl McpServer {
         }
     }
 
+    fn tool_list_workspace_assets(&self, args: &Value) -> Result<String, String> {
+        let explicit = args.get("workspace_root").and_then(Value::as_str);
+        let fallback = self.backend.default_workspace_root();
+        let root = explicit.or(fallback.as_deref());
+        let report = list_workspace_assets(root)?;
+        pretty_json(&report)
+    }
+
     fn tool_studio_status(&self) -> Result<String, String> {
-        let val = get_json(&self.studio_addr, "/v1/status")?;
+        let val = self.backend.status()?;
         pretty_json(&val)
     }
 
     fn tool_studio_open_scene(&self, args: &Value) -> Result<String, String> {
-        let val = post_json(&self.studio_addr, "/v1/open", args)?;
+        let val = self.backend.open_scene(args)?;
         pretty_json(&val)
     }
 
     fn tool_studio_control(&self, args: &Value) -> Result<String, String> {
-        let val = post_json(&self.studio_addr, "/v1/control", args)?;
+        let val = self.backend.control(args)?;
         pretty_json(&val)
     }
 }
 
 fn handle_initialize() -> Value {
     json!({
-        "protocolVersion": PROTOCOL_VERSION,
+        "protocolVersion": MCP_PROTOCOL_VERSION,
         "capabilities": {
             "resources": {},
             "prompts": {},
@@ -332,12 +480,6 @@ fn tool_inspect_spell(args: &Value) -> Result<String, String> {
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(Value::as_f64).collect());
     let report = inspect_spell_simulation(dmk_source, world_source, sample_times.as_deref())?;
-    pretty_json(&report)
-}
-
-fn tool_list_workspace_assets(args: &Value) -> Result<String, String> {
-    let root = args.get("workspace_root").and_then(Value::as_str);
-    let report = list_workspace_assets(root)?;
     pretty_json(&report)
 }
 

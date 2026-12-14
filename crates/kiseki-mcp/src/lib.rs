@@ -16,7 +16,7 @@ pub use inspect::{
     WorkspaceAssetsReport, inspect_spell_simulation, list_workspace_assets, validate_dmk_source,
     validate_world_source,
 };
-pub use protocol::McpServer;
+pub use protocol::{HttpMcpResponse, HttpStudioBackend, MCP_PROTOCOL_VERSION, McpServer, StudioBackend};
 pub use studio_client::{DEFAULT_STUDIO_BRIDGE_ADDR, studio_bridge_addr};
 
 /// Errors returned by the `kiseki-mcp` stdio loop.
@@ -35,8 +35,8 @@ pub fn run_stdio_server() -> Result<(), McpError> {
 }
 
 /// Runs the line-delimited JSON-RPC 2.0 MCP server over arbitrary reader/writer streams.
-pub fn run_io_server<R: BufRead, W: Write>(
-    server: &McpServer,
+pub fn run_io_server<B: StudioBackend, R: BufRead, W: Write>(
+    server: &McpServer<B>,
     mut reader: R,
     mut writer: W,
 ) -> Result<(), McpError> {

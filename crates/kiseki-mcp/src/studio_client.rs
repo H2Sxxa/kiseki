@@ -53,7 +53,7 @@ fn request_json(
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
 
     let body_bytes = body.map_or(&[][..], str::as_bytes);
-    let request = format!(
+    let header = format!(
         "{method} {path} HTTP/1.1\r\n\
          Host: {addr}\r\n\
          Content-Type: application/json\r\n\
@@ -61,10 +61,12 @@ fn request_json(
          Connection: close\r\n\r\n",
         body_bytes.len()
     );
+    let mut wire = Vec::with_capacity(header.len() + body_bytes.len());
+    wire.extend_from_slice(header.as_bytes());
+    wire.extend_from_slice(body_bytes);
 
     stream
-        .write_all(request.as_bytes())
-        .and_then(|()| stream.write_all(body_bytes))
+        .write_all(&wire)
         .and_then(|()| stream.flush())
         .map_err(|err| format!("failed to write request to Kiseki Studio ({addr}): {err}"))?;
 

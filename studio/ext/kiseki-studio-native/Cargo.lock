@@ -996,6 +996,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiseki-mcp"
+version = "0.1.0"
+dependencies = [
+ "kiseki-core",
+ "kiseki-dsl",
+ "kiseki-ir",
+ "kiseki-lsp",
+ "kiseki-world",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tower-lsp",
+]
+
+[[package]]
 name = "kiseki-render"
 version = "0.1.0"
 dependencies = [
@@ -1013,6 +1028,7 @@ dependencies = [
  "kiseki-dsl",
  "kiseki-ir",
  "kiseki-lsp",
+ "kiseki-mcp",
  "kiseki-render",
  "kiseki-world",
  "nsh-core",

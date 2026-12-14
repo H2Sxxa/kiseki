@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::thread;
 
-use kiseki_mcp::McpServer;
+use kiseki_mcp::{HttpMcpResponse, McpServer, StudioBackend};
 use serde_json::{Value, json};
 
 fn call(server: &McpServer, req: Value) -> Value {
@@ -280,4 +280,69 @@ fn studio_live_bridge_client_roundtrip() {
     assert_eq!(ctrl_json["simTime"], 3.5);
 
     handle.join().expect("mock bridge thread");
+}
+
+struct InMemoryStudioBackend;
+
+impl StudioBackend for InMemoryStudioBackend {
+    fn status(&self) -> Result<Value, String> {
+        Ok(json!({ "workspaceName": "assets", "renderStyle": "3d", "activeUnits": 42 }))
+    }
+
+    fn open_scene(&self, _args: &Value) -> Result<Value, String> {
+        Ok(json!({ "opened": true }))
+    }
+
+    fn control(&self, _args: &Value) -> Result<Value, String> {
+        Ok(json!({ "controlled": true }))
+    }
+}
+
+#[test]
+fn streamable_http_body_and_in_process_backend() {
+    let server = McpServer::with_backend(InMemoryStudioBackend);
+
+    // 1. Notification returns 202 Accepted (empty body).
+    assert_eq!(
+        server.handle_http_body(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+        HttpMcpResponse::Accepted
+    );
+
+    // 2. Single tool call runs directly against in-process backend.
+    let resp = match server.handle_http_body(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": { "name": "studio_status", "arguments": {} }
+        })
+        .to_string(),
+    ) {
+        HttpMcpResponse::Json(body) => serde_json::from_str::<Value>(&body).expect("json"),
+        other => panic!("expected Json response, got {other:?}"),
+    };
+    assert_eq!(resp["id"], 7);
+    assert_eq!(resp["result"]["isError"], false);
+    let inner: Value = serde_json::from_str(
+        resp["result"]["content"][0]["text"].as_str().expect("text"),
+    )
+    .expect("inner json");
+    assert_eq!(inner["activeUnits"], 42);
+
+    // 3. Batch containing notification + ping returns 1-element array.
+    let batch = match server.handle_http_body(
+        r#"[{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":8,"method":"ping"}]"#,
+    ) {
+        HttpMcpResponse::Json(body) => serde_json::from_str::<Value>(&body).expect("json"),
+        other => panic!("expected Json batch response, got {other:?}"),
+    };
+    let arr = batch.as_array().expect("batch array");
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["id"], 8);
+
+    // 4. Malformed JSON returns BadRequest.
+    assert!(matches!(
+        server.handle_http_body("{not valid json"),
+        HttpMcpResponse::BadRequest(_)
+    ));
 }
