@@ -6,6 +6,7 @@
 //! - Native module [`KisekiStudio`] for `.dmk` + `.world` file management, live compilation,
 //!   deterministic `f64` timeline control, and programmable `ReplayLog` / SDF terrain inspection.
 
+mod bridge;
 mod mesh3d;
 mod session;
 mod stage;
@@ -35,6 +36,7 @@ pub(crate) fn shared_session() -> SharedSession {
 /// Registers Kiseki Studio's native viewport, Direct2D stage component, and Rust simulation bridge.
 #[native_module("kiseki-studio-native")]
 fn native(registry: &mut Registry) {
+    bridge::ensure_started(shared_session());
     registry
         .register::<KisekiStage>()
         .module::<KisekiStudio>()
