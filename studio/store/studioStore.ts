@@ -81,7 +81,7 @@ export type ThemePreference = "dark" | "light" | "system";
 const DEFAULT_SNAPSHOT: StudioSnapshot = {
   workspaceName: "assets",
   projectRoot: ".",
-  mcpEnabled: true,
+  mcpEnabled: false,
   mcpRunning: false,
   mcpPort: 47321,
   mcpAddr: "127.0.0.1:47321",

@@ -1017,6 +1017,7 @@ dependencies = [
  "nsh-gpu",
  "serde",
  "serde_json",
+ "toml",
  "tower-lsp",
 ]
 

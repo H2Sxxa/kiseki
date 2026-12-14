@@ -1,0 +1,10 @@
+# Kiseki Studio configuration
+
+[mcp]
+enabled = false
+port = 47321
+
+[viewport]
+render_style = "3d"
+auto_orbit = true
+show_grid = true

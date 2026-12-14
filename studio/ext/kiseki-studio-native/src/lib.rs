@@ -7,11 +7,13 @@
 //!   deterministic `f64` timeline control, and programmable `ReplayLog` / SDF terrain inspection.
 
 mod bridge;
+mod config;
 mod mesh3d;
 mod session;
 mod stage;
 mod viewport;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use kiseki_lsp::{
@@ -23,6 +25,7 @@ use nsh_gpu::GpuRegistry;
 use serde::Serialize;
 use tower_lsp::lsp_types::{CompletionItemKind, Documentation, Position};
 
+use crate::config::{McpConfig, StudioConfig, ViewportConfig};
 use crate::session::{SharedSession, StudioSession};
 use crate::stage::KisekiStage;
 use crate::viewport::KisekiViewportRenderer;
@@ -30,13 +33,48 @@ use crate::viewport::KisekiViewportRenderer;
 static STUDIO_SESSION: OnceLock<SharedSession> = OnceLock::new();
 
 pub(crate) fn shared_session() -> SharedSession {
-    Arc::clone(STUDIO_SESSION.get_or_init(|| Arc::new(Mutex::new(StudioSession::new()))))
+    Arc::clone(STUDIO_SESSION.get_or_init(|| {
+        let mut session = StudioSession::new();
+        let cfg_path = StudioConfig::file_path(&PathBuf::from(session.project_root_path()));
+        let cfg = StudioConfig::load(&cfg_path);
+        session.render_style = crate::session::RenderStyle::from_str_tag(&cfg.viewport.render_style);
+        session.auto_orbit = cfg.viewport.auto_orbit;
+        session.show_grid = cfg.viewport.show_grid;
+        Arc::new(Mutex::new(session))
+    }))
+}
+
+fn persist_studio_config() -> Result<(), String> {
+    let session = shared_session();
+    let Ok(guard) = session.lock() else {
+        return Err("studio session lock poisoned".to_owned());
+    };
+    let mcp = bridge::runtime_state();
+    let cfg = StudioConfig {
+        mcp: McpConfig {
+            enabled: mcp.enabled,
+            port: mcp.port,
+        },
+        viewport: ViewportConfig {
+            render_style: guard.render_style.as_str().to_owned(),
+            auto_orbit: guard.auto_orbit,
+            show_grid: guard.show_grid,
+        },
+    };
+    let path = StudioConfig::file_path(&PathBuf::from(guard.project_root_path()));
+    cfg.save(&path)
 }
 
 /// Registers Kiseki Studio's native viewport, Direct2D stage component, and Rust simulation bridge.
 #[native_module("kiseki-studio-native")]
 fn native(registry: &mut Registry) {
-    bridge::ensure_started(shared_session());
+    let session = shared_session();
+    let mcp_cfg = session
+        .lock()
+        .ok()
+        .map(|g| StudioConfig::load(&StudioConfig::file_path(&PathBuf::from(g.project_root_path()))).mcp)
+        .unwrap_or_default();
+    bridge::init_from_config(session, &mcp_cfg);
     registry
         .register::<KisekiStage>()
         .module::<KisekiStudio>()
@@ -399,6 +437,7 @@ impl KisekiStudio {
         if let Ok(mut guard) = shared_session().lock() {
             guard.auto_orbit = enabled;
         }
+        let _ = persist_studio_config();
     }
 
     /// Toggles the 3D analytical ground grid in the viewport.
@@ -406,6 +445,7 @@ impl KisekiStudio {
         if let Ok(mut guard) = shared_session().lock() {
             guard.show_grid = enabled;
         }
+        let _ = persist_studio_config();
     }
 
     /// Switches the built-in bullet rendering style between `"3d"` (instanced meshes) and `"2d"` (SDF billboards).
@@ -413,6 +453,7 @@ impl KisekiStudio {
         if let Ok(mut guard) = shared_session().lock() {
             guard.render_style = crate::session::RenderStyle::from_str_tag(&style);
         }
+        let _ = persist_studio_config();
     }
 
     /// Enables/disables or rebinds the Studio loopback MCP bridge (`port` in `1024..=65535`).
@@ -420,7 +461,10 @@ impl KisekiStudio {
         let Ok(port_u16) = u16::try_from(port) else {
             return "port must be between 1024 and 65535".to_owned();
         };
-        match bridge::configure(shared_session(), enabled, port_u16) {
+        if let Err(err) = bridge::configure(shared_session(), enabled, port_u16) {
+            return err;
+        }
+        match persist_studio_config() {
             Ok(()) => String::new(),
             Err(err) => err,
         }

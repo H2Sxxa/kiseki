@@ -19,6 +19,7 @@ nsh-core = "0.9.0"
 nsh-gpu = "0.9.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "0.8"
 
 [patch.crates-io]
 nsh-core = { git = "https://github.com/longbridge/nsh", rev = "ca5e3ec5a5375f62b813e8cdd7d6c81964353b03" }

@@ -11,9 +11,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::config::{DEFAULT_MCP_PORT, McpConfig};
 use crate::session::{RenderStyle, SharedSession, StudioSession, WorkspaceFileKind};
 
-const DEFAULT_BRIDGE_PORT: u16 = 47321;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL_SLEEP: Duration = Duration::from_millis(80);
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
@@ -43,33 +43,33 @@ fn controller() -> &'static Mutex<BridgeController> {
         Mutex::new(BridgeController {
             enabled: false,
             running: false,
-            port: DEFAULT_BRIDGE_PORT,
+            port: DEFAULT_MCP_PORT,
             error: None,
             stop_flag: None,
         })
     })
 }
 
-/// Initializes and starts the loopback Studio control bridge once per process.
+/// Initializes the loopback Studio control bridge from `kiseki-studio.toml` (default: disabled).
 ///
-/// Honors `KISEKI_STUDIO_BRIDGE_ADDR` (defaults to `127.0.0.1:47321`; set to `"off"` to start disabled).
-pub fn ensure_started(session: SharedSession) {
+/// An explicit `KISEKI_STUDIO_BRIDGE_ADDR` env var (`"off"` or `host:port`/`port`) overrides the file.
+pub fn init_from_config(session: SharedSession, cfg: &McpConfig) {
     let raw = std::env::var("KISEKI_STUDIO_BRIDGE_ADDR")
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
 
     let (enabled, port) = match raw.as_deref() {
-        Some(v) if v.eq_ignore_ascii_case("off") => (false, DEFAULT_BRIDGE_PORT),
+        Some(v) if v.eq_ignore_ascii_case("off") => (false, cfg.port),
         Some(v) => {
             let parsed_port = v
                 .parse::<SocketAddr>()
                 .map(|sa| sa.port())
                 .or_else(|_| v.parse::<u16>())
-                .unwrap_or(DEFAULT_BRIDGE_PORT);
+                .unwrap_or(cfg.port);
             (true, parsed_port)
         }
-        None => (true, DEFAULT_BRIDGE_PORT),
+        None => (cfg.enabled, cfg.port),
     };
     let _ = configure(session, enabled, port);
 }
@@ -146,8 +146,8 @@ pub fn runtime_state() -> BridgeRuntimeState {
         Err(_) => BridgeRuntimeState {
             enabled: false,
             running: false,
-            port: DEFAULT_BRIDGE_PORT,
-            addr: format!("127.0.0.1:{DEFAULT_BRIDGE_PORT}"),
+            port: DEFAULT_MCP_PORT,
+            addr: format!("127.0.0.1:{DEFAULT_MCP_PORT}"),
             error: Some("bridge controller lock poisoned".to_owned()),
         },
     }
