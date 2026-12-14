@@ -13,7 +13,9 @@ export type { StudioSwitchProps } from "./Switch";
 export { StudioPopover } from "./Popover";
 export type { StudioPopoverProps } from "./Popover";
 export {
+  closeStudioContextMenu,
   StudioContextMenu,
+  StudioContextMenuHost,
   StudioMenuItem,
   StudioMenuSeparator,
 } from "./ContextMenu";

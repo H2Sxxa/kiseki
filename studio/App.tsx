@@ -4,7 +4,7 @@ import { NavRail } from "./components/NavRail";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StudioPage } from "./pages/StudioPage";
 import { activeRoute, startStudioTicker } from "./store/studioStore";
-import { studioTokens } from "./ui";
+import { StudioContextMenuHost, studioTokens } from "./ui";
 
 function App() {
   startStudioTicker();
@@ -28,6 +28,7 @@ function App() {
         if (route === "settings") return <SettingsPage />;
         return <StudioPage />;
       }}
+      <StudioContextMenuHost />
     </View>
   );
 }
