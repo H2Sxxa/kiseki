@@ -1,0 +1,17 @@
+// Sentinel Prism test world:
+// - `boss_0` is tagged `living, caster` (ignored by `living & !caster`)
+// - `target_0` is tagged `living` and orbits through the bullet field to trigger slowdown + warning flash
+
+world sentinel_prism {
+    spawn_origin: boss_0
+
+    entity boss_0 {
+        pos: (0.0, 0.9, 0.0)
+        tag: living, caster
+    }
+
+    entity target_0 {
+        arc: (0.0, 0.9, 0.0; 4.5; 0.0; 28.0)
+        tag: living
+    }
+}

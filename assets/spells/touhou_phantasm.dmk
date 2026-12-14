@@ -1,0 +1,119 @@
+// Touhou Phantasm 3D — True 3D Volumetric Showcase of Classic Danmaku Mechanics:
+// - Act I  : Intersecting 3D tilted gyro rings (`tilt: 55` / `-55`) of Sakuya Time-Stop Amulets
+// - Act II : 3D Aimed Butterfly Fan (`aim: player, 8.5`) + 3D Parabolic Fountain
+// - Act III: 3D Fibonacci `sphere` Heart Shells bursting 1->24 into full 3D Spherical Fireworks
+// @world touhou_phantasm
+
+import asset {
+    rice,
+    amulet,
+    butterfly,
+    heart,
+    crescent,
+}
+
+import tag {
+    player,
+}
+
+// Act I: Directional Ofuda cards on 3D tilted rings that freeze mid-air, shift to ice-blue, then dash
+shot sakuya_amulet {
+    trajectory: linear(0.0, 0.0, 0.0; 6.0, 0.0, 0.0)
+    sdf: sphere(0.22)
+    lifetime: 5.5
+    color: 1.0, 0.25, 0.35, 1.0
+    emissive: 1.9
+    asset: amulet
+    on time(0.75) {
+        speed_scale: 0.0
+        color: 0.42, 0.86, 1.0, 1.0
+        emissive: 2.7
+    }
+    on time(1.75) {
+        speed_scale: 1.65
+        color: 1.0, 0.92, 0.45, 1.0
+        emissive: 2.2
+    }
+}
+
+// Act II: 5-way odd aimed fan of directional butterflies
+shot aimed_butterfly {
+    trajectory: linear(0.0, 0.0, 0.0; 8.5, 0.0, 0.0)
+    sdf: sphere(0.26)
+    lifetime: 4.5
+    color: 0.95, 0.42, 0.92, 1.0
+    color_cycle: (0.98, 0.40, 0.92), (0.45, 0.85, 1.0); 1.8 smooth
+    emissive: 2.1
+    asset: butterfly
+    aim: player, 8.5
+}
+
+// Act III: 3D Spherical Firework children (directional Rice pellets + Crescent blades)
+shot bloom_rice {
+    trajectory: linear(0.0, 0.0, 0.0; 6.2, 0.0, 0.0)
+    sdf: sphere(0.18)
+    lifetime: 3.4
+    color: 0.35, 0.95, 1.0, 1.0
+    emissive: 2.0
+    asset: rice
+}
+
+shot bloom_crescent {
+    trajectory: linear(0.0, 0.0, 0.0; 4.8, 0.0, 0.0)
+    sdf: sphere(0.24)
+    lifetime: 3.4
+    color: 1.0, 0.82, 0.28, 1.0
+    emissive: 2.3
+    asset: crescent
+}
+
+emitter sphere_bloom {
+    repeat 24 sphere(radius: 0.18, phase: 0.0, group: 1, mask: 2) {
+        alt(bloom_rice, bloom_crescent)
+    }
+}
+
+// Parent Heart shells launching outward on a 3D sphere and bursting into 3D spherical fireworks
+shot burst_heart {
+    trajectory: linear(0.0, 0.0, 0.0; 4.8, 0.0, 0.0)
+    sdf: sphere(0.32)
+    lifetime: 3.0
+    color: 1.0, 0.28, 0.55, 1.0
+    emissive: 2.5
+    asset: heart
+    on time(0.95): burst(sphere_bloom)
+}
+
+emitter gyro_amulet_a {
+    repeat 20 ring(radius: 0.7, phase: 0.0, tilt: 55.0, group: 1, mask: 2) {
+        emit(sakuya_amulet)
+    }
+}
+
+emitter gyro_amulet_b {
+    repeat 20 ring(radius: 0.7, phase: 9.0, tilt: -55.0, group: 1, mask: 2) {
+        emit(sakuya_amulet)
+    }
+}
+
+emitter butterfly_fan {
+    repeat 5 fan(spread: 40.0, radius: 0.4, pitch: 12.0, group: 1, mask: 2) {
+        emit(aimed_butterfly)
+    }
+}
+
+emitter heart_sphere {
+    repeat 6 sphere(radius: 0.5, phase: 0.0, group: 1, mask: 2) {
+        emit(burst_heart)
+    }
+}
+
+spell touhou_phantasm {
+    duration: 9.0
+    phase scarlet_world {
+        emit gyro_amulet_a(at: 0.0, repeat: 2, every: 2.6, phase_step: 15.0)
+        emit gyro_amulet_b(at: 0.25, repeat: 2, every: 2.6, phase_step: -15.0)
+        emit butterfly_fan(at: 0.6, repeat: 4, every: 1.3)
+        emit heart_sphere(at: 1.2, repeat: 2, every: 3.2, phase_step: 30.0)
+    }
+}

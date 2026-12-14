@@ -1,0 +1,66 @@
+// Sentinel Prism — Multi-wave staggered radial burst with:
+// 1. Odd/even alternating multi-color periodic cycling
+// 2. Host-agnostic tag sensor (`living & !caster`) slowing bullets & flashing warning strobe on enter
+// 3. Automatic speed & color-cycle restoration on exit
+// @world sentinel_prism
+
+import asset {
+    orb_glow,
+    star_5,
+}
+
+import tag {
+    living,
+    caster,
+}
+
+shot prism_even {
+    trajectory: linear(0.0, 0.0, 0.0; 7.5, 0.0, 0.0)
+    sdf: sphere(0.22)
+    lifetime: 6.0
+    color: 0.20, 0.85, 1.00, 1.0
+    color_cycle: (0.18, 0.88, 1.0), (0.98, 0.32, 0.82), (1.0, 0.86, 0.25); 1.2 smooth
+    emissive: 1.9
+    asset: orb_glow
+    on enter(living & !caster, 2.8) {
+        speed_scale: 0.24
+        color_cycle: (1.0, 0.12, 0.12), (1.0, 0.96, 0.18); 12.0 step
+        emissive: 3.0
+    }
+    on exit(living & !caster, 2.8) {
+        speed_scale: 1.0
+        restore_appearance
+    }
+}
+
+shot prism_odd {
+    trajectory: linear(0.0, 0.0, 0.0; 7.5, 0.0, 0.0)
+    sdf: sphere(0.24)
+    lifetime: 6.0
+    color: 1.00, 0.35, 0.78, 1.0
+    color_cycle: (1.0, 0.35, 0.78), (0.35, 1.0, 0.55), (0.45, 0.65, 1.0); 1.2 smooth
+    emissive: 2.0
+    asset: star_5
+    on enter(living & !caster, 2.8) {
+        speed_scale: 0.24
+        color_cycle: (1.0, 0.12, 0.12), (1.0, 0.96, 0.18); 12.0 step
+        emissive: 3.0
+    }
+    on exit(living & !caster, 2.8) {
+        speed_scale: 1.0
+        restore_appearance
+    }
+}
+
+emitter staggered_ring {
+    repeat 24 ring(radius: 0.6, phase: 0.0, group: 1, mask: 2) {
+        alt(prism_even, prism_odd)
+    }
+}
+
+spell sentinel_prism {
+    duration: 10.0
+    phase waves {
+        emit staggered_ring(at: 0.0, repeat: 8, every: 0.75, phase_step: 15.0)
+    }
+}
