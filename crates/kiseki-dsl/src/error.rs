@@ -64,6 +64,15 @@ pub enum DslError {
         line: usize,
     },
 
+    /// Reference to an undeclared `tag` inside a proximity sensor expression.
+    #[error("undeclared tag '{name}' referenced at line {line}")]
+    UnknownTag {
+        /// Undeclared logical tag name.
+        name: String,
+        /// 1-based line number of the shot referencing it.
+        line: usize,
+    },
+
     /// Reference to an undeclared `emitter` name inside a `spell` phase.
     #[error("unknown emitter '{name}' referenced at line {line}")]
     UnknownEmitter {
@@ -132,6 +141,9 @@ impl DslError {
             ),
             Self::UnknownAnchor { .. } => Some(
                 "Hint: declare 'import anchor { <name> }' at the top of the file before referencing it.",
+            ),
+            Self::UnknownTag { .. } => Some(
+                "Hint: declare 'import tag { <name> }' at the top of the file before using it in a sensor.",
             ),
             Self::UnknownEmitter { .. } => Some(
                 "Hint: declare a matching 'emitter <name> { ... }' block before emitting it in a phase.",

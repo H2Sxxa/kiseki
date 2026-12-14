@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use kiseki_core::{
-    AnalyticSolid, AnalyticSolidOp, CompositeEnvironmentSnapshot, CoreError, HostBindings,
-    HostEvent, ProgramOrigin, ReplayLog, SegmentHeader, SimTime, SimulationWorld, UnitId, Vec3,
-    VoxelDelta, VoxelEnvironmentSnapshot,
+    AdvancementConfig, AnalyticSolid, AnalyticSolidOp, CompositeEnvironmentSnapshot, CoreError,
+    EntitySnapshot, HostBindings, HostEvent, ProgramOrigin, ReplayLog, SegmentHeader, SimTime,
+    SimulationWorld, UnitId, Vec3, VoxelDelta, VoxelEnvironmentSnapshot, WallBarrier,
 };
 use kiseki_ir::TrajectoryPrimitive;
 use thiserror::Error;
@@ -253,6 +253,8 @@ pub struct WorldEntitySpec {
     pub line: u32,
     /// Analytical `f64` trajectory.
     pub path: EntityPath,
+    /// Logical host tags (e.g. `["living", "hostile"]`) exposed to `.dmk` proximity sensors.
+    pub tags: Vec<String>,
 }
 
 /// Action executed inside an `at <t> { ... }` block.
@@ -391,11 +393,16 @@ impl CompiledWorld {
         let mut entity_anchors = Vec::with_capacity(self.entities.len());
         for ent in &self.entities {
             let anchor_id = sim.add_anchor(None, 0.0, ent.path.to_trajectory())?;
-            effective_bindings = effective_bindings.bind(
-                kiseki_core::BindingKind::Anchor,
-                ent.name.as_str(),
-                f64::from(anchor_id.0),
-            );
+            effective_bindings = effective_bindings
+                .bind(
+                    kiseki_core::BindingKind::Anchor,
+                    ent.name.as_str(),
+                    f64::from(anchor_id.0),
+                )
+                .support_tag(ent.name.as_str());
+            for tag in &ent.tags {
+                effective_bindings = effective_bindings.support_tag(tag.as_str());
+            }
             entity_anchors.push((ent.name.as_str(), anchor_id));
         }
 
@@ -630,6 +637,50 @@ impl CompiledWorld {
             }
         }
 
+        // Record initial entity pose snapshots at t = 0 and periodically across the horizon
+        // so declarative `.dmk` proximity/homing triggers evaluate deterministically in Studio.
+        if !self.entities.is_empty() {
+            let sample_horizon = 12.0_f64;
+            let dt = 0.2_f64;
+            let mut t_s = 0.0_f64;
+            while t_s <= sample_horizon + 1e-6 {
+                for (ent_idx, ent) in self.entities.iter().enumerate() {
+                    let p0 = ent.path.eval(t_s);
+                    let p1 = ent.path.eval(t_s + 0.01);
+                    let vel = Vec3::new(
+                        (p1[0] - p0[0]) * 100.0,
+                        (p1[1] - p0[1]) * 100.0,
+                        (p1[2] - p0[2]) * 100.0,
+                    );
+                    let mut bits = sim_clone.tag_bit(&ent.name);
+                    for tag in &ent.tags {
+                        bits |= sim_clone.tag_bit(tag);
+                    }
+                    let snap = EntitySnapshot::new(
+                        ent.name.as_str(),
+                        Vec3::new(p0[0], p0[1], p0[2]),
+                        vel,
+                    )
+                    .with_id_and_bits(ent_idx as u64, bits);
+                    let _ = sim_clone.record_entity_snapshot(t_s, snap);
+                }
+                t_s += dt;
+            }
+            let mut barrier = WallBarrier::new();
+            let cfg = AdvancementConfig {
+                max_iterations: 32,
+                epsilon: 1e-3,
+                normal_epsilon: 1e-3,
+            };
+            let _ = sim_clone.evaluate_triggers_up_to(
+                &mut env,
+                &mut barrier,
+                &cfg,
+                sample_horizon,
+                &mut replay,
+            );
+        }
+
         replay
     }
 }
@@ -659,6 +710,7 @@ pub fn parse_world_script_diagnostics(source: &str) -> Result<CompiledWorld, Vec
             name: String,
             line: u32,
             path: EntityPath,
+            tags: Vec<String>,
         },
         At {
             t: f64,
@@ -676,8 +728,20 @@ pub fn parse_world_script_diagnostics(source: &str) -> Result<CompiledWorld, Vec
 
         if trimmed == "}" {
             match std::mem::replace(&mut state, BlockState::World) {
-                BlockState::Entity { name, line, path } => {
-                    world.entities.push(WorldEntitySpec { name, line, path });
+                BlockState::Entity {
+                    name,
+                    line,
+                    path,
+                    tags,
+                } => {
+                    world
+                        .entities
+                        .push(WorldEntitySpec {
+                            name,
+                            line,
+                            path,
+                            tags,
+                        });
                     state = BlockState::World;
                 }
                 BlockState::At { .. } => {
@@ -762,6 +826,7 @@ pub fn parse_world_script_diagnostics(source: &str) -> Result<CompiledWorld, Vec
                             name,
                             line: line1 as u32,
                             path: EntityPath::Fixed([0.0, 0.9, 0.0]),
+                            tags: Vec::new(),
                         };
                     }
                 } else if let Some(rest) = trimmed.strip_prefix("at ") {
@@ -794,7 +859,7 @@ pub fn parse_world_script_diagnostics(source: &str) -> Result<CompiledWorld, Vec
                     ));
                 }
             }
-            BlockState::Entity { path, .. } => {
+            BlockState::Entity { path, tags, .. } => {
                 if let Some(rest) = trimmed.strip_prefix("pos:") {
                     match parse_vec3_f64(rest, line1) {
                         Ok(p) => *path = EntityPath::Fixed(p),
@@ -805,10 +870,17 @@ pub fn parse_world_script_diagnostics(source: &str) -> Result<CompiledWorld, Vec
                         Ok(arc) => *path = arc,
                         Err(e) => errors.push(e),
                     }
+                } else if let Some(rest) = trimmed.strip_prefix("tag:") {
+                    for part in rest.split(',') {
+                        let t_name = part.trim();
+                        if !t_name.is_empty() {
+                            tags.push(t_name.to_owned());
+                        }
+                    }
                 } else {
                     errors.push(parse_err(
                         line1,
-                        "expected 'pos: (x, y, z)' or 'arc: (cx, cy, cz; r; start_deg; deg_per_sec)'",
+                        "expected 'pos: (x, y, z)', 'arc: (...)', or 'tag: <name>, ...'",
                     ));
                 }
             }

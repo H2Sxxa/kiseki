@@ -246,3 +246,82 @@ world dual_entities {
     assert!((p_world.x - 0.0).abs() < 1e-4 && (p_world.z - 0.0).abs() < 1e-4);
     assert!((p_named.x - 10.0).abs() < 1e-4 && (p_named.z - 2.0).abs() < 1e-4);
 }
+
+#[test]
+fn sentinel_prism_enter_exit_slowdown_and_restore() {
+    use kiseki_core::{BindingKind, HostBindings};
+
+    let dmk = include_str!("../../../assets/spells/sentinel_prism.dmk");
+    let world_src = include_str!("../../../assets/worlds/sentinel_prism.world");
+
+    let kir = compile_dmk_to_kir(dmk).expect("sentinel_prism.dmk should compile");
+    let compiled_world =
+        parse_world_script(world_src).expect("sentinel_prism.world should parse");
+
+    let bindings = HostBindings::new()
+        .bind(BindingKind::Asset, "orb_glow", 1.0)
+        .bind(BindingKind::Asset, "star_5", 2.0);
+    let mut sim = SimulationWorld::new();
+    compiled_world
+        .load_kir_into_world_with_bindings(&mut sim, &kir, &bindings)
+        .expect("load sentinel_prism");
+
+    let replay = compiled_world.compile_replay_log(&sim);
+    assert!(
+        !replay.is_empty(),
+        "expected proximity enter/exit SplitUnit events in Sentinel Prism replay log"
+    );
+    let mut env = compiled_world.build_environment_at(0.0);
+    let applied = replay.replay_all(&mut sim, &mut env).expect("replay all");
+    assert_eq!(applied, replay.len());
+    let split_units = sim.units().seg_count.iter().filter(|&&c| c >= 2).count();
+    let restored_units = sim.units().seg_count.iter().filter(|&&c| c >= 3).count();
+    assert!(split_units > 0, "expected bullets to enter proximity zone and split");
+    assert!(
+        restored_units > 0,
+        "expected slowed bullets to exit proximity zone and restore speed/appearance"
+    );
+}
+
+#[test]
+fn touhou_phantasm_timestop_aimed_fan_and_burst_compile_and_replay() {
+    use kiseki_core::{BindingKind, HostBindings};
+
+    let dmk = include_str!("../../../assets/spells/touhou_phantasm.dmk");
+    let world_src = include_str!("../../../assets/worlds/touhou_phantasm.world");
+
+    let kir = compile_dmk_to_kir(dmk).expect("touhou_phantasm.dmk should compile");
+    let compiled_world =
+        parse_world_script(world_src).expect("touhou_phantasm.world should parse");
+
+    let bindings = HostBindings::new()
+        .bind(BindingKind::Asset, "rice", 9.0)
+        .bind(BindingKind::Asset, "amulet", 10.0)
+        .bind(BindingKind::Asset, "butterfly", 11.0)
+        .bind(BindingKind::Asset, "heart", 12.0)
+        .bind(BindingKind::Asset, "crescent", 13.0);
+    let mut sim = SimulationWorld::new();
+    let spawned = compiled_world
+        .load_kir_into_world_with_bindings(&mut sim, &kir, &bindings)
+        .expect("load touhou_phantasm");
+
+    // 80 tilted-gyro amulets + 20 aimed butterflies + 12 parent hearts + (12 * 24 = 288) 3D sphere children = 400 units!
+    assert_eq!(spawned.len(), 400);
+
+    let replay = compiled_world.compile_replay_log(&sim);
+    let mut env = compiled_world.build_environment_at(0.0);
+    replay.replay_all(&mut sim, &mut env).expect("replay all");
+
+    // Amulet 0 freezes at t = 0.75..1.75 (3 segments: fly -> freeze -> dash)
+    assert_eq!(sim.units().seg_count[spawned[0].0 as usize], 3);
+    let p_freeze_a = sim
+        .eval_position_at(spawned[0], 1.0)
+        .expect("eval")
+        .expect("alive");
+    let p_freeze_b = sim
+        .eval_position_at(spawned[0], 1.5)
+        .expect("eval")
+        .expect("alive");
+    assert!((p_freeze_a.x - p_freeze_b.x).abs() < 1e-6);
+    assert!((p_freeze_a.z - p_freeze_b.z).abs() < 1e-6);
+}

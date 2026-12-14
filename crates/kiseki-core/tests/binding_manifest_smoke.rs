@@ -41,6 +41,7 @@ fn build_program_with_manifest() -> Vec<u8> {
             attach_mode: kiseki_ir::AttachMode::Default,
             anchor_symbol: None,
             triggers: Vec::new(),
+            color_cycle: None,
         }],
         vec![SpawnInstance {
             template_id: 0,

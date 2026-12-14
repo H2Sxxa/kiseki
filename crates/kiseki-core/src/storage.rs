@@ -71,10 +71,21 @@ struct AppearanceKey {
     atlas_id: u32,
     base_params: [u32; 4],
     shape_extent: [u32; 4],
+    cycle_meta: u64,
+    cycle_colors: [[u32; 4]; 4],
 }
 
 impl From<&AppearanceProgram> for AppearanceKey {
     fn from(p: &AppearanceProgram) -> Self {
+        let (cycle_meta, cycle_colors) = match p.color_cycle {
+            Some(c) => (
+                ((c.count as u64) << 40)
+                    | ((c.mode as u64) << 32)
+                    | (c.freq_hz.to_bits() as u64),
+                c.colors.map(|rgba| rgba.map(f32::to_bits)),
+            ),
+            None => (0, [[0; 4]; 4]),
+        };
         Self {
             base_color: p.base_color.map(f32::to_bits),
             color_rate: p.color_rate.map(f32::to_bits),
@@ -85,6 +96,8 @@ impl From<&AppearanceProgram> for AppearanceKey {
             atlas_id: p.atlas_id,
             base_params: p.base_params.map(f32::to_bits),
             shape_extent: p.shape_extent.map(f32::to_bits),
+            cycle_meta,
+            cycle_colors,
         }
     }
 }

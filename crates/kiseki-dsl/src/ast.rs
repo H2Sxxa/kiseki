@@ -1,6 +1,6 @@
 //! Syntax tree for declarative `.dmk` spells, emitters, shots, patterns, and SDF expressions.
 
-use kiseki_ir::{AttachMode, BindingKind, TriggerRule, Vec3};
+use kiseki_ir::{AttachMode, BindingKind, ColorCycle, TriggerRule, Vec3};
 
 /// Static resource or parameter binding declaration inside a `bindings { ... }` block.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,6 +165,10 @@ pub struct ShotDecl {
     pub anchor_symbol: Option<String>,
     /// Declarative trigger rules attached to this shot (e.g. `on wall_hit: reflect(...)`).
     pub triggers: Vec<TriggerRule>,
+    /// Optional closed-form periodic multi-color / flash palette.
+    pub color_cycle: Option<ColorCycle>,
+    /// Compile-time 1->N burst splits (`on time(t): burst(child_emitter)`).
+    pub bursts: Vec<(f64, String)>,
 }
 
 /// Compile-time spawn distribution pattern for a `repeat` block.
@@ -176,21 +180,34 @@ pub enum SpawnPattern {
         origin: Vec3,
         /// Initial yaw orientation in degrees.
         yaw_deg: f64,
+        /// Optional elevation pitch angle in degrees (`0.0` = horizontal XZ plane).
+        pitch_deg: f64,
     },
-    /// Evenly spaced circular ring in the XZ plane.
+    /// Evenly spaced circular ring (optionally tilted in 3D via `tilt_deg`).
     Ring {
         /// Spawn ring radius.
         radius: f64,
         /// Initial phase angle in degrees.
         phase_deg: f64,
+        /// 3D ring plane tilt angle in degrees around the local X axis (`0.0` = flat XZ).
+        tilt_deg: f64,
     },
-    /// Evenly spaced angular arc/fan in the XZ plane.
+    /// Evenly spaced angular arc/fan (optionally pitched in 3D via `pitch_deg`).
     Fan {
         /// Total angular spread in degrees.
         spread_deg: f64,
         /// Spawn radius from origin.
         radius: f64,
         /// Starting phase angle in degrees.
+        phase_deg: f64,
+        /// 3D elevation pitch angle in degrees (`0.0` = flat XZ).
+        pitch_deg: f64,
+    },
+    /// Uniform 3D Fibonacci spherical shell distribution across `count` instances.
+    Sphere {
+        /// Spawn sphere radius.
+        radius: f64,
+        /// Initial azimuthal phase angle in degrees.
         phase_deg: f64,
     },
     /// Time-staggered spiral distribution across `count` instances.

@@ -19,6 +19,11 @@ const BUILTIN_STUDIO_ASSETS: &[(&str, &str)] = &[
     ("beam_rainbow", "Master Spark volumetric rainbow plasma cannon (atlas 6)"),
     ("beam_laser", "Traditional STG loose laser with spearhead tip and tail fade (atlas 7)"),
     ("beam_solid", "Monochrome volumetric long cannon beam using the shot's own color (atlas 8)"),
+    ("rice", "Directional Touhou rice/pellet bullet auto-aligned to velocity (atlas 9)"),
+    ("amulet", "Directional Touhou ofuda/amulet card with inner seal (atlas 10)"),
+    ("butterfly", "Directional Touhou twin-wing butterfly bullet (atlas 11)"),
+    ("heart", "Directional Touhou heart bullet (atlas 12)"),
+    ("crescent", "Directional Touhou crescent moon-blade bullet (atlas 13)"),
 ];
 
 /// Computes context-aware LSP completion items for a `.world` scenario document.
@@ -474,6 +479,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 &[
                     ("radius", "f64", "radius: ${1:1.2}", "Ring spawn radius in world units."),
                     ("phase", "deg", "phase: ${1:0.0}", "Starting yaw angle in degrees."),
+                    ("tilt", "deg", "tilt: ${1:45.0}", "3D ring plane tilt in degrees around the X axis."),
                     ("t_birth", "f64 (s)", "t_birth: ${1:0.0}", "Base birth timestamp offset."),
                     ("group", "u32", "group: ${1:1}", "Collision group bitmask."),
                     ("mask", "u32", "mask: ${1:2}", "Collision filter bitmask."),
@@ -488,6 +494,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     ("spread", "deg", "spread: ${1:60.0}", "Total angular spread in degrees."),
                     ("radius", "f64", "radius: ${1:1.0}", "Spawn arc radius."),
                     ("phase", "deg", "phase: ${1:-30.0}", "Starting yaw angle in degrees."),
+                    ("pitch", "deg", "pitch: ${1:20.0}", "3D elevation pitch angle in degrees."),
                     ("t_birth", "f64 (s)", "t_birth: ${1:0.0}", "Base birth timestamp offset."),
                     ("group", "u32", "group: ${1:1}", "Collision group bitmask."),
                     ("mask", "u32", "mask: ${1:2}", "Collision filter bitmask."),
@@ -541,6 +548,12 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 "color: ${1:1.0}, ${2:0.2}, ${3:0.3}, ${4:1.0}",
                 "Base linear RGBA color (0.0..1.0).",
             ),
+            snippet_item(
+                "color_cycle",
+                "(r,g,b), ...; freq [smooth|step]",
+                "color_cycle: (${1:0.2}, ${2:0.8}, ${3:1.0}), (${4:1.0}, ${5:0.3}, ${6:0.8}); ${7:2.0} smooth",
+                "Closed-form periodic multi-color / flash palette evaluated in O(1) time.",
+            ),
             snippet_item("emissive", "f64", "emissive: ${1:1.8}", "Base HDR emissive intensity."),
             snippet_item(
                 "asset",
@@ -573,10 +586,40 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 "Reflect velocity off SDF terrain walls via deterministic Copy-on-Time-Split.",
             ),
             snippet_item(
+                "aim",
+                "target_tag, speed",
+                "aim: ${1:player}, ${2:8.0}",
+                "Birth-time aimed shot toward a host entity tag (preserves fan spread for odd/even aimed fans).",
+            ),
+            snippet_item(
+                "on time (patch)",
+                "on time(t) { ... }",
+                "on time(${1:0.8}) {\n        speed_scale: ${2:0.0}\n        color: 0.4, 0.8, 1.0, 1.0\n    }",
+                "Apply kinematic/visual patch at local elapsed time after birth (supports time-stop speed_scale: 0.0).",
+            ),
+            snippet_item(
+                "on time (burst)",
+                "burst(emitter)",
+                "on time(${1:1.0}): burst(${2:sub_ring})",
+                "Compile-time 1->N burst split spawning a child emitter at the parent's position at t.",
+            ),
+            snippet_item(
                 "on time",
                 "homing(tag, speed)",
                 "on time(${1:1.0}): homing(${2:player}, ${3:8.0})",
                 "Re-aim toward a snapshot-tracked host entity tag at local elapsed time after birth.",
+            ),
+            snippet_item(
+                "on enter",
+                "enter(tag_expr, radius) { ... }",
+                "on enter(${1:living & !caster}, ${2:2.8}) {\n        speed_scale: ${3:0.25}\n        color_cycle: (1.0, 0.15, 0.15), (1.0, 0.95, 0.2); 12.0 step\n        emissive: 2.8\n    }",
+                "Trigger dynamic kinematic/visual attribute patches on entering matching entity radius.",
+            ),
+            snippet_item(
+                "on exit",
+                "exit(tag_expr, radius) { ... }",
+                "on exit(${1:living & !caster}, ${2:2.8}) {\n        speed_scale: 1.0\n        restore_appearance\n    }",
+                "Restore or patch attributes when exiting matching entity radius.",
             ),
             snippet_item(
                 "atlas",

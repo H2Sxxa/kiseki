@@ -14,6 +14,131 @@ const TRAILER_TAG_SPAWN_ORIGIN_TIMES: u8 = 1;
 const TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS: u8 = 2;
 const TRAILER_TAG_TEMPLATE_ATTACH: u8 = 3;
 const TRAILER_TAG_TEMPLATE_TRIGGERS: u8 = 4;
+const TRAILER_TAG_TEMPLATE_COLOR_CYCLES: u8 = 5;
+
+/// Interpolation mode for a closed-form periodic [`ColorCycle`].
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum ColorCycleMode {
+    /// Smoothly interpolate between consecutive palette stops.
+    #[default]
+    Smooth = 0,
+    /// Hard-step switch between consecutive palette stops (ideal for warning strobe/flash).
+    Step = 1,
+}
+
+impl ColorCycleMode {
+    fn from_tag(tag: u8) -> Result<Self, IrError> {
+        match tag {
+            0 => Ok(Self::Smooth),
+            1 => Ok(Self::Step),
+            _ => Err(IrError::InvalidBytecode {
+                reason: "unknown ColorCycleMode tag",
+            }),
+        }
+    }
+}
+
+/// Closed-form periodic multi-color palette evaluated in `O(1)` time from local segment time `dt`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorCycle {
+    /// Up to 4 linear RGBA palette stops (active entries: `0..count as usize`).
+    pub colors: [[f32; 4]; 4],
+    /// Number of active colors in `colors` (`2..=4`).
+    pub count: u8,
+    /// Full palette cycles per second (`> 0.0`).
+    pub freq_hz: f32,
+    /// Interpolation style (`Smooth` or `Step`).
+    pub mode: ColorCycleMode,
+}
+
+/// Host-agnostic logical tag filter supporting both positive and excluded tags
+/// (e.g. `living & !caster & !ally`), resolved to 64-bit masks once at load time.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TagFilter {
+    /// Logical tags that an entity MUST carry.
+    pub include: Vec<String>,
+    /// Logical tags that an entity MUST NOT carry.
+    pub exclude: Vec<String>,
+}
+
+/// Boundary transition direction for a proximity sensor trigger.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ProximityKind {
+    /// Fires when matching entity count transitions from `0` to `>= 1` within `radius`.
+    Enter = 0,
+    /// Fires when matching entity count transitions from `>= 1` to `0` beyond `radius + hysteresis`.
+    Exit = 1,
+}
+
+impl ProximityKind {
+    fn from_tag(tag: u8) -> Result<Self, IrError> {
+        match tag {
+            0 => Ok(Self::Enter),
+            1 => Ok(Self::Exit),
+            _ => Err(IrError::InvalidBytecode {
+                reason: "unknown ProximityKind tag",
+            }),
+        }
+    }
+}
+
+/// Appearance modification applied when a [`TriggerPatch`] fires.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum AppearancePatch {
+    /// Keep the current segment's appearance unchanged.
+    #[default]
+    Keep,
+    /// Switch to a static linear RGBA color (clears any active [`ColorCycle`]).
+    SetColor([f32; 4]),
+    /// Switch to a closed-form periodic [`ColorCycle`].
+    SetCycle(ColorCycle),
+    /// Restore the unit's original birth-time appearance program.
+    RestoreBase,
+}
+
+/// Lifecycle action applied when a [`TriggerPatch`] fires.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum LifecycleAction {
+    /// Continue flying with the patched trajectory and appearance.
+    #[default]
+    Continue = 0,
+    /// Terminate the unit at the trigger timestamp (`t_kill`).
+    Kill = 1,
+}
+
+impl LifecycleAction {
+    fn from_tag(tag: u8) -> Result<Self, IrError> {
+        match tag {
+            0 => Ok(Self::Continue),
+            1 => Ok(Self::Kill),
+            _ => Err(IrError::InvalidBytecode {
+                reason: "unknown LifecycleAction tag",
+            }),
+        }
+    }
+}
+
+/// Dynamic attribute patch applied atomically via Copy-on-Time-Split when a trigger fires.
+///
+/// Freely modifies kinematic properties (`speed_scale`, `angular_scale`, `angular_velocity_rad`,
+/// `acceleration`), visual properties (`appearance`, `emissive`), or lifecycle (`lifecycle`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TriggerPatch {
+    /// Optional speed multiplier relative to the unit's original base speed (e.g. `0.25` slow, `1.0` restore).
+    pub speed_scale: Option<f64>,
+    /// Optional angular velocity multiplier for orbital `CircularArc` trajectories (modifies angular momentum).
+    pub angular_scale: Option<f64>,
+    /// Optional explicit angular velocity override in radians/second for `CircularArc` trajectories.
+    pub angular_velocity_rad: Option<f64>,
+    /// Optional constant acceleration vector `(ax, ay, az)` applied from the split timestamp.
+    pub acceleration: Option<Vec3>,
+    /// Appearance transition (`Keep`, `SetColor`, `SetCycle`, or `RestoreBase`).
+    pub appearance: AppearancePatch,
+    /// Optional emissive intensity override.
+    pub emissive: Option<f32>,
+    /// Lifecycle action (`Continue` or `Kill`).
+    pub lifecycle: LifecycleAction,
+}
 
 /// Declarative trigger combinator attached to a [`CurveTemplate`] (Corollary 7.2).
 ///
@@ -38,6 +163,26 @@ pub enum TriggerRule {
         target_tag: String,
         /// Outgoing linear speed in world units per second (`> 0.0`).
         speed: f64,
+    },
+    /// Fires on entering or exiting the proximity radius of any entity matching `filter`,
+    /// applying `patch` via deterministic Copy-on-Time-Split (aggregate `in_zone` + hysteresis).
+    Proximity {
+        /// `Enter` or `Exit`.
+        kind: ProximityKind,
+        /// Logical tag filter (`include` & `!exclude`), resolved to 64-bit masks at load time.
+        filter: TagFilter,
+        /// Sensing radius in world units (`> 0.0`).
+        radius: f64,
+        /// Dynamic trajectory & appearance patch applied on transition.
+        patch: TriggerPatch,
+    },
+    /// Fires once at local elapsed time `at_local_t` after birth, applying any kinematic,
+    /// visual, or lifecycle [`TriggerPatch`] (e.g. time-stop `speed_scale: 0.0`, re-accel, color shift).
+    TimedPatch {
+        /// Local elapsed time after birth (`> 0.0`) at which the patch fires.
+        at_local_t: f64,
+        /// Dynamic trajectory, appearance, or lifecycle patch.
+        patch: TriggerPatch,
     },
 }
 
@@ -93,8 +238,10 @@ pub struct CurveTemplate {
     pub attach_mode: AttachMode,
     /// Optional symbolic anchor name (`BindingKind::Anchor`) resolved via host bindings at load time.
     pub anchor_symbol: Option<String>,
-    /// Declarative trigger rules (e.g. `on wall_hit: reflect(...)`, `on time(...): homing(...)`).
+    /// Declarative trigger rules (e.g. `on wall_hit: reflect(...)`, `on enter(...) { ... }`).
     pub triggers: Vec<TriggerRule>,
+    /// Optional closed-form periodic multi-color / flash palette evaluated in `O(1)` time.
+    pub color_cycle: Option<ColorCycle>,
 }
 
 /// Lightweight per-instance spawn referencing a shared [`CurveTemplate`].
@@ -324,12 +471,12 @@ impl KirProgram {
                             speed,
                         } => {
                             if !at_local_t.is_finite()
-                                || *at_local_t <= 0.0
+                                || *at_local_t < 0.0
                                 || !speed.is_finite()
                                 || *speed <= 0.0
                             {
                                 return Err(IrError::InvalidBytecode {
-                                    reason: "Homing at_local_t and speed must be finite and > 0",
+                                    reason: "Homing at_local_t must be >= 0 and speed > 0",
                                 });
                             }
                             payload.push(1);
@@ -337,8 +484,57 @@ impl KirProgram {
                             write_string(&mut payload, target_tag)?;
                             write_f64(&mut payload, *speed);
                         }
+                        TriggerRule::Proximity {
+                            kind,
+                            filter,
+                            radius,
+                            patch,
+                        } => {
+                            if !radius.is_finite() || *radius <= 0.0 {
+                                return Err(IrError::InvalidBytecode {
+                                    reason: "Proximity radius must be finite and > 0",
+                                });
+                            }
+                            payload.push(2);
+                            payload.push(*kind as u8);
+                            write_u32(&mut payload, filter.include.len())?;
+                            for tag in &filter.include {
+                                write_string(&mut payload, tag)?;
+                            }
+                            write_u32(&mut payload, filter.exclude.len())?;
+                            for tag in &filter.exclude {
+                                write_string(&mut payload, tag)?;
+                            }
+                            write_f64(&mut payload, *radius);
+                            encode_trigger_patch(&mut payload, patch)?;
+                        }
+                        TriggerRule::TimedPatch { at_local_t, patch } => {
+                            if !at_local_t.is_finite() || *at_local_t <= 0.0 {
+                                return Err(IrError::InvalidBytecode {
+                                    reason: "TimedPatch at_local_t must be finite and > 0",
+                                });
+                            }
+                            payload.push(3);
+                            write_f64(&mut payload, *at_local_t);
+                            encode_trigger_patch(&mut payload, patch)?;
+                        }
                     }
                 }
+            }
+        }
+
+        let cycle_overrides: Vec<(u32, ColorCycle)> = self
+            .templates
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tpl)| tpl.color_cycle.map(|c| (idx as u32, c)))
+            .collect();
+        if !cycle_overrides.is_empty() {
+            payload.push(TRAILER_TAG_TEMPLATE_COLOR_CYCLES);
+            write_u32(&mut payload, cycle_overrides.len())?;
+            for (idx, cycle) in cycle_overrides {
+                payload.extend_from_slice(&idx.to_le_bytes());
+                encode_color_cycle(&mut payload, &cycle)?;
             }
         }
 
@@ -435,6 +631,7 @@ impl KirProgram {
                 attach_mode: AttachMode::Default,
                 anchor_symbol: None,
                 triggers: Vec::new(),
+                color_cycle: None,
             });
         }
 
@@ -480,6 +677,7 @@ impl KirProgram {
         let mut seen_asset_trailer = false;
         let mut seen_attach_trailer = false;
         let mut seen_trigger_trailer = false;
+        let mut seen_cycle_trailer = false;
         while cursor.remaining() > 0 {
             match cursor.read_u8()? {
                 TRAILER_TAG_SPAWN_ORIGIN_TIMES => {
@@ -634,7 +832,7 @@ impl KirProgram {
                                     let target_tag = cursor.read_string()?;
                                     let speed = cursor.read_f64()?;
                                     if !at_local_t.is_finite()
-                                        || at_local_t <= 0.0
+                                        || at_local_t < 0.0
                                         || !speed.is_finite()
                                         || speed <= 0.0
                                     {
@@ -648,6 +846,42 @@ impl KirProgram {
                                         speed,
                                     });
                                 }
+                                2 => {
+                                    let kind = ProximityKind::from_tag(cursor.read_u8()?)?;
+                                    let inc_len = cursor.read_u32()? as usize;
+                                    let mut include = Vec::with_capacity(inc_len);
+                                    for _ in 0..inc_len {
+                                        include.push(cursor.read_string()?);
+                                    }
+                                    let exc_len = cursor.read_u32()? as usize;
+                                    let mut exclude = Vec::with_capacity(exc_len);
+                                    for _ in 0..exc_len {
+                                        exclude.push(cursor.read_string()?);
+                                    }
+                                    let radius = cursor.read_f64()?;
+                                    if !radius.is_finite() || radius <= 0.0 {
+                                        return Err(IrError::InvalidBytecode {
+                                            reason: "decoded Proximity radius is invalid",
+                                        });
+                                    }
+                                    let patch = decode_trigger_patch(&mut cursor)?;
+                                    rules.push(TriggerRule::Proximity {
+                                        kind,
+                                        filter: TagFilter { include, exclude },
+                                        radius,
+                                        patch,
+                                    });
+                                }
+                                3 => {
+                                    let at_local_t = cursor.read_f64()?;
+                                    if !at_local_t.is_finite() || at_local_t <= 0.0 {
+                                        return Err(IrError::InvalidBytecode {
+                                            reason: "decoded TimedPatch at_local_t is invalid",
+                                        });
+                                    }
+                                    let patch = decode_trigger_patch(&mut cursor)?;
+                                    rules.push(TriggerRule::TimedPatch { at_local_t, patch });
+                                }
                                 _ => {
                                     return Err(IrError::InvalidBytecode {
                                         reason: "unknown TriggerRule tag",
@@ -656,6 +890,35 @@ impl KirProgram {
                             }
                         }
                         templates[tpl_idx].triggers = rules;
+                    }
+                }
+                TRAILER_TAG_TEMPLATE_COLOR_CYCLES => {
+                    if seen_cycle_trailer {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "duplicate template color cycle trailer block",
+                        });
+                    }
+                    seen_cycle_trailer = true;
+                    let override_count = cursor.read_u32()? as usize;
+                    if override_count > templates.len() {
+                        return Err(IrError::InvalidBytecode {
+                            reason: "template color cycle count exceeds template count",
+                        });
+                    }
+                    for _ in 0..override_count {
+                        let tpl_idx = cursor.read_u32()? as usize;
+                        let cycle = decode_color_cycle(&mut cursor)?;
+                        if tpl_idx >= templates.len() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "decoded template color cycle index out of range",
+                            });
+                        }
+                        if templates[tpl_idx].color_cycle.is_some() {
+                            return Err(IrError::InvalidBytecode {
+                                reason: "duplicate template color cycle override",
+                            });
+                        }
+                        templates[tpl_idx].color_cycle = Some(cycle);
                     }
                 }
                 _ => {
@@ -685,6 +948,229 @@ fn write_string(out: &mut Vec<u8>, value: &str) -> Result<(), IrError> {
     write_u32(out, value.len())?;
     out.extend_from_slice(value.as_bytes());
     Ok(())
+}
+
+fn encode_color_cycle(out: &mut Vec<u8>, cycle: &ColorCycle) -> Result<(), IrError> {
+    if !(2..=4).contains(&cycle.count) || !cycle.freq_hz.is_finite() || cycle.freq_hz <= 0.0 {
+        return Err(IrError::InvalidBytecode {
+            reason: "ColorCycle requires 2..=4 colors and finite freq_hz > 0",
+        });
+    }
+    out.push(cycle.count);
+    out.push(cycle.mode as u8);
+    write_f32(out, cycle.freq_hz);
+    for c in &cycle.colors[..cycle.count as usize] {
+        for &ch in c {
+            write_f32(out, ch);
+        }
+    }
+    Ok(())
+}
+
+fn decode_color_cycle(cursor: &mut ByteCursor<'_>) -> Result<ColorCycle, IrError> {
+    let count = cursor.read_u8()?;
+    let mode = ColorCycleMode::from_tag(cursor.read_u8()?)?;
+    let freq_hz = cursor.read_f32()?;
+    if !(2..=4).contains(&count) || !freq_hz.is_finite() || freq_hz <= 0.0 {
+        return Err(IrError::InvalidBytecode {
+            reason: "decoded ColorCycle has invalid count or freq_hz",
+        });
+    }
+    let mut colors = [[1.0_f32; 4]; 4];
+    for c in &mut colors[..count as usize] {
+        *c = [
+            cursor.read_f32()?,
+            cursor.read_f32()?,
+            cursor.read_f32()?,
+            cursor.read_f32()?,
+        ];
+    }
+    Ok(ColorCycle {
+        colors,
+        count,
+        freq_hz,
+        mode,
+    })
+}
+
+fn encode_trigger_patch(out: &mut Vec<u8>, patch: &TriggerPatch) -> Result<(), IrError> {
+    match patch.speed_scale {
+        Some(scale) => {
+            if !scale.is_finite() || scale < 0.0 {
+                return Err(IrError::InvalidBytecode {
+                    reason: "TriggerPatch speed_scale must be finite and >= 0",
+                });
+            }
+            out.push(1);
+            write_f64(out, scale);
+        }
+        None => out.push(0),
+    }
+    match patch.angular_scale {
+        Some(scale) => {
+            if !scale.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "TriggerPatch angular_scale must be finite",
+                });
+            }
+            out.push(1);
+            write_f64(out, scale);
+        }
+        None => out.push(0),
+    }
+    match patch.angular_velocity_rad {
+        Some(omega) => {
+            if !omega.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "TriggerPatch angular_velocity_rad must be finite",
+                });
+            }
+            out.push(1);
+            write_f64(out, omega);
+        }
+        None => out.push(0),
+    }
+    match patch.acceleration {
+        Some(acc) => {
+            if !acc.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "TriggerPatch acceleration must be finite",
+                });
+            }
+            out.push(1);
+            write_vec3(out, acc);
+        }
+        None => out.push(0),
+    }
+    match patch.appearance {
+        AppearancePatch::Keep => out.push(0),
+        AppearancePatch::SetColor(c) => {
+            out.push(1);
+            for ch in c {
+                write_f32(out, ch);
+            }
+        }
+        AppearancePatch::SetCycle(cycle) => {
+            out.push(2);
+            encode_color_cycle(out, &cycle)?;
+        }
+        AppearancePatch::RestoreBase => out.push(3),
+    }
+    match patch.emissive {
+        Some(em) => {
+            out.push(1);
+            write_f32(out, em);
+        }
+        None => out.push(0),
+    }
+    out.push(patch.lifecycle as u8);
+    Ok(())
+}
+
+fn decode_trigger_patch(cursor: &mut ByteCursor<'_>) -> Result<TriggerPatch, IrError> {
+    let speed_scale = match cursor.read_u8()? {
+        0 => None,
+        1 => {
+            let s = cursor.read_f64()?;
+            if !s.is_finite() || s < 0.0 {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded TriggerPatch speed_scale is invalid",
+                });
+            }
+            Some(s)
+        }
+        _ => {
+            return Err(IrError::InvalidBytecode {
+                reason: "invalid TriggerPatch speed_scale flag",
+            });
+        }
+    };
+    let angular_scale = match cursor.read_u8()? {
+        0 => None,
+        1 => {
+            let s = cursor.read_f64()?;
+            if !s.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded TriggerPatch angular_scale is non-finite",
+                });
+            }
+            Some(s)
+        }
+        _ => {
+            return Err(IrError::InvalidBytecode {
+                reason: "invalid TriggerPatch angular_scale flag",
+            });
+        }
+    };
+    let angular_velocity_rad = match cursor.read_u8()? {
+        0 => None,
+        1 => {
+            let w = cursor.read_f64()?;
+            if !w.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded TriggerPatch angular_velocity_rad is non-finite",
+                });
+            }
+            Some(w)
+        }
+        _ => {
+            return Err(IrError::InvalidBytecode {
+                reason: "invalid TriggerPatch angular_velocity_rad flag",
+            });
+        }
+    };
+    let acceleration = match cursor.read_u8()? {
+        0 => None,
+        1 => {
+            let a = cursor.read_vec3()?;
+            if !a.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded TriggerPatch acceleration is non-finite",
+                });
+            }
+            Some(a)
+        }
+        _ => {
+            return Err(IrError::InvalidBytecode {
+                reason: "invalid TriggerPatch acceleration flag",
+            });
+        }
+    };
+    let appearance = match cursor.read_u8()? {
+        0 => AppearancePatch::Keep,
+        1 => AppearancePatch::SetColor([
+            cursor.read_f32()?,
+            cursor.read_f32()?,
+            cursor.read_f32()?,
+            cursor.read_f32()?,
+        ]),
+        2 => AppearancePatch::SetCycle(decode_color_cycle(cursor)?),
+        3 => AppearancePatch::RestoreBase,
+        _ => {
+            return Err(IrError::InvalidBytecode {
+                reason: "unknown AppearancePatch tag",
+            });
+        }
+    };
+    let emissive = match cursor.read_u8()? {
+        0 => None,
+        1 => Some(cursor.read_f32()?),
+        _ => {
+            return Err(IrError::InvalidBytecode {
+                reason: "invalid TriggerPatch emissive flag",
+            });
+        }
+    };
+    let lifecycle = LifecycleAction::from_tag(cursor.read_u8()?)?;
+    Ok(TriggerPatch {
+        speed_scale,
+        angular_scale,
+        angular_velocity_rad,
+        acceleration,
+        appearance,
+        emissive,
+        lifecycle,
+    })
 }
 
 fn encode_manifest(out: &mut Vec<u8>, manifest: &BindingManifest) -> Result<(), IrError> {

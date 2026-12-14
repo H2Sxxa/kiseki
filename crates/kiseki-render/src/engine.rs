@@ -4,7 +4,7 @@ use bytemuck::Zeroable;
 use kiseki_core::{
     AdvancementConfig, COLUMN_CHUNK_CAPACITY, ChunkPositionScratch, ColumnarSample, CoreError,
     EnvironmentField, SimTime, SimulationWorld, WallBarrier, eval_appearance,
-    eval_appearance_program,
+    eval_appearance_program, eval_trajectory_velocity,
 };
 use rayon::prelude::*;
 
@@ -63,7 +63,20 @@ impl KisekiEngine {
             };
 
             // Post-cull appearance evaluation only (Corollary 6.2).
-            let appearance = eval_appearance(sample.segment, timestamp - sample.segment.t_start);
+            let dt = timestamp - sample.segment.t_start;
+            let mut appearance = eval_appearance(sample.segment, dt);
+            if appearance.shape_extent[3] == 0.0 {
+                let vel = eval_trajectory_velocity(&sample.segment.trajectory, dt);
+                let len = (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z).sqrt();
+                if len > 1e-6 {
+                    appearance.shape_extent = [
+                        (vel.x / len) as f32,
+                        (vel.y / len) as f32,
+                        (vel.z / len) as f32,
+                        0.0,
+                    ];
+                }
+            }
             appearance_eval_count += 1;
 
             let camera_relative_pos = camera.world_to_camera_relative_f32(world_pos);
@@ -180,7 +193,20 @@ impl KisekiEngine {
                 return;
             };
 
-            let appearance = eval_appearance(sample.segment, timestamp - sample.segment.t_start);
+            let dt = timestamp - sample.segment.t_start;
+            let mut appearance = eval_appearance(sample.segment, dt);
+            if appearance.shape_extent[3] == 0.0 {
+                let vel = eval_trajectory_velocity(&sample.segment.trajectory, dt);
+                let len = (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z).sqrt();
+                if len > 1e-6 {
+                    appearance.shape_extent = [
+                        (vel.x / len) as f32,
+                        (vel.y / len) as f32,
+                        (vel.z / len) as f32,
+                        0.0,
+                    ];
+                }
+            }
             appearance_eval_count += 1;
             on_visible(SemanticInstance {
                 unit_id: sample.unit_id,

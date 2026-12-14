@@ -25,6 +25,7 @@ fn sample_kir_bytes() -> Vec<u8> {
             attach_mode: kiseki_ir::AttachMode::Default,
             anchor_symbol: None,
             triggers: Vec::new(),
+            color_cycle: None,
         }],
         vec![
             SpawnInstance {
@@ -191,6 +192,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                     restitution: 1.0,
                     max_bounces: 2,
                 }],
+                color_cycle: None,
             },
             CurveTemplate {
                 trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(0.0, 0.0, 4.0))
@@ -209,6 +211,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                     target_tag: "player".to_owned(),
                     speed: 10.0,
                 }],
+                color_cycle: None,
             },
         ],
         vec![
@@ -259,11 +262,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
     log.apply_and_record(
         HostEvent::entity_snapshot(
             0.25,
-            EntitySnapshot {
-                tag: "player".to_owned(),
-                position: Vec3::new(0.0, 10.0, 2.0),
-                velocity: Vec3::ZERO,
-            },
+            EntitySnapshot::new("player", Vec3::new(0.0, 10.0, 2.0), Vec3::ZERO),
         ),
         &mut live_world,
         &mut env,
@@ -303,4 +302,100 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
             replay_world.eval_position_at(replay_units[1], t).expect("replay 1")
         );
     }
+}
+
+#[test]
+fn universal_entity_contacts_sphere_and_capsule_vs_box() {
+    use kiseki_core::{
+        AnalyticSolid, EntityVolume, SlidingSpatialHash, SpawnUnitSpec, query_entity_contacts,
+    };
+    use kiseki_ir::TimeInterval;
+
+    let mut world = SimulationWorld::new();
+    let u_sphere = world
+        .spawn_unit(SpawnUnitSpec {
+            t_birth: 0.0,
+            t_raw_death: 5.0,
+            trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0))
+                .expect("linear"),
+            header: SegmentHeader {
+                bounce_count: 0,
+                trigger_generation: 0,
+                bounding_radius: 0.25,
+                appearance: AppearanceProgram::solid([1.0, 1.0, 1.0, 1.0], 1.0, 0),
+            },
+            anchor: None,
+            collision_group: 1,
+            collision_mask: 2,
+            cold_payload: Default::default(),
+        })
+        .expect("spawn sphere");
+
+    let u_laser = world
+        .spawn_unit(SpawnUnitSpec {
+            t_birth: 0.0,
+            t_raw_death: 5.0,
+            trajectory: TrajectoryPrimitive::static_at(Vec3::new(0.0, 0.0, 5.0)).expect("static"),
+            header: SegmentHeader {
+                bounce_count: 0,
+                trigger_generation: 0,
+                bounding_radius: 4.4,
+                appearance: AppearanceProgram::solid([1.0, 1.0, 1.0, 1.0], 2.0, 0)
+                    .with_capsule_extent([4.0, 0.0, 0.0], 0.4),
+            },
+            anchor: None,
+            collision_group: 1,
+            collision_mask: 2,
+            cold_payload: Default::default(),
+        })
+        .expect("spawn laser");
+
+    let mut spatial = SlidingSpatialHash::new(&[2.0, 8.0]).expect("spatial");
+    spatial.rebuild_window(&world, 0.0, 1.0).expect("sync");
+
+    let entities = vec![
+        // MC-style mob AABB at x = 5.0 (sphere hits at t ~= 0.425s)
+        EntityVolume {
+            entity_id: 101,
+            tag_bits: 0b01,
+            collision_group: 2,
+            collision_mask: 1,
+            position: Vec3::new(5.0, 0.0, 0.0),
+            velocity: Vec3::ZERO,
+            shape: AnalyticSolid::Box {
+                min: Vec3::new(-0.5, -1.0, -0.5),
+                max: Vec3::new(0.5, 1.0, 0.5),
+            },
+        },
+        // Mob intersecting the 3D capsule laser at (2.0, 0.0, 5.0)
+        EntityVolume {
+            entity_id: 202,
+            tag_bits: 0b10,
+            collision_group: 2,
+            collision_mask: 1,
+            position: Vec3::new(2.0, 0.0, 5.0),
+            velocity: Vec3::ZERO,
+            shape: AnalyticSolid::Sphere {
+                center: Vec3::ZERO,
+                radius: 0.5,
+            },
+        },
+    ];
+
+    let cfg = AdvancementConfig::new(64, 1e-4, 1e-4).expect("cfg");
+    let hits = query_entity_contacts(
+        &world,
+        &spatial,
+        &entities,
+        TimeInterval::new(0.0, 1.0).expect("win"),
+        &cfg,
+    )
+    .expect("query contacts");
+
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().any(|h| h.unit == u_laser && h.entity_id == 202));
+    assert!(
+        hits.iter()
+            .any(|h| h.unit == u_sphere && h.entity_id == 101 && (h.t_hit - 0.425).abs() < 0.02)
+    );
 }

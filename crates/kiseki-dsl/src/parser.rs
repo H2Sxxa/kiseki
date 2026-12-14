@@ -1,7 +1,10 @@
 //! Line-structured parser for `.dmk` spells, emitters, shots, multi-pattern emissions,
 //! analytical curves, splines, and SDF expressions.
 
-use kiseki_ir::{AttachMode, BindingKind, TriggerRule, Vec3};
+use kiseki_ir::{
+    AppearancePatch, AttachMode, BindingKind, ColorCycle, ColorCycleMode, LifecycleAction,
+    ProximityKind, TagFilter, TriggerPatch, TriggerRule, Vec3,
+};
 
 use crate::ast::{
     BindingDecl, DmkModule, EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SdfExpr,
@@ -409,6 +412,8 @@ fn parse_shot_block(
     let mut explicit_attach = false;
     let mut anchor_symbol: Option<String> = None;
     let mut triggers: Vec<TriggerRule> = Vec::new();
+    let mut color_cycle: Option<ColorCycle> = None;
+    let mut bursts: Vec<(f64, String)> = Vec::new();
 
     let mut idx = start_idx + 1;
     let mut closed = false;
@@ -422,6 +427,12 @@ fn parse_shot_block(
             closed = true;
             break;
         }
+        if text.starts_with("on ") && text.ends_with('{') {
+            let (rule, next_idx) = parse_trigger_block(lines, idx - 1)?;
+            triggers.push(rule);
+            idx = next_idx;
+            continue;
+        }
         let (key, value) = text.split_once(':').ok_or_else(|| DslError::Parse {
             line: line_no,
             message: format!("expected 'key: value' inside shot '{name}'"),
@@ -434,7 +445,30 @@ fn parse_shot_block(
             "radius" => bounding_radius = Some(parse_f64(value, line_no)?),
             "lifetime" => lifetime = parse_f64(value, line_no)?,
             "color" => color_rgba = parse_rgba(value, line_no)?,
+            "color_cycle" => color_cycle = Some(parse_color_cycle(value, line_no)?),
             "emissive" => emissive = parse_f32(value, line_no)?,
+            "aim" => {
+                let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+                if parts.len() != 2 {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "aim expects 'aim: <target_tag>, <speed>'".to_owned(),
+                    });
+                }
+                let target_tag = parts[0].to_owned();
+                let speed = parse_f64(parts[1], line_no)?;
+                if target_tag.is_empty() || !speed.is_finite() || speed <= 0.0 {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "aim requires non-empty target tag and speed > 0".to_owned(),
+                    });
+                }
+                triggers.push(TriggerRule::Homing {
+                    at_local_t: 0.0,
+                    target_tag,
+                    speed,
+                });
+            }
             "atlas" => atlas_id = parse_u32(value, line_no)?,
             "asset" => {
                 if value.is_empty()
@@ -504,7 +538,12 @@ fn parse_shot_block(
                 anchor_symbol = Some(value.to_string());
             }
             _ if key.starts_with("on ") => {
-                triggers.push(parse_shot_trigger(key, value, line_no)?);
+                if let Some((t_burst, emitter_name)) = parse_shot_burst_trigger(key, value, line_no)?
+                {
+                    bursts.push((t_burst, emitter_name));
+                } else {
+                    triggers.push(parse_shot_trigger(key, value, line_no)?);
+                }
             }
             _ => {
                 return Err(DslError::Parse {
@@ -546,9 +585,326 @@ fn parse_shot_block(
             attach_mode,
             anchor_symbol,
             triggers,
+            color_cycle,
+            bursts,
         },
         idx,
     ))
+}
+
+fn parse_color_cycle(value: &str, line_no: usize) -> Result<ColorCycle, DslError> {
+    let (palette_part, freq_part) = value.split_once(';').ok_or_else(|| DslError::Parse {
+        line: line_no,
+        message: "color_cycle expects '(r,g,b), (r,g,b)[, ...]; <freq> [smooth|step]'".to_owned(),
+    })?;
+
+    let mut colors = [[1.0_f32; 4]; 4];
+    let mut count = 0usize;
+    let mut rest = palette_part.trim();
+    while !rest.is_empty() {
+        let Some(open) = rest.find('(') else {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: "expected '(r, g, b)' tuple in color_cycle".to_owned(),
+            });
+        };
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find(')') else {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: "unclosed '(' in color_cycle".to_owned(),
+            });
+        };
+        if count >= 4 {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: "color_cycle supports at most 4 color stops".to_owned(),
+            });
+        }
+        let tuple = &after_open[..close];
+        let nums: Vec<f32> = tuple
+            .split(',')
+            .map(|p| parse_f32(p.trim(), line_no))
+            .collect::<Result<_, _>>()?;
+        colors[count] = match nums.as_slice() {
+            [r, g, b] => [*r, *g, *b, 1.0],
+            [r, g, b, a] => [*r, *g, *b, *a],
+            _ => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "each color_cycle stop requires 3 (r,g,b) or 4 (r,g,b,a) floats"
+                        .to_owned(),
+                });
+            }
+        };
+        count += 1;
+        rest = after_open[close + 1..].trim_start_matches([',', ' ', '\t']);
+    }
+    if count < 2 {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: "color_cycle requires at least 2 color stops".to_owned(),
+        });
+    }
+
+    let freq_tokens: Vec<&str> = freq_part.split_whitespace().collect();
+    if freq_tokens.is_empty() || freq_tokens.len() > 2 {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: "color_cycle frequency expects '<freq_hz> [smooth|step]'".to_owned(),
+        });
+    }
+    let freq_hz = parse_f32(freq_tokens[0], line_no)?;
+    if !freq_hz.is_finite() || freq_hz <= 0.0 {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: "color_cycle frequency must be > 0".to_owned(),
+        });
+    }
+    let mode = match freq_tokens.get(1).copied() {
+        None | Some("smooth") => ColorCycleMode::Smooth,
+        Some("step") => ColorCycleMode::Step,
+        Some(other) => {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("unknown color_cycle mode '{other}' (expected 'smooth' or 'step')"),
+            });
+        }
+    };
+
+    Ok(ColorCycle {
+        colors,
+        count: count as u8,
+        freq_hz,
+        mode,
+    })
+}
+
+fn parse_tag_filter(expr: &str, line_no: usize) -> Result<TagFilter, DslError> {
+    let mut include = Vec::new();
+    let mut exclude = Vec::new();
+    for raw in expr.split('&') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let (is_neg, name) = if let Some(rest) = token.strip_prefix('!') {
+            (true, rest.trim())
+        } else if let Some(inner) = strip_call(token, "not") {
+            (true, inner.trim())
+        } else {
+            (false, token)
+        };
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("invalid tag identifier '{name}' in sensor filter"),
+            });
+        }
+        if is_neg {
+            exclude.push(name.to_owned());
+        } else {
+            include.push(name.to_owned());
+        }
+    }
+    if include.is_empty() && exclude.is_empty() {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: "sensor tag filter cannot be empty".to_owned(),
+        });
+    }
+    Ok(TagFilter { include, exclude })
+}
+
+fn parse_trigger_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<(TriggerRule, usize), DslError> {
+    let (header_line, header) = lines[start_idx];
+    let body_head = header
+        .strip_prefix("on ")
+        .and_then(|s| s.strip_suffix('{'))
+        .map(str::trim)
+        .ok_or_else(|| DslError::Parse {
+            line: header_line,
+            message: "expected 'on enter(...) {', 'on exit(...) {', or 'on time(t) {'".to_owned(),
+        })?;
+
+    enum BlockHeader {
+        Proximity(ProximityKind, TagFilter, f64),
+        Timed(f64),
+    }
+
+    let parsed_head = if let Some(a) = strip_call(body_head, "enter") {
+        let (filter_raw, radius_raw) = a.rsplit_once(',').ok_or_else(|| DslError::Parse {
+            line: header_line,
+            message: "proximity sensor expects '(<tag_filter>, <radius>)'".to_owned(),
+        })?;
+        let filter = parse_tag_filter(filter_raw.trim(), header_line)?;
+        let radius = parse_f64(radius_raw.trim(), header_line)?;
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: "proximity sensor radius must be finite and > 0".to_owned(),
+            });
+        }
+        BlockHeader::Proximity(ProximityKind::Enter, filter, radius)
+    } else if let Some(a) = strip_call(body_head, "exit") {
+        let (filter_raw, radius_raw) = a.rsplit_once(',').ok_or_else(|| DslError::Parse {
+            line: header_line,
+            message: "proximity sensor expects '(<tag_filter>, <radius>)'".to_owned(),
+        })?;
+        let filter = parse_tag_filter(filter_raw.trim(), header_line)?;
+        let radius = parse_f64(radius_raw.trim(), header_line)?;
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: "proximity sensor radius must be finite and > 0".to_owned(),
+            });
+        }
+        BlockHeader::Proximity(ProximityKind::Exit, filter, radius)
+    } else if let Some(t_arg) = strip_call(body_head, "time") {
+        let at_local_t = parse_f64(t_arg.trim(), header_line)?;
+        if !at_local_t.is_finite() || at_local_t <= 0.0 {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: "on time(t) requires finite t > 0".to_owned(),
+            });
+        }
+        BlockHeader::Timed(at_local_t)
+    } else {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!(
+                "unknown trigger block '{body_head}' (expected 'enter(...)', 'exit(...)', or 'time(t)')"
+            ),
+        });
+    };
+
+    let mut patch = TriggerPatch::default();
+    let mut idx = start_idx + 1;
+    let mut closed = false;
+    while idx < lines.len() {
+        let (line_no, text) = lines[idx];
+        idx += 1;
+        if text.is_empty() {
+            continue;
+        }
+        if text == "}" {
+            closed = true;
+            break;
+        }
+        if text == "restore_appearance" {
+            patch.appearance = AppearancePatch::RestoreBase;
+            continue;
+        }
+        if text == "kill" {
+            patch.lifecycle = LifecycleAction::Kill;
+            continue;
+        }
+        let (k, v) = text.split_once(':').ok_or_else(|| DslError::Parse {
+            line: line_no,
+            message: format!("expected 'key: value', 'restore_appearance', or 'kill' inside trigger block, got '{text}'"),
+        })?;
+        match k.trim() {
+            "speed_scale" => {
+                let scale = parse_f64(v.trim(), line_no)?;
+                if !scale.is_finite() || scale < 0.0 {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "speed_scale must be finite and >= 0".to_owned(),
+                    });
+                }
+                patch.speed_scale = Some(scale);
+            }
+            "angular_scale" => {
+                let scale = parse_f64(v.trim(), line_no)?;
+                if !scale.is_finite() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "angular_scale must be finite".to_owned(),
+                    });
+                }
+                patch.angular_scale = Some(scale);
+            }
+            "angular_velocity" => {
+                let deg_per_sec = parse_f64(v.trim(), line_no)?;
+                if !deg_per_sec.is_finite() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "angular_velocity must be finite".to_owned(),
+                    });
+                }
+                patch.angular_velocity_rad = Some(deg_per_sec.to_radians());
+            }
+            "acceleration" => {
+                let trimmed_v = v.trim().trim_start_matches('(').trim_end_matches(')');
+                patch.acceleration = Some(parse_vec3(trimmed_v, line_no)?);
+            }
+            "color" => patch.appearance = AppearancePatch::SetColor(parse_rgba(v.trim(), line_no)?),
+            "color_cycle" => {
+                patch.appearance = AppearancePatch::SetCycle(parse_color_cycle(v.trim(), line_no)?)
+            }
+            "emissive" => patch.emissive = Some(parse_f32(v.trim(), line_no)?),
+            other => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!("unknown trigger patch field '{other}'"),
+                });
+            }
+        }
+    }
+
+    if !closed {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: "unclosed trigger block".to_owned(),
+        });
+    }
+
+    let rule = match parsed_head {
+        BlockHeader::Proximity(kind, filter, radius) => TriggerRule::Proximity {
+            kind,
+            filter,
+            radius,
+            patch,
+        },
+        BlockHeader::Timed(at_local_t) => TriggerRule::TimedPatch { at_local_t, patch },
+    };
+    Ok((rule, idx))
+}
+
+fn parse_shot_burst_trigger(
+    key: &str,
+    value: &str,
+    line_no: usize,
+) -> Result<Option<(f64, String)>, DslError> {
+    let event = key.trim_start_matches("on ").trim();
+    let Some(time_arg) = strip_call(event, "time") else {
+        return Ok(None);
+    };
+    let Some(emitter_arg) = strip_call(value, "burst") else {
+        return Ok(None);
+    };
+    let t_burst = parse_f64(time_arg.trim(), line_no)?;
+    if !t_burst.is_finite() || t_burst <= 0.0 {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: "on time(t): burst(...) requires finite t > 0".to_owned(),
+        });
+    }
+    let emitter_name = emitter_arg.trim().to_owned();
+    if emitter_name.is_empty() {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: "burst(...) requires a target emitter name".to_owned(),
+        });
+    }
+    Ok(Some((t_burst, emitter_name)))
 }
 
 fn strip_call<'a>(expr: &'a str, name: &str) -> Option<&'a str> {
@@ -1010,12 +1366,14 @@ fn parse_pattern_call(
             let mut y = 0.0;
             let mut z = 0.0;
             let mut yaw_deg = 0.0;
+            let mut pitch_deg = 0.0;
             for (k, v) in pairs {
                 match k {
                     "x" => x = parse_f64(v, line)?,
                     "y" => y = parse_f64(v, line)?,
                     "z" => z = parse_f64(v, line)?,
                     "yaw" => yaw_deg = parse_f64(v, line)?,
+                    "pitch" => pitch_deg = parse_f64(v, line)?,
                     other => {
                         return Err(DslError::Parse {
                             line,
@@ -1027,15 +1385,18 @@ fn parse_pattern_call(
             SpawnPattern::Point {
                 origin: Vec3::new(x, y, z),
                 yaw_deg,
+                pitch_deg,
             }
         }
         "ring" => {
             let mut radius = 0.0;
             let mut phase_deg = 0.0;
+            let mut tilt_deg = 0.0;
             for (k, v) in pairs {
                 match k {
                     "radius" => radius = parse_f64(v, line)?,
                     "phase" => phase_deg = parse_f64(v, line)?,
+                    "tilt" => tilt_deg = parse_f64(v, line)?,
                     other => {
                         return Err(DslError::Parse {
                             line,
@@ -1044,17 +1405,23 @@ fn parse_pattern_call(
                     }
                 }
             }
-            SpawnPattern::Ring { radius, phase_deg }
+            SpawnPattern::Ring {
+                radius,
+                phase_deg,
+                tilt_deg,
+            }
         }
         "fan" => {
             let mut spread_deg = 90.0;
             let mut radius = 0.0;
             let mut phase_deg = 0.0;
+            let mut pitch_deg = 0.0;
             for (k, v) in pairs {
                 match k {
                     "spread" => spread_deg = parse_f64(v, line)?,
                     "radius" => radius = parse_f64(v, line)?,
                     "phase" => phase_deg = parse_f64(v, line)?,
+                    "pitch" => pitch_deg = parse_f64(v, line)?,
                     other => {
                         return Err(DslError::Parse {
                             line,
@@ -1067,7 +1434,25 @@ fn parse_pattern_call(
                 spread_deg,
                 radius,
                 phase_deg,
+                pitch_deg,
             }
+        }
+        "sphere" => {
+            let mut radius = 0.0;
+            let mut phase_deg = 0.0;
+            for (k, v) in pairs {
+                match k {
+                    "radius" => radius = parse_f64(v, line)?,
+                    "phase" => phase_deg = parse_f64(v, line)?,
+                    other => {
+                        return Err(DslError::Parse {
+                            line,
+                            message: format!("unknown sphere argument '{other}'"),
+                        });
+                    }
+                }
+            }
+            SpawnPattern::Sphere { radius, phase_deg }
         }
         "spiral" => {
             let mut turns = 1.0;
@@ -1102,7 +1487,7 @@ fn parse_pattern_call(
             return Err(DslError::Parse {
                 line,
                 message: format!(
-                    "unknown spawn pattern '{other}' (expected point, ring, fan, or spiral)"
+                    "unknown spawn pattern '{other}' (expected point, ring, fan, spiral, or sphere)"
                 ),
             });
         }

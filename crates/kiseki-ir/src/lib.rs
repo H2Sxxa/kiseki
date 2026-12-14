@@ -16,8 +16,9 @@ pub use bytecode::{KIR_MAGIC, validate_magic};
 pub use error::IrError;
 pub use math::{Aabb3, TimeInterval, Vec3};
 pub use program::{
-    AttachMode, BindingEntry, BindingKind, BindingManifest, CurveTemplate, KIR_HEADER_BYTES,
-    KirProgram, SpawnInstance, TriggerRule,
+    AppearancePatch, AttachMode, BindingEntry, BindingKind, BindingManifest, ColorCycle,
+    ColorCycleMode, CurveTemplate, KIR_HEADER_BYTES, KirProgram, LifecycleAction, ProximityKind,
+    SpawnInstance, TagFilter, TriggerPatch, TriggerRule,
 };
 pub use sdf::{LipschitzBound, SdfNode, SdfPrimitive, ValidatedSdf};
 pub use trajectory::{MAX_BAKED_SPLINE_SEGMENTS, TrajectoryPrimitive, bake_hermite_chain};

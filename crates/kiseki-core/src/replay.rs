@@ -14,15 +14,40 @@ use crate::storage::{SegmentHeader, UnitId};
 
 /// Timestamped external host entity pose snapshot recorded in [`ReplayLog`] (Corollary 7.2).
 ///
-/// Enables deterministic `homing` / `aim` triggers and exact replay without live host callbacks.
+/// Enables deterministic `homing`, `enter`/`exit` proximity sensors, and exact replay
+/// without live host callbacks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntitySnapshot {
-    /// Logical entity tag declared in `BindingManifest::required_tags` (e.g. `"player"`).
+    /// Opaque host entity identifier (e.g. MC entity ID, Bevy Entity bits, Godot RID).
+    pub id: u64,
+    /// Primary logical entity tag (e.g. `"player"` or `"sensor_target"`).
     pub tag: String,
+    /// 64-bit role / IFF bitmask for O(1) `include & !exclude` tag filtering in hot loops.
+    pub tag_bits: u64,
     /// World-space `f64` position at the event timestamp.
     pub position: Vec3,
     /// World-space `f64` velocity at the event timestamp.
     pub velocity: Vec3,
+}
+
+impl EntitySnapshot {
+    /// Creates a tagged entity snapshot with default `id = 0` and `tag_bits = 0`.
+    pub fn new(tag: impl Into<String>, position: Vec3, velocity: Vec3) -> Self {
+        Self {
+            id: 0,
+            tag: tag.into(),
+            tag_bits: 0,
+            position,
+            velocity,
+        }
+    }
+
+    /// Attaches an opaque host entity ID and 64-bit role/IFF tag bitmask.
+    pub const fn with_id_and_bits(mut self, id: u64, tag_bits: u64) -> Self {
+        self.id = id;
+        self.tag_bits = tag_bits;
+        self
+    }
 }
 
 /// Canonical alias matching `ARCHITECTURE.md` Corollary 7.2 (`ExternalInputEvent` replay log).

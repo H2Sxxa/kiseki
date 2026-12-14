@@ -3,6 +3,8 @@
 //! `kiseki-core` owns material semantics without referencing any graphics API,
 //! GPU resource handle, or host engine type.
 
+use kiseki_ir::{ColorCycle, ColorCycleMode};
+
 use crate::math::SimTime;
 use crate::storage::SegmentRecord;
 
@@ -50,6 +52,8 @@ pub struct AppearanceProgram {
     pub base_params: [f32; 4],
     /// Optional 3D primitive extent `[half_axis_x, half_axis_y, half_axis_z, tube_radius]`.
     pub shape_extent: [f32; 4],
+    /// Optional closed-form periodic multi-color / flash palette evaluated in `O(1)` time.
+    pub color_cycle: Option<ColorCycle>,
 }
 
 impl AppearanceProgram {
@@ -65,12 +69,19 @@ impl AppearanceProgram {
             atlas_id,
             base_params: [0.0, 0.0, 0.0, 0.0],
             shape_extent: [0.0, 0.0, 0.0, 0.0],
+            color_cycle: None,
         }
     }
 
     /// Attaches a 3D capsule extent (`half_axis` from midpoint to endpoint + `tube_radius`).
     pub const fn with_capsule_extent(mut self, half_axis: [f32; 3], tube_radius: f32) -> Self {
         self.shape_extent = [half_axis[0], half_axis[1], half_axis[2], tube_radius];
+        self
+    }
+
+    /// Attaches a closed-form periodic multi-color / warning-flash palette.
+    pub const fn with_color_cycle(mut self, cycle: ColorCycle) -> Self {
+        self.color_cycle = Some(cycle);
         self
     }
 }
@@ -86,12 +97,36 @@ pub fn eval_appearance_program(
     let clamped_dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
     let dt_f32 = clamped_dt as f32;
 
-    let color_rgba = [
-        (prog.base_color[0] + prog.color_rate[0] * dt_f32).clamp(0.0, 1.0),
-        (prog.base_color[1] + prog.color_rate[1] * dt_f32).clamp(0.0, 1.0),
-        (prog.base_color[2] + prog.color_rate[2] * dt_f32).clamp(0.0, 1.0),
-        (prog.base_color[3] + prog.color_rate[3] * dt_f32).clamp(0.0, 1.0),
-    ];
+    let color_rgba = if let Some(cycle) = prog.color_cycle
+        && cycle.count >= 2
+        && cycle.freq_hz > 0.0
+    {
+        let count = (cycle.count as usize).min(4);
+        let phase = (clamped_dt * f64::from(cycle.freq_hz)).rem_euclid(1.0) * (count as f64);
+        let idx = (phase.floor() as usize) % count;
+        match cycle.mode {
+            ColorCycleMode::Step => cycle.colors[idx],
+            ColorCycleMode::Smooth => {
+                let next = (idx + 1) % count;
+                let u = phase.fract() as f32;
+                let a = cycle.colors[idx];
+                let b = cycle.colors[next];
+                [
+                    (a[0] + (b[0] - a[0]) * u).clamp(0.0, 1.0),
+                    (a[1] + (b[1] - a[1]) * u).clamp(0.0, 1.0),
+                    (a[2] + (b[2] - a[2]) * u).clamp(0.0, 1.0),
+                    (a[3] + (b[3] - a[3]) * u).clamp(0.0, 1.0),
+                ]
+            }
+        }
+    } else {
+        [
+            (prog.base_color[0] + prog.color_rate[0] * dt_f32).clamp(0.0, 1.0),
+            (prog.base_color[1] + prog.color_rate[1] * dt_f32).clamp(0.0, 1.0),
+            (prog.base_color[2] + prog.color_rate[2] * dt_f32).clamp(0.0, 1.0),
+            (prog.base_color[3] + prog.color_rate[3] * dt_f32).clamp(0.0, 1.0),
+        ]
+    };
 
     let bounces = bounce_count as f32;
     let emissive = (prog.base_emissive + prog.emissive_per_bounce * bounces).max(0.0);

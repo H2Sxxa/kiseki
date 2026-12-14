@@ -153,6 +153,7 @@ fn bench_hot_eval_10k(c: &mut Criterion) {
         atlas_id: 2,
         base_params: [0.0, 0.0, 0.5, 1.0],
         shape_extent: [0.0; 4],
+        color_cycle: None,
     };
 
     for i in 0..unit_count {
