@@ -36,6 +36,7 @@ import {
   setEditorLiveExecHighlight,
   setEditorParamHints,
   setEditorSoftWrap,
+  setRenderStyle,
   setThemePreference,
   studioSnap,
   themePreference,
@@ -297,6 +298,51 @@ export function SettingsPage() {
                           size="sm"
                           selected={!isZh()}
                           onPress={() => setLocale("en-US")}
+                        />
+                      </View>
+                    </View>
+
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                      }}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text
+                          style={{
+                            fontSize: 13,
+                            fontWeight: "500",
+                            color: studioTokens().text.primary,
+                          }}
+                        >
+                          {() => t("settings.viewport.renderStyle")}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 11.5,
+                            color: studioTokens().text.muted,
+                          }}
+                        >
+                          {() => t("settings.viewport.renderStyleDesc")}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: "row", gap: 4 }}>
+                        <StudioButton
+                          label={t("settings.viewport.style3d")}
+                          variant="chip"
+                          size="sm"
+                          selected={studioSnap().renderStyle === "3d"}
+                          onPress={() => setRenderStyle("3d")}
+                        />
+                        <StudioButton
+                          label={t("settings.viewport.style2d")}
+                          variant="chip"
+                          size="sm"
+                          selected={studioSnap().renderStyle === "2d"}
+                          onPress={() => setRenderStyle("2d")}
                         />
                       </View>
                     </View>

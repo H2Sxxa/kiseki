@@ -34,6 +34,7 @@ export interface ReplayMarker {
 }
 
 export type WorldBindingKind = "directive" | "sibling" | "override" | "empty";
+export type RenderStyle = "3d" | "2d";
 
 export interface StudioSnapshot {
   workspaceName: string;
@@ -50,6 +51,7 @@ export interface StudioSnapshot {
   playbackSpeed: number;
   autoOrbit: boolean;
   showGrid: boolean;
+  renderStyle: RenderStyle;
   orbitDistance: number;
   showTarget: boolean;
   targetPose: [number, number, number];
@@ -85,6 +87,7 @@ const DEFAULT_SNAPSHOT: StudioSnapshot = {
   playbackSpeed: 1.0,
   autoOrbit: true,
   showGrid: true,
+  renderStyle: "3d",
   orbitDistance: 15.5,
   showTarget: true,
   targetPose: [3.6, 0.9, 1.4],
@@ -661,6 +664,17 @@ export function setShowGrid(enabled: boolean) {
     KisekiStudio.setShowGrid(enabled);
   }
   refresh();
+}
+
+export function setRenderStyle(style: RenderStyle) {
+  if (typeof KisekiStudio.setRenderStyle === "function") {
+    KisekiStudio.setRenderStyle(style);
+  }
+  refresh();
+}
+
+export function toggleRenderStyle() {
+  setRenderStyle(_snap().renderStyle === "3d" ? "2d" : "3d");
 }
 
 export function setOrbitDistance(distance: number) {

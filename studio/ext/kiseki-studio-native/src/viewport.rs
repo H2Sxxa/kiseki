@@ -10,10 +10,14 @@ use kiseki_render::{CameraSnapshot, ExportInstanceAbi};
 use nsh_gpu::wgpu::util::DeviceExt;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, wgpu};
 
-use crate::session::{DEFAULT_BILLBOARD_WGSL, DEFAULT_LINE_WGSL, SharedSession};
+use crate::mesh3d::{
+    BulletMeshKind, DEFAULT_MESH3D_WGSL, MeshRange, MeshVertex, build_mesh_library,
+};
+use crate::session::{DEFAULT_BILLBOARD_WGSL, DEFAULT_LINE_WGSL, RenderStyle, SharedSession};
 
 const MAX_INSTANCES: usize = 65_536;
 const MAX_LINE_VERTICES: usize = 16_384;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -33,10 +37,17 @@ struct LineVertex {
 
 struct GpuResources {
     format: wgpu::TextureFormat,
+    depth_size: (u32, u32),
+    depth_view: wgpu::TextureView,
     camera_buf: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     pipeline_layout: wgpu::PipelineLayout,
     billboard_pipeline: wgpu::RenderPipeline,
+    mesh_core_pipeline: wgpu::RenderPipeline,
+    mesh_shell_pipeline: wgpu::RenderPipeline,
+    mesh_vb: wgpu::Buffer,
+    mesh_ib: wgpu::Buffer,
+    mesh_ranges: [MeshRange; BulletMeshKind::COUNT],
     shader_revision: u64,
     line_pipeline: wgpu::RenderPipeline,
     instance_buf: wgpu::Buffer,
@@ -49,6 +60,7 @@ pub struct KisekiViewportRenderer {
     resources: Option<GpuResources>,
     line_scratch: Vec<LineVertex>,
     ordered_instances: Vec<ExportInstanceAbi>,
+    mesh_buckets: [Vec<ExportInstanceAbi>; BulletMeshKind::COUNT],
 }
 
 impl KisekiViewportRenderer {
@@ -59,7 +71,122 @@ impl KisekiViewportRenderer {
             resources: None,
             line_scratch: Vec::with_capacity(MAX_LINE_VERTICES),
             ordered_instances: Vec::with_capacity(4096),
+            mesh_buckets: std::array::from_fn(|_| Vec::new()),
         }
+    }
+
+    fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("kiseki-studio-depth"),
+            size: wgpu::Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        tex.create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    fn instance_buffer_layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ExportInstanceAbi>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 16,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 32,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 48,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 64,
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+
+    fn build_mesh_pipeline(
+        device: &wgpu::Device,
+        pipeline_layout: &wgpu::PipelineLayout,
+        format: wgpu::TextureFormat,
+        shader: &wgpu::ShaderModule,
+        vs_entry: &str,
+        fs_entry: &str,
+        depth_write_enabled: bool,
+    ) -> wgpu::RenderPipeline {
+        let mesh_vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<MeshVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 5,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: 12,
+                    shader_location: 6,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+            ],
+        };
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("kiseki-studio-mesh3d-pipeline"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(vs_entry),
+                buffers: &[Some(Self::instance_buffer_layout()), Some(mesh_vertex_layout)],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(fs_entry),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(depth_write_enabled),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        })
     }
 
     fn build_billboard_pipeline(
@@ -129,7 +256,13 @@ impl KisekiViewportRenderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -139,6 +272,8 @@ impl KisekiViewportRenderer {
     fn build_resources(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
         wgsl_source: &str,
         shader_revision: u64,
     ) -> GpuResources {
@@ -235,11 +370,52 @@ impl KisekiViewportRenderer {
                 topology: wgpu::PrimitiveTopology::LineList,
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
         });
+
+        let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("kiseki-studio-mesh3d-wgsl"),
+            source: wgpu::ShaderSource::Wgsl(DEFAULT_MESH3D_WGSL.into()),
+        });
+        let mesh_core_pipeline = Self::build_mesh_pipeline(
+            device,
+            &pipeline_layout,
+            format,
+            &mesh_shader,
+            "vs_core",
+            "fs_core",
+            true,
+        );
+        let mesh_shell_pipeline = Self::build_mesh_pipeline(
+            device,
+            &pipeline_layout,
+            format,
+            &mesh_shader,
+            "vs_shell",
+            "fs_shell",
+            false,
+        );
+        let mesh_lib = build_mesh_library();
+        let mesh_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("kiseki-studio-mesh3d-vb"),
+            contents: bytemuck::cast_slice(&mesh_lib.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let mesh_ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("kiseki-studio-mesh3d-ib"),
+            contents: bytemuck::cast_slice(&mesh_lib.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let depth_view = Self::create_depth_view(device, width, height);
 
         let instance_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kiseki-studio-instance-buf"),
@@ -257,10 +433,17 @@ impl KisekiViewportRenderer {
 
         GpuResources {
             format,
+            depth_size: (width.max(1), height.max(1)),
+            depth_view,
             camera_buf,
             camera_bind_group,
             pipeline_layout,
             billboard_pipeline,
+            mesh_core_pipeline,
+            mesh_shell_pipeline,
+            mesh_vb,
+            mesh_ib,
+            mesh_ranges: mesh_lib.ranges,
             shader_revision,
             line_pipeline,
             instance_buf,
@@ -294,6 +477,7 @@ impl GpuRenderer for KisekiViewportRenderer {
             emitter_origin,
             shader_rev,
             shader_src,
+            use_mesh3d,
         ) = {
             let Ok(mut session) = self.session.lock() else {
                 return;
@@ -320,6 +504,7 @@ impl GpuRenderer for KisekiViewportRenderer {
                 session.emitter_origin(),
                 session.shader_revision,
                 shader_src,
+                session.active_shader.is_none() && session.render_style == RenderStyle::Mesh3d,
             )
         };
 
@@ -332,19 +517,31 @@ impl GpuRenderer for KisekiViewportRenderer {
             self.resources = Some(Self::build_resources(
                 frame.device(),
                 frame.format(),
+                width,
+                height,
                 initial_src,
                 shader_rev,
             ));
-        } else if let (Some(res), Some(src)) = (self.resources.as_mut(), shader_src.as_deref()) {
-            // Hot-reload custom WGSL inside an RAII validation scope so bad user edits cannot crash GPU.
-            let _scope = frame
-                .device()
-                .push_error_scope(wgpu::ErrorFilter::Validation);
-            let next_pipeline =
-                Self::build_billboard_pipeline(frame.device(), &res.pipeline_layout, res.format, src);
-            drop(_scope);
-            res.billboard_pipeline = next_pipeline;
-            res.shader_revision = shader_rev;
+        } else if let Some(res) = self.resources.as_mut() {
+            if res.depth_size != (width, height) {
+                res.depth_view = Self::create_depth_view(frame.device(), width, height);
+                res.depth_size = (width, height);
+            }
+            if let Some(src) = shader_src.as_deref() {
+                // Hot-reload custom WGSL inside an RAII validation scope so bad user edits cannot crash GPU.
+                let _scope = frame
+                    .device()
+                    .push_error_scope(wgpu::ErrorFilter::Validation);
+                let next_pipeline = Self::build_billboard_pipeline(
+                    frame.device(),
+                    &res.pipeline_layout,
+                    res.format,
+                    src,
+                );
+                drop(_scope);
+                res.billboard_pipeline = next_pipeline;
+                res.shader_revision = shader_rev;
+            }
         }
 
         let Some(res) = &self.resources else {
@@ -380,29 +577,75 @@ impl GpuRenderer for KisekiViewportRenderer {
             );
         }
 
-        // Layer order:
-        //   1. Projectiles & loose lasers (stars, orbs, diamonds, needle beams)
-        //   2. Volumetric cannon beams (blazing white core naturally engulfs interior bullets)
-        //   3. 3D oriented shockwave rings (pure additive hoops wrapping around the cannon)
+        // Partition instances:
+        //   - When using built-in renderer: solid bullets go to DanmakuCore 3D instanced mesh buckets,
+        //     while capsule beams & 3D oriented rings go to the volumetric billboard pass.
+        //   - When using a custom user `.wgsl`: all instances go to `billboard_pipeline`.
         self.ordered_instances.clear();
+        for b in &mut self.mesh_buckets {
+            b.clear();
+        }
         let src = &batch.instances[..batch.instances.len().min(MAX_INSTANCES)];
-        for &inst in src {
-            if !is_volumetric_beam(&inst) && !is_oriented_ring(&inst) {
-                self.ordered_instances.push(inst);
+        let mut mesh_draw_ranges: [(u32, u32); BulletMeshKind::COUNT] =
+            [(0, 0); BulletMeshKind::COUNT];
+        let billboard_start: u32;
+
+        if use_mesh3d {
+            for &inst in src {
+                if inst.shape_extent[3] <= 0.0
+                    && let Some(kind) =
+                        BulletMeshKind::from_atlas((inst.material_meta[2] + 0.5).max(0.0) as u32)
+                {
+                    self.mesh_buckets[kind as usize].push(inst);
+                }
             }
-        }
-        for &inst in src {
-            if is_volumetric_beam(&inst) {
-                self.ordered_instances.push(inst);
+            for kind in BulletMeshKind::all() {
+                let start = self.ordered_instances.len() as u32;
+                let bucket = &self.mesh_buckets[kind as usize];
+                self.ordered_instances.extend_from_slice(bucket);
+                mesh_draw_ranges[kind as usize] = (start, bucket.len() as u32);
             }
-        }
-        for &inst in src {
-            if is_oriented_ring(&inst) {
-                self.ordered_instances.push(inst);
+            billboard_start = self.ordered_instances.len() as u32;
+            // Non-mesh billboards (loose lasers, energy rings, volumetric beams)
+            for &inst in src {
+                let is_mesh = inst.shape_extent[3] <= 0.0
+                    && BulletMeshKind::from_atlas((inst.material_meta[2] + 0.5).max(0.0) as u32)
+                        .is_some();
+                if !is_mesh && !is_volumetric_beam(&inst) && !is_oriented_ring(&inst) {
+                    self.ordered_instances.push(inst);
+                }
+            }
+            for &inst in src {
+                if is_volumetric_beam(&inst) {
+                    self.ordered_instances.push(inst);
+                }
+            }
+            for &inst in src {
+                if is_oriented_ring(&inst) {
+                    self.ordered_instances.push(inst);
+                }
+            }
+        } else {
+            billboard_start = 0;
+            for &inst in src {
+                if !is_volumetric_beam(&inst) && !is_oriented_ring(&inst) {
+                    self.ordered_instances.push(inst);
+                }
+            }
+            for &inst in src {
+                if is_volumetric_beam(&inst) {
+                    self.ordered_instances.push(inst);
+                }
+            }
+            for &inst in src {
+                if is_oriented_ring(&inst) {
+                    self.ordered_instances.push(inst);
+                }
             }
         }
 
         let inst_count = self.ordered_instances.len();
+        let billboard_count = (inst_count as u32).saturating_sub(billboard_start);
         if inst_count > 0 {
             frame.queue().write_buffer(
                 &res.instance_buf,
@@ -430,7 +673,14 @@ impl GpuRenderer for KisekiViewportRenderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &res.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -443,11 +693,48 @@ impl GpuRenderer for KisekiViewportRenderer {
             rpass.draw(0..line_count as u32, 0..1);
         }
 
-        if inst_count > 0 {
+        // Pass 1 & 2: DanmakuCore 3D instanced dual-shell bullets (opaque depth-writing core + additive Fresnel aura)
+        if use_mesh3d && billboard_start > 0 {
+            rpass.set_bind_group(0, &res.camera_bind_group, &[]);
+            rpass.set_vertex_buffer(0, res.instance_buf.slice(..));
+            rpass.set_vertex_buffer(1, res.mesh_vb.slice(..));
+            rpass.set_index_buffer(res.mesh_ib.slice(..), wgpu::IndexFormat::Uint32);
+
+            rpass.set_pipeline(&res.mesh_core_pipeline);
+            for kind in BulletMeshKind::all() {
+                let (inst_start, count) = mesh_draw_ranges[kind as usize];
+                if count == 0 {
+                    continue;
+                }
+                let mr = res.mesh_ranges[kind as usize];
+                rpass.draw_indexed(
+                    mr.first_index..(mr.first_index + mr.index_count),
+                    0,
+                    inst_start..(inst_start + count),
+                );
+            }
+
+            rpass.set_pipeline(&res.mesh_shell_pipeline);
+            for kind in BulletMeshKind::all() {
+                let (inst_start, count) = mesh_draw_ranges[kind as usize];
+                if count == 0 {
+                    continue;
+                }
+                let mr = res.mesh_ranges[kind as usize];
+                rpass.draw_indexed(
+                    mr.first_index..(mr.first_index + mr.index_count),
+                    0,
+                    inst_start..(inst_start + count),
+                );
+            }
+        }
+
+        // Pass 3: Volumetric 3D capsule beams, loose lasers, 3D oriented rings (or custom user WGSL)
+        if billboard_count > 0 {
             rpass.set_pipeline(&res.billboard_pipeline);
             rpass.set_bind_group(0, &res.camera_bind_group, &[]);
             rpass.set_vertex_buffer(0, res.instance_buf.slice(..));
-            rpass.draw(0..6, 0..inst_count as u32);
+            rpass.draw(0..6, billboard_start..(billboard_start + billboard_count));
         }
     }
 }

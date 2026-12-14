@@ -6,6 +6,7 @@
 //! - Native module [`KisekiStudio`] for `.dmk` + `.world` file management, live compilation,
 //!   deterministic `f64` timeline control, and programmable `ReplayLog` / SDF terrain inspection.
 
+mod mesh3d;
 mod session;
 mod stage;
 mod viewport;
@@ -146,6 +147,7 @@ struct StudioSnapshotDto {
     playback_speed: f64,
     auto_orbit: bool,
     show_grid: bool,
+    render_style: &'static str,
     orbit_distance: f64,
     show_target: bool,
     target_pose: [f64; 3],
@@ -232,6 +234,7 @@ impl KisekiStudio {
             playback_speed: guard.playback_speed,
             auto_orbit: guard.auto_orbit,
             show_grid: guard.show_grid,
+            render_style: guard.render_style.as_str(),
             orbit_distance: guard.orbit_distance,
             show_target: guard.show_target,
             target_pose: guard.primary_target_pose(),
@@ -387,6 +390,13 @@ impl KisekiStudio {
     pub fn set_show_grid(enabled: bool) {
         if let Ok(mut guard) = shared_session().lock() {
             guard.show_grid = enabled;
+        }
+    }
+
+    /// Switches the built-in bullet rendering style between `"3d"` (instanced meshes) and `"2d"` (SDF billboards).
+    pub fn set_render_style(style: String) {
+        if let Ok(mut guard) = shared_session().lock() {
+            guard.render_style = crate::session::RenderStyle::from_str_tag(&style);
         }
     }
 

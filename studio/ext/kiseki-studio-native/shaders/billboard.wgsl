@@ -22,6 +22,11 @@
 // @atlas 6 = beam_rainbow
 // @atlas 7 = beam_laser
 // @atlas 8 = beam_solid
+// @atlas 9 = rice
+// @atlas 10 = amulet
+// @atlas 11 = butterfly
+// @atlas 12 = heart
+// @atlas 13 = crescent
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -98,9 +103,24 @@ fn vs_main(
         capsule_meta = vec2<f32>(half_len, max(tube_r, 0.08));
     } else {
         let radius = max(pos_radius.w, 0.14) * 1.85;
+        // For directional Touhou bullets (`rice`, `amulet`, `butterfly`, `heart`, `crescent`),
+        // `shape_extent.xyz` carries the normalized 3D flight tangent (`tube_r == 0.0`).
+        var fwd = vec2<f32>(0.0, 1.0);
+        if (atlas >= 9u && half_len > 1e-4) {
+            let proj = vec2<f32>(
+                dot(half_axis, u_camera.cam_right.xyz),
+                dot(half_axis, u_camera.cam_up.xyz),
+            );
+            let plen = length(proj);
+            if (plen > 1e-4) {
+                fwd = proj / plen;
+            }
+        }
+        let right2 = vec2<f32>(fwd.y, -fwd.x);
+        let rot_uv = right2 * uv.x + fwd * uv.y;
         world_rel = pos_radius.xyz
-            + u_camera.cam_right.xyz * (uv.x * radius)
-            + u_camera.cam_up.xyz * (uv.y * radius);
+            + u_camera.cam_right.xyz * (rot_uv.x * radius)
+            + u_camera.cam_up.xyz * (rot_uv.y * radius);
         out_uv = uv;
     }
 
@@ -144,6 +164,48 @@ fn sd_sparkle4(p_in: vec2<f32>, r: f32) -> f32 {
     let p = abs(p_in);
     // Sharp concave 4-point star sparkle
     return (pow(p.x, 0.55) + pow(p.y, 0.55) - pow(r, 0.55)) * 0.55;
+}
+
+// Touhou Rice / Pellet bullet (tapered teardrop pointing along +Y)
+fn sd_rice(p_in: vec2<f32>) -> f32 {
+    let p = vec2<f32>(p_in.x * 1.95, p_in.y * 1.05);
+    let q = vec2<f32>(p.x / max(1.0 - 0.28 * p.y, 0.45), p.y);
+    return length(q) - 0.68;
+}
+
+// Touhou Ofuda / Amulet talisman card (sleek rectangle aligned with +Y)
+fn sd_amulet(p_in: vec2<f32>) -> f32 {
+    let b = vec2<f32>(0.42, 0.68);
+    let d = abs(p_in) - b;
+    return length(max(d, vec2<f32>(0.0, 0.0))) + min(max(d.x, d.y), 0.0) - 0.06;
+}
+
+// Touhou Butterfly bullet (symmetric upper & lower wings pointing along +Y)
+fn sd_butterfly(p_in: vec2<f32>) -> f32 {
+    let p = vec2<f32>(abs(p_in.x), p_in.y);
+    let upper = length((p - vec2<f32>(0.34, 0.24)) * vec2<f32>(1.05, 1.35)) - 0.38;
+    let lower = length((p - vec2<f32>(0.24, -0.26)) * vec2<f32>(1.25, 1.20)) - 0.28;
+    let body = length(vec2<f32>(p.x * 3.2, p.y * 1.15)) - 0.42;
+    return min(min(upper, lower), body);
+}
+
+// Touhou Heart bullet (pointing along +Y)
+fn sd_heart(p_in: vec2<f32>) -> f32 {
+    var p = vec2<f32>(abs(p_in.x), p_in.y * 0.95 + 0.48) * 0.92;
+    if (p.y + p.x > 1.0) {
+        return sqrt(dot(p - vec2<f32>(0.25, 0.75), p - vec2<f32>(0.25, 0.75))) - 0.35355339;
+    }
+    let d1 = dot(p - vec2<f32>(0.0, 1.0), p - vec2<f32>(0.0, 1.0));
+    let m = 0.5 * max(p.x + p.y, 0.0);
+    let d2 = dot(p - vec2<f32>(m, m), p - vec2<f32>(m, m));
+    return sqrt(min(d1, d2)) * sign(p.x - p.y);
+}
+
+// Touhou Crescent / Moon-blade bullet (leading curved edge facing +Y)
+fn sd_crescent(p_in: vec2<f32>) -> f32 {
+    let outer = length(p_in - vec2<f32>(0.0, -0.05)) - 0.72;
+    let inner = length(p_in - vec2<f32>(0.0, -0.34)) - 0.62;
+    return max(outer, -inner);
 }
 
 fn rainbow_palette(t: f32) -> vec3<f32> {
@@ -306,11 +368,61 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         core = smoothstep(0.06, -0.04, d);
         white_hot = smoothstep(-0.10, -0.28, d);
         halo = exp(-max(d, 0.0) * 6.0) * 0.50;
+    } else if (atlas == 9u) {
+        // Directional Rice / Pellet bullet
+        let d = sd_rice(in.local_uv);
+        core = smoothstep(0.06, -0.05, d);
+        white_hot = smoothstep(-0.12, -0.36, d);
+        halo = exp(-max(d, 0.0) * 6.5) * 0.48;
+    } else if (atlas == 10u) {
+        // Directional Ofuda / Amulet card with inner seal highlight
+        let d = sd_amulet(in.local_uv);
+        core = smoothstep(0.05, -0.03, d);
+        let seal = smoothstep(0.04, -0.02, abs(d + 0.14) - 0.025);
+        white_hot = max(smoothstep(-0.14, -0.30, d) * 0.72, seal * 0.65);
+        halo = exp(-max(d, 0.0) * 7.0) * 0.44;
+    } else if (atlas == 11u) {
+        // Directional Butterfly bullet
+        let d = sd_butterfly(in.local_uv);
+        core = smoothstep(0.05, -0.04, d);
+        white_hot = smoothstep(-0.08, -0.22, d) * 0.85;
+        halo = exp(-max(d, 0.0) * 6.2) * 0.52;
+    } else if (atlas == 12u) {
+        // Directional Heart bullet
+        let d = sd_heart(in.local_uv);
+        core = smoothstep(0.05, -0.04, d);
+        white_hot = smoothstep(-0.08, -0.24, d) * 0.80;
+        halo = exp(-max(d, 0.0) * 6.0) * 0.50;
+    } else if (atlas == 13u) {
+        // Directional Crescent / Moon-blade bullet
+        let d = sd_crescent(in.local_uv);
+        core = smoothstep(0.05, -0.04, d);
+        white_hot = smoothstep(-0.05, -0.18, d) * 0.90;
+        halo = exp(-max(d, 0.0) * 6.5) * 0.54;
     } else {
-        // Default glowing orb (atlas 0 / 1 / fallback)
-        core = exp(-r2 * 6.5);
-        white_hot = core * 0.72;
-        halo = exp(-r2 * 2.2) * 0.42;
+        // 3D Volumetric Crystal Orb Impostor (analytic hemisphere normal + specular glint + Fresnel rim)
+        let r = sqrt(r2);
+        let sphere_r = 0.66;
+        if (r < sphere_r) {
+            let sp = in.local_uv / sphere_r;
+            let nz = sqrt(max(1.0 - dot(sp, sp), 0.0));
+            let n = vec3<f32>(sp.x, sp.y, nz);
+            let light_dir = normalize(vec3<f32>(0.42, 0.70, 0.58));
+            let half_vec = normalize(light_dir + vec3<f32>(0.0, 0.0, 1.0));
+            let ndotl = max(dot(n, light_dir), 0.0);
+            let spec = pow(max(dot(n, half_vec), 0.0), 26.0);
+            let fresnel = pow(1.0 - nz, 2.2);
+            let inner = exp(-dot(sp, sp) * 2.2);
+            core = smoothstep(sphere_r, sphere_r - 0.06, r) * (0.55 + 0.45 * ndotl + 0.35 * fresnel);
+            white_hot = clamp(inner * 0.65 + spec * 1.15, 0.0, 1.35);
+        }
+        halo = exp(-max(r - sphere_r * 0.72, 0.0) * 5.2) * 0.46;
+    }
+
+    // Subtle 3D crystal bevel glint on shaped SDF projectiles
+    if (atlas >= 2u && atlas != 4u && core > 0.01) {
+        let bevel = clamp(0.65 + 0.35 * (in.local_uv.x * 0.55 + in.local_uv.y * 0.85), 0.45, 1.25);
+        core = core * bevel;
     }
 
     // Premultiplied emissive output: solid `core` occludes (`alpha`), while `halo`

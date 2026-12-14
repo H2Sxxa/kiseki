@@ -5,6 +5,7 @@ import {
   setCameraPreset,
   studioSnap,
   toggleHomingTarget,
+  toggleRenderStyle,
   toggleVoxelTerrain,
   toggleWorldGrid,
 } from "../store/studioStore";
@@ -93,6 +94,17 @@ export function SandboxToolbar(props: SandboxToolbarProps) {
         variant="chip"
         size="xs"
         onPress={() => setCameraPreset("side")}
+      />
+      <StudioButton
+        label={
+          studioSnap().renderStyle === "3d"
+            ? t("toolbar.style3d")
+            : t("toolbar.style2d")
+        }
+        variant="chip"
+        size="xs"
+        selected={studioSnap().renderStyle === "3d"}
+        onPress={toggleRenderStyle}
       />
       <IconButton
         icon={Orbit}

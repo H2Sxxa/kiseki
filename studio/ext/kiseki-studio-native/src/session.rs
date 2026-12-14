@@ -34,6 +34,35 @@ pub const DEFAULT_BILLBOARD_WGSL: &str = include_str!("../shaders/billboard.wgsl
 /// Default built-in WGSL line shader for analytical grid, colliders, and entity gizmos.
 pub const DEFAULT_LINE_WGSL: &str = include_str!("../shaders/line.wgsl");
 
+/// Built-in viewport bullet rendering style selectable in Studio Settings or toolbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RenderStyle {
+    /// DanmakuCore-style dual-shell 3D instanced crystal meshes with Depth32Float occlusion.
+    #[default]
+    Mesh3d,
+    /// Classic 2D camera-facing procedural SDF billboards (traditional STG look).
+    Billboard2d,
+}
+
+impl RenderStyle {
+    /// Lowercase tag serialized to TSX (`"3d"` or `"2d"`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mesh3d => "3d",
+            Self::Billboard2d => "2d",
+        }
+    }
+
+    /// Parses `"2d"` / `"billboard"` as `Billboard2d`, otherwise `Mesh3d`.
+    pub fn from_str_tag(s: &str) -> Self {
+        if s.eq_ignore_ascii_case("2d") || s.eq_ignore_ascii_case("billboard") {
+            Self::Billboard2d
+        } else {
+            Self::Mesh3d
+        }
+    }
+}
+
 /// Kind of declarative file managed in the studio workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceFileKind {
@@ -203,6 +232,8 @@ pub struct StudioSession {
     pub auto_orbit: bool,
     /// Whether the 3D analytical ground grid is drawn.
     pub show_grid: bool,
+    /// Built-in bullet rendering style (`Mesh3d` vs `Billboard2d`).
+    pub render_style: RenderStyle,
     /// Camera yaw angle in radians.
     pub orbit_yaw: f64,
     /// Camera pitch angle in radians.
@@ -287,6 +318,7 @@ impl StudioSession {
             playback_speed: 1.0,
             auto_orbit: true,
             show_grid: true,
+            render_style: RenderStyle::Mesh3d,
             orbit_yaw: 0.58,
             orbit_pitch: 0.42,
             orbit_distance: 15.5,
@@ -1055,7 +1087,15 @@ impl StudioSession {
         }
         let replay = self.compiled_world.compile_replay_log(&world);
         let mut replay_env = self.compiled_world.build_environment_at(0.0);
-        let _ = replay.replay_up_to(&mut world, &mut replay_env, f64::INFINITY);
+        if let Err(err) = replay.replay_all(&mut world, &mut replay_env)
+            && self.diagnostics.is_empty()
+        {
+            self.diagnostics.push(CompileDiagnostic {
+                line: 0,
+                column: 0,
+                message: format!("replay application failed: {err}"),
+            });
+        }
 
         self.world = world;
         self.replay_log = replay;
