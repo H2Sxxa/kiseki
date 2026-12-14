@@ -1,4 +1,5 @@
-import { batch, colorScheme, setColorScheme, signal } from "nsh";
+import { batch, colorScheme, locale, setColorScheme, signal } from "nsh";
+import { setLocale } from "nsh/i18n";
 import { KisekiStudio } from "kiseki-studio-native";
 
 export interface FileSummary {
@@ -75,8 +76,45 @@ export interface StudioSnapshot {
   replayMarkers: ReplayMarker[];
 }
 
-export type StudioRoute = "studio" | "replay" | "settings";
+export type StudioRoute = "studio" | "settings";
 export type ThemePreference = "dark" | "light" | "system";
+
+interface PersistedStudioConfig {
+  general?: { theme?: string; locale?: string };
+  editor?: {
+    auto_save?: boolean;
+    font_size?: number;
+    soft_wrap?: boolean;
+    line_numbers?: boolean;
+    indent_guides?: boolean;
+    live_exec_highlight?: boolean;
+    param_hints?: boolean;
+  };
+  widgets?: {
+    file_tree?: boolean;
+    editor?: boolean;
+    player?: boolean;
+    exec_overlay?: boolean;
+    sandbox_overlay?: boolean;
+    timeline?: boolean;
+  };
+}
+
+function loadPersistedConfig(): PersistedStudioConfig {
+  try {
+    if (typeof KisekiStudio.loadConfigJson === "function") {
+      return JSON.parse(KisekiStudio.loadConfigJson()) as PersistedStudioConfig;
+    }
+  } catch {
+    // Fall back to defaults.
+  }
+  return {};
+}
+
+function parseThemePreference(raw: string | undefined): ThemePreference {
+  if (raw === "light" || raw === "system" || raw === "dark") return raw;
+  return "dark";
+}
 
 const DEFAULT_SNAPSHOT: StudioSnapshot = {
   workspaceName: "assets",
@@ -133,8 +171,12 @@ function readSnapshot(): StudioSnapshot {
 
 // Private reactive signals owned solely by studioStore
 const _initial = readSnapshot();
+const _cfg = loadPersistedConfig();
+const _initialTheme = parseThemePreference(_cfg.general?.theme);
+
 const _snap = signal<StudioSnapshot>(_initial);
 const _workspaceName = signal<string>(_initial.workspaceName);
+const _worldName = signal<string>(_initial.worldName);
 const _files = signal<FileSummary[]>(_initial.files);
 const _activeFile = signal<number>(_initial.activeFile);
 const _activeDmk = signal<number>(_initial.activeDmk);
@@ -144,27 +186,56 @@ const _worldBinding = signal<WorldBindingKind>(_initial.worldBinding);
 const _source = signal<string>(_initial.source);
 const _diagnostics = signal<CompileDiag[]>(_initial.diagnostics);
 const _activeLines = signal<ActiveLine[]>(_initial.activeLines);
+const _replayMarkers = signal<ReplayMarker[]>(_initial.replayMarkers);
 const _frameTick = signal(0);
 const _route = signal<StudioRoute>("studio");
-const _themePref = signal<ThemePreference>("dark");
-const _fileTreeOpen = signal(true);
+const _themePref = signal<ThemePreference>(_initialTheme);
+const _fileTreeOpen = signal(_cfg.widgets?.file_tree ?? true);
 const _fileTreeWidth = signal(216);
-const _editorOpen = signal(true);
-const _playerOpen = signal(true);
+const _editorOpen = signal(_cfg.widgets?.editor ?? true);
+const _playerOpen = signal(_cfg.widgets?.player ?? true);
 const _editorWidth = signal(380);
-const _showExecWidget = signal(true);
-const _showSandboxWidget = signal(true);
-const _showTimeline = signal(true);
+const _showExecWidget = signal(_cfg.widgets?.exec_overlay ?? false);
+const _showSandboxWidget = signal(_cfg.widgets?.sandbox_overlay ?? false);
+const _showTimeline = signal(_cfg.widgets?.timeline ?? true);
 const _saveNotice = signal("");
-const _editorAutoSave = signal(true);
-const _editorFontSize = signal(12);
-const _editorSoftWrap = signal(false);
-const _editorLineNumbers = signal(true);
-const _editorIndentGuides = signal(false);
-const _editorLiveExecHighlight = signal(true);
-const _editorParamHints = signal(true);
+const _editorAutoSave = signal(_cfg.editor?.auto_save ?? true);
+const _editorFontSize = signal(_cfg.editor?.font_size ?? 12);
+const _editorSoftWrap = signal(_cfg.editor?.soft_wrap ?? false);
+const _editorLineNumbers = signal(_cfg.editor?.line_numbers ?? true);
+const _editorIndentGuides = signal(_cfg.editor?.indent_guides ?? false);
+const _editorLiveExecHighlight = signal(_cfg.editor?.live_exec_highlight ?? true);
+const _editorParamHints = signal(_cfg.editor?.param_hints ?? true);
 let _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let _tickerStarted = false;
+
+function persistUiConfig() {
+  if (typeof KisekiStudio.saveUiConfigJson !== "function") return;
+  const payload = {
+    general: {
+      theme: _themePref(),
+      locale: locale(),
+    },
+    editor: {
+      auto_save: _editorAutoSave(),
+      font_size: _editorFontSize(),
+      soft_wrap: _editorSoftWrap(),
+      line_numbers: _editorLineNumbers(),
+      indent_guides: _editorIndentGuides(),
+      live_exec_highlight: _editorLiveExecHighlight(),
+      param_hints: _editorParamHints(),
+    },
+    widgets: {
+      file_tree: _fileTreeOpen(),
+      editor: _editorOpen(),
+      player: _playerOpen(),
+      exec_overlay: _showExecWidget(),
+      sandbox_overlay: _showSandboxWidget(),
+      timeline: _showTimeline(),
+    },
+  };
+  KisekiStudio.saveUiConfigJson(JSON.stringify(payload));
+}
 
 function syncWorkspaceSignals(next: StudioSnapshot) {
   batch(() => {
@@ -173,6 +244,9 @@ function syncWorkspaceSignals(next: StudioSnapshot) {
     if (_source() !== next.source) _source.set(next.source);
     if (_workspaceName() !== next.workspaceName) {
       _workspaceName.set(next.workspaceName);
+    }
+    if (_worldName() !== next.worldName) {
+      _worldName.set(next.worldName);
     }
     const prevFiles = _files();
     const filesChanged =
@@ -203,6 +277,14 @@ function syncWorkspaceSignals(next: StudioSnapshot) {
           d.message !== next.diagnostics[i].message,
       );
     if (diagsChanged) _diagnostics.set(next.diagnostics);
+    const prevMarkers = _replayMarkers();
+    const markersChanged =
+      prevMarkers.length !== next.replayMarkers.length ||
+      prevMarkers.some(
+        (m, i) =>
+          m.t !== next.replayMarkers[i].t || m.kind !== next.replayMarkers[i].kind,
+      );
+    if (markersChanged) _replayMarkers.set(next.replayMarkers);
     syncActiveLinesSignal(next.activeLines);
   });
 }
@@ -222,6 +304,10 @@ function syncActiveLinesSignal(nextLines: ActiveLine[]) {
 export function startStudioTicker() {
   if (_tickerStarted) return;
   _tickerStarted = true;
+  setColorScheme(_initialTheme);
+  if (_cfg.general?.locale) {
+    setLocale(_cfg.general.locale);
+  }
   setInterval(() => {
     KisekiStudio.tick(0.1);
     const next = readSnapshot();
@@ -252,6 +338,8 @@ export const worldBindingSource = () => _worldBinding();
 export const activeDmkSource = () => _source();
 export const activeDiagnostics = () => _diagnostics();
 export const activeExecLines = () => _activeLines();
+export const replayMarkers = () => _replayMarkers();
+export const activeWorldName = () => _worldName();
 export const studioFrameTick = () => _frameTick();
 export const activeRoute = () => _route();
 export const themePreference = () => _themePref();
@@ -275,30 +363,37 @@ export const editorParamHints = () => _editorParamHints();
 
 export function setEditorAutoSave(enabled: boolean) {
   _editorAutoSave.set(enabled);
+  persistUiConfig();
 }
 
 export function setEditorFontSize(size: number) {
   _editorFontSize.set(Math.min(20, Math.max(10, size)));
+  persistUiConfig();
 }
 
 export function setEditorSoftWrap(enabled: boolean) {
   _editorSoftWrap.set(enabled);
+  persistUiConfig();
 }
 
 export function setEditorLineNumbers(enabled: boolean) {
   _editorLineNumbers.set(enabled);
+  persistUiConfig();
 }
 
 export function setEditorIndentGuides(enabled: boolean) {
   _editorIndentGuides.set(enabled);
+  persistUiConfig();
 }
 
 export function setEditorLiveExecHighlight(enabled: boolean) {
   _editorLiveExecHighlight.set(enabled);
+  persistUiConfig();
 }
 
 export function setEditorParamHints(enabled: boolean) {
   _editorParamHints.set(enabled);
+  persistUiConfig();
 }
 
 // Navigation & widget layout actions
@@ -309,6 +404,12 @@ export function navigateTo(route: StudioRoute) {
 export function setThemePreference(pref: ThemePreference) {
   _themePref.set(pref);
   setColorScheme(pref);
+  persistUiConfig();
+}
+
+export function setLocalePreference(nextLocale: string) {
+  setLocale(nextLocale);
+  persistUiConfig();
 }
 
 export function toggleLightDarkTheme() {
@@ -317,7 +418,7 @@ export function toggleLightDarkTheme() {
 }
 
 export function toggleFileTreePanel() {
-  _fileTreeOpen.set(!_fileTreeOpen());
+  setFileTreeOpen(!_fileTreeOpen());
 }
 
 export function setFileTreeOpen(open: boolean) {
@@ -328,6 +429,7 @@ export function setFileTreeOpen(open: boolean) {
   if (!open && !_editorOpen() && !_playerOpen()) {
     _editorOpen.set(true);
   }
+  persistUiConfig();
 }
 
 export function setFileTreeWidth(width: number) {
@@ -349,6 +451,7 @@ export function setEditorOpen(open: boolean) {
       _playerOpen.set(true);
     }
   });
+  persistUiConfig();
 }
 
 export function togglePlayerPanel() {
@@ -366,6 +469,7 @@ export function setPlayerOpen(open: boolean) {
       _editorOpen.set(true);
     }
   });
+  persistUiConfig();
 }
 
 export function setEditorPanelWidth(width: number) {
@@ -374,14 +478,17 @@ export function setEditorPanelWidth(width: number) {
 
 export function toggleExecWidget() {
   _showExecWidget.set(!_showExecWidget());
+  persistUiConfig();
 }
 
 export function toggleSandboxWidget() {
   _showSandboxWidget.set(!_showSandboxWidget());
+  persistUiConfig();
 }
 
 export function toggleTimelineDock() {
   _showTimeline.set(!_showTimeline());
+  persistUiConfig();
 }
 
 // Workspace & .dmk editing actions

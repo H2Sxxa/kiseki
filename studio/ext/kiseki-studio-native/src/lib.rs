@@ -25,7 +25,7 @@ use nsh_gpu::GpuRegistry;
 use serde::Serialize;
 use tower_lsp::lsp_types::{CompletionItemKind, Documentation, Position};
 
-use crate::config::{McpConfig, StudioConfig, ViewportConfig};
+use crate::config::{McpConfig, StudioConfig, UiConfigPatch, ViewportConfig};
 use crate::session::{SharedSession, StudioSession};
 use crate::stage::KisekiStage;
 use crate::viewport::KisekiViewportRenderer;
@@ -44,24 +44,34 @@ pub(crate) fn shared_session() -> SharedSession {
     }))
 }
 
-fn persist_studio_config() -> Result<(), String> {
+fn persist_studio_config(ui_patch: Option<UiConfigPatch>) -> Result<(), String> {
     let session = shared_session();
     let Ok(guard) = session.lock() else {
         return Err("studio session lock poisoned".to_owned());
     };
-    let mcp = bridge::runtime_state();
-    let cfg = StudioConfig {
-        mcp: McpConfig {
-            enabled: mcp.enabled,
-            port: mcp.port,
-        },
-        viewport: ViewportConfig {
-            render_style: guard.render_style.as_str().to_owned(),
-            auto_orbit: guard.auto_orbit,
-            show_grid: guard.show_grid,
-        },
-    };
     let path = StudioConfig::file_path(&PathBuf::from(guard.project_root_path()));
+    let mut cfg = StudioConfig::load(&path);
+    if let Some(patch) = ui_patch {
+        if let Some(general) = patch.general {
+            cfg.general = general;
+        }
+        if let Some(editor) = patch.editor {
+            cfg.editor = editor;
+        }
+        if let Some(widgets) = patch.widgets {
+            cfg.widgets = widgets;
+        }
+    }
+    let mcp = bridge::runtime_state();
+    cfg.mcp = McpConfig {
+        enabled: mcp.enabled,
+        port: mcp.port,
+    };
+    cfg.viewport = ViewportConfig {
+        render_style: guard.render_style.as_str().to_owned(),
+        auto_orbit: guard.auto_orbit,
+        show_grid: guard.show_grid,
+    };
     cfg.save(&path)
 }
 
@@ -432,12 +442,35 @@ impl KisekiStudio {
         }
     }
 
+    /// Loads the unified `kiseki-studio.toml` configuration serialized as JSON.
+    pub fn load_config_json() -> String {
+        let session = shared_session();
+        let Ok(guard) = session.lock() else {
+            return "{}".to_owned();
+        };
+        let path = StudioConfig::file_path(&PathBuf::from(guard.project_root_path()));
+        let cfg = StudioConfig::load(&path);
+        serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".to_owned())
+    }
+
+    /// Persists UI-owned configuration sections (`general`, `editor`, `widgets`) to `kiseki-studio.toml`.
+    pub fn save_ui_config_json(patch_json: String) -> String {
+        let patch: UiConfigPatch = match serde_json::from_str(&patch_json) {
+            Ok(p) => p,
+            Err(err) => return format!("invalid config JSON: {err}"),
+        };
+        match persist_studio_config(Some(patch)) {
+            Ok(()) => String::new(),
+            Err(err) => err,
+        }
+    }
+
     /// Toggles automatic gentle camera orbiting during playback.
     pub fn set_auto_orbit(enabled: bool) {
         if let Ok(mut guard) = shared_session().lock() {
             guard.auto_orbit = enabled;
         }
-        let _ = persist_studio_config();
+        let _ = persist_studio_config(None);
     }
 
     /// Toggles the 3D analytical ground grid in the viewport.
@@ -445,7 +478,7 @@ impl KisekiStudio {
         if let Ok(mut guard) = shared_session().lock() {
             guard.show_grid = enabled;
         }
-        let _ = persist_studio_config();
+        let _ = persist_studio_config(None);
     }
 
     /// Switches the built-in bullet rendering style between `"3d"` (instanced meshes) and `"2d"` (SDF billboards).
@@ -453,7 +486,7 @@ impl KisekiStudio {
         if let Ok(mut guard) = shared_session().lock() {
             guard.render_style = crate::session::RenderStyle::from_str_tag(&style);
         }
-        let _ = persist_studio_config();
+        let _ = persist_studio_config(None);
     }
 
     /// Enables/disables or rebinds the Studio loopback MCP bridge (`port` in `1024..=65535`).
@@ -464,7 +497,7 @@ impl KisekiStudio {
         if let Err(err) = bridge::configure(shared_session(), enabled, port_u16) {
             return err;
         }
-        match persist_studio_config() {
+        match persist_studio_config(None) {
             Ok(()) => String::new(),
             Err(err) => err,
         }

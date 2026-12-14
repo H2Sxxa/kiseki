@@ -1,10 +1,31 @@
 # Kiseki Studio configuration
 
+[general]
+theme = "dark"
+locale = "zh-CN"
+
+[viewport]
+render_style = "2d"
+auto_orbit = true
+show_grid = true
+
+[editor]
+auto_save = true
+font_size = 12
+soft_wrap = false
+line_numbers = true
+indent_guides = false
+live_exec_highlight = true
+param_hints = true
+
+[widgets]
+file_tree = true
+editor = true
+player = true
+exec_overlay = false
+sandbox_overlay = false
+timeline = true
+
 [mcp]
 enabled = false
 port = 47321
-
-[viewport]
-render_style = "3d"
-auto_orbit = true
-show_grid = true

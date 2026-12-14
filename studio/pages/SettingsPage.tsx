@@ -1,7 +1,7 @@
 import { locale, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input } from "nsh/base";
-import { setLocale, t } from "nsh/i18n";
+import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
   Activity,
@@ -39,6 +39,7 @@ import {
   setEditorLiveExecHighlight,
   setEditorParamHints,
   setEditorSoftWrap,
+  setLocalePreference,
   setMcpBridge,
   setRenderStyle,
   setShowGrid,
@@ -348,14 +349,14 @@ export function SettingsPage() {
                           variant="chip"
                           size="sm"
                           selected={isZh()}
-                          onPress={() => setLocale("zh-CN")}
+                          onPress={() => setLocalePreference("zh-CN")}
                         />
                         <StudioButton
                           label="English"
                           variant="chip"
                           size="sm"
                           selected={!isZh()}
-                          onPress={() => setLocale("en-US")}
+                          onPress={() => setLocalePreference("en-US")}
                         />
                       </SettingsRow>
                     </Surface>

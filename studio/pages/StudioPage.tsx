@@ -2,6 +2,7 @@ import { gpuView, signal, View, windowSize } from "nsh";
 import { DmkWorkspacePanel } from "../components/DmkWorkspacePanel";
 import { ExecutionWidget } from "../components/ExecutionWidget";
 import { FileTreePanel } from "../components/FileTreePanel";
+import { PlayerMenuPopover } from "../components/PlayerMenuPopover";
 import { SandboxToolbar } from "../components/SandboxToolbar";
 import { SandboxWidget } from "../components/SandboxWidget";
 import { TimelineDock } from "../components/TimelineDock";
@@ -167,12 +168,25 @@ function PlayerStagePane() {
 
         <View
           style={{
-            width: isNarrowStage() ? "100%" : isCompactToolbar() ? 220 : 256,
+            alignItems: "flex-end",
             gap: 8,
+            width: isNarrowStage() ? "100%" : undefined,
           }}
         >
-          {() => (isExecWidgetVisible() ? <ExecutionWidget /> : null)}
-          {() => (isSandboxWidgetVisible() ? <SandboxWidget /> : null)}
+          <PlayerMenuPopover />
+          {() =>
+            isExecWidgetVisible() || isSandboxWidgetVisible() ? (
+              <View
+                style={{
+                  width: isNarrowStage() ? "100%" : isCompactToolbar() ? 220 : 256,
+                  gap: 8,
+                }}
+              >
+                {() => (isExecWidgetVisible() ? <ExecutionWidget /> : null)}
+                {() => (isSandboxWidgetVisible() ? <SandboxWidget /> : null)}
+              </View>
+            ) : null
+          }
         </View>
       </View>
 

@@ -1,4 +1,4 @@
-//! Persistent TOML configuration (`kiseki-studio.toml`) for Kiseki Studio.
+//! Persistent unified TOML configuration (`kiseki-studio.toml`) for Kiseki Studio.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,21 +8,21 @@ use serde::{Deserialize, Serialize};
 /// Default loopback port for Kiseki Studio's live MCP control bridge.
 pub const DEFAULT_MCP_PORT: u16 = 47321;
 
-/// Persisted MCP live bridge configuration (`[mcp]` section).
+/// Persisted appearance and locale settings (`[general]` section).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
-pub struct McpConfig {
-    /// Whether the loopback MCP live bridge starts automatically (defaults to `false`).
-    pub enabled: bool,
-    /// Loopback `127.0.0.1` port (`1024..=65535`).
-    pub port: u16,
+pub struct GeneralConfig {
+    /// UI color theme (`"dark"`, `"light"`, or `"system"`).
+    pub theme: String,
+    /// Interface locale (`"zh-CN"` or `"en-US"`).
+    pub locale: String,
 }
 
-impl Default for McpConfig {
+impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
-            port: DEFAULT_MCP_PORT,
+            theme: "dark".to_owned(),
+            locale: "zh-CN".to_owned(),
         }
     }
 }
@@ -49,14 +49,113 @@ impl Default for ViewportConfig {
     }
 }
 
+/// Persisted code editor preferences (`[editor]` section).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct EditorConfig {
+    /// Automatically write edits after typing stops.
+    pub auto_save: bool,
+    /// Editor font size in pixels.
+    pub font_size: u32,
+    /// Soft wrap long lines.
+    pub soft_wrap: bool,
+    /// Show line numbers in the gutter.
+    pub line_numbers: bool,
+    /// Render indent guides.
+    pub indent_guides: bool,
+    /// Highlight active emit and world event lines during playback.
+    pub live_exec_highlight: bool,
+    /// Show inline parameter hints before positional primitive arguments.
+    pub param_hints: bool,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            auto_save: true,
+            font_size: 12,
+            soft_wrap: false,
+            line_numbers: true,
+            indent_guides: false,
+            live_exec_highlight: true,
+            param_hints: true,
+        }
+    }
+}
+
+/// Persisted workspace pane and player overlay visibility (`[widgets]` section).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WidgetsConfig {
+    /// Show File Tree Explorer pane.
+    pub file_tree: bool,
+    /// Show DMK/World Code Editor pane.
+    pub editor: bool,
+    /// Show 3D Player Stage pane.
+    pub player: bool,
+    /// Show live execution trace diagnostic overlay (default: `false`).
+    pub exec_overlay: bool,
+    /// Show World & SDF diagnostic overlay (default: `false`).
+    pub sandbox_overlay: bool,
+    /// Show bottom timeline playbar (default: `true`).
+    pub timeline: bool,
+}
+
+impl Default for WidgetsConfig {
+    fn default() -> Self {
+        Self {
+            file_tree: true,
+            editor: true,
+            player: true,
+            exec_overlay: false,
+            sandbox_overlay: false,
+            timeline: true,
+        }
+    }
+}
+
+/// Persisted MCP live bridge configuration (`[mcp]` section).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct McpConfig {
+    /// Whether the loopback MCP live bridge starts automatically (default: `false`).
+    pub enabled: bool,
+    /// Loopback `127.0.0.1` port (`1024..=65535`).
+    pub port: u16,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: DEFAULT_MCP_PORT,
+        }
+    }
+}
+
 /// Root Kiseki Studio configuration serialized to `kiseki-studio.toml`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct StudioConfig {
-    /// MCP live bridge settings.
-    pub mcp: McpConfig,
+    /// Appearance and locale preferences.
+    pub general: GeneralConfig,
     /// 3D viewport preferences.
     pub viewport: ViewportConfig,
+    /// Code editor preferences.
+    pub editor: EditorConfig,
+    /// Workspace panes and player overlays.
+    pub widgets: WidgetsConfig,
+    /// MCP live bridge settings.
+    pub mcp: McpConfig,
+}
+
+/// Subset of [`StudioConfig`] owned by the TSX UI layer (saved via `save_ui_config_json`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UiConfigPatch {
+    pub general: Option<GeneralConfig>,
+    pub editor: Option<EditorConfig>,
+    pub widgets: Option<WidgetsConfig>,
 }
 
 impl StudioConfig {
