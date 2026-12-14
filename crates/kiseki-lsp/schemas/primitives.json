@@ -1,0 +1,510 @@
+{
+  "dmk_calls": [
+    {
+      "name": "linear",
+      "category": "trajectory",
+      "badge": "Trajectory",
+      "summary": "Constant-velocity analytical trajectory: p(τ) = o + v·τ.",
+      "segments": [
+        [
+          { "name": "ox", "hint": "x", "desc": "Local launch X", "default": "0.0" },
+          { "name": "oy", "hint": "y", "desc": "Local launch Y", "default": "0.0" },
+          { "name": "oz", "hint": "z", "desc": "Local launch Z", "default": "0.0" }
+        ],
+        [
+          { "name": "vx", "hint": "vx", "desc": "Constant velocity X (units/sec)", "default": "6.0" },
+          { "name": "vy", "hint": "vy", "desc": "Constant velocity Y (units/sec)", "default": "0.0" },
+          { "name": "vz", "hint": "vz", "desc": "Constant velocity Z (units/sec)", "default": "0.0" }
+        ]
+      ],
+      "example": "trajectory: linear(0.0, 0.0, 0.0; 6.0, 0.0, 0.0)"
+    },
+    {
+      "name": "accel",
+      "category": "trajectory",
+      "badge": "Trajectory",
+      "summary": "Constant-acceleration parabolic trajectory: p(τ) = o + v·τ + ½a·τ².",
+      "segments": [
+        [
+          { "name": "ox", "hint": "x", "desc": "Local launch X", "default": "0.0" },
+          { "name": "oy", "hint": "y", "desc": "Local launch Y", "default": "0.0" },
+          { "name": "oz", "hint": "z", "desc": "Local launch Z", "default": "0.0" }
+        ],
+        [
+          { "name": "vx", "hint": "vx", "desc": "Initial velocity X", "default": "4.0" },
+          { "name": "vy", "hint": "vy", "desc": "Initial velocity Y", "default": "2.0" },
+          { "name": "vz", "hint": "vz", "desc": "Initial velocity Z", "default": "0.0" }
+        ],
+        [
+          { "name": "ax", "hint": "ax", "desc": "Constant acceleration X", "default": "0.0" },
+          { "name": "ay", "hint": "ay", "desc": "Constant acceleration Y (e.g. gravity)", "default": "-2.0" },
+          { "name": "az", "hint": "az", "desc": "Constant acceleration Z", "default": "0.0" }
+        ]
+      ],
+      "example": "trajectory: accel(0, 1.5, 0; 4.0, 3.0, 0; 0, -2.5, 0)"
+    },
+    {
+      "name": "static",
+      "category": "trajectory",
+      "badge": "Trajectory",
+      "summary": "Stationary projectile anchored at fixed local coordinates.",
+      "segments": [
+        [
+          { "name": "x", "hint": "x", "desc": "Local X coordinate", "default": "0.0" },
+          { "name": "y", "hint": "y", "desc": "Local Y coordinate", "default": "0.0" },
+          { "name": "z", "hint": "z", "desc": "Local Z coordinate", "default": "0.0" }
+        ]
+      ],
+      "example": "trajectory: static(0.0, 1.5, 0.0)"
+    },
+    {
+      "name": "arc",
+      "category": "trajectory",
+      "badge": "Trajectory",
+      "summary": "Closed-form circular or helical orbital trajectory (exact f64, zero integration drift).",
+      "segments": [
+        [
+          { "name": "cx", "hint": "x", "desc": "Orbital center X", "default": "0.0" },
+          { "name": "cy", "hint": "y", "desc": "Orbital center Y", "default": "0.0" },
+          { "name": "cz", "hint": "z", "desc": "Orbital center Z", "default": "0.0" }
+        ],
+        [
+          { "name": "radius", "hint": "r", "desc": "Horizontal orbit radius in world units", "default": "3.0" }
+        ],
+        [
+          { "name": "start_deg", "hint": "deg", "desc": "Initial azimuth angle at τ = 0 (degrees)", "default": "0.0" }
+        ],
+        [
+          { "name": "deg_per_sec", "hint": "ω", "desc": "Angular velocity ω (degrees/sec, +CCW / -CW)", "default": "90.0" }
+        ],
+        [
+          { "name": "vy", "hint": "vy", "desc": "Vertical axial velocity (units/sec)", "default": "0.0" }
+        ]
+      ],
+      "example": "trajectory: arc(0.0, 1.5, 0.0; 2.8; 0.0; 135.0; 0.55)"
+    },
+    {
+      "name": "spline",
+      "category": "trajectory",
+      "badge": "Trajectory",
+      "summary": "Controlled short-horizon C1 cubic Hermite spline path.",
+      "signature": "spline((x0, y0, z0), (x1, y1, z1), ...; duration)",
+      "snippet": "spline((${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:2.0}, ${5:1.5}, ${6:0.0}), (${7:4.0}, ${8:0.0}, ${9:0.0}); ${10:2.0})",
+      "segments": [
+        [
+          { "name": "points", "hint": "", "desc": "2+ control points in local coordinates", "default": "(0, 0, 0)" }
+        ],
+        [
+          { "name": "duration", "hint": "dur", "desc": "Total traversal time in seconds", "default": "2.0" }
+        ]
+      ],
+      "example": "trajectory: spline((0, 0, 0), (3, 2, 0.8), (6, 0.5, 0); 4.0)"
+    },
+    {
+      "name": "hermite",
+      "category": "trajectory",
+      "badge": "Trajectory",
+      "summary": "Single-span cubic Hermite curve from p0 with tangent m0 to p1 with tangent m1.",
+      "segments": [
+        [
+          { "name": "p0x", "hint": "p0x", "desc": "Start point X", "default": "0.0" },
+          { "name": "p0y", "hint": "p0y", "desc": "Start point Y", "default": "0.0" },
+          { "name": "p0z", "hint": "p0z", "desc": "Start point Z", "default": "0.0" }
+        ],
+        [
+          { "name": "m0x", "hint": "m0x", "desc": "Start tangent X", "default": "4.0" },
+          { "name": "m0y", "hint": "m0y", "desc": "Start tangent Y", "default": "2.0" },
+          { "name": "m0z", "hint": "m0z", "desc": "Start tangent Z", "default": "0.0" }
+        ],
+        [
+          { "name": "p1x", "hint": "p1x", "desc": "End point X", "default": "8.0" },
+          { "name": "p1y", "hint": "p1y", "desc": "End point Y", "default": "0.0" },
+          { "name": "p1z", "hint": "p1z", "desc": "End point Z", "default": "0.0" }
+        ],
+        [
+          { "name": "m1x", "hint": "m1x", "desc": "End tangent X", "default": "4.0" },
+          { "name": "m1y", "hint": "m1y", "desc": "End tangent Y", "default": "-2.0" },
+          { "name": "m1z", "hint": "m1z", "desc": "End tangent Z", "default": "0.0" }
+        ],
+        [
+          { "name": "duration", "hint": "dur", "desc": "Curve duration in seconds", "default": "2.0" }
+        ]
+      ],
+      "example": "trajectory: hermite(0, 0, 0; 4, 2, 0; 8, 0, 0; 4, -2, 0; 2.0)"
+    },
+    {
+      "name": "sphere",
+      "category": "sdf",
+      "badge": "SDF · L = 1.0",
+      "summary": "Exact 3D sphere signed distance hitbox.",
+      "segments": [
+        [
+          { "name": "radius", "hint": "r", "desc": "Collision & visual radius in world units", "default": "0.25" }
+        ]
+      ],
+      "example": "sdf: sphere(0.22)"
+    },
+    {
+      "name": "capsule",
+      "category": "sdf",
+      "badge": "SDF · L = 1.0",
+      "summary": "Exact 3D capsule segment SDF hitbox — also renders as a continuous 3D beam or loose laser.",
+      "segments": [
+        [
+          { "name": "ax", "hint": "ax", "desc": "Start endpoint X", "default": "0.0" },
+          { "name": "ay", "hint": "ay", "desc": "Start endpoint Y", "default": "0.0" },
+          { "name": "az", "hint": "az", "desc": "Start endpoint Z", "default": "0.0" }
+        ],
+        [
+          { "name": "bx", "hint": "bx", "desc": "End endpoint X", "default": "12.0" },
+          { "name": "by", "hint": "by", "desc": "End endpoint Y", "default": "0.0" },
+          { "name": "bz", "hint": "bz", "desc": "End endpoint Z", "default": "0.0" }
+        ],
+        [
+          { "name": "radius", "hint": "r", "desc": "Tube radius in world units", "default": "0.20" }
+        ]
+      ],
+      "example": "sdf: capsule(0, 0, 0; 0, 0.5, 0; 0.14)"
+    },
+    {
+      "name": "box",
+      "category": "sdf",
+      "badge": "SDF · L = 1.0",
+      "summary": "Exact 3D oriented box SDF hitbox defined by half-extents.",
+      "segments": [
+        [
+          { "name": "hx", "hint": "hx", "desc": "Half-extent along X", "default": "0.25" },
+          { "name": "hy", "hint": "hy", "desc": "Half-extent along Y", "default": "0.25" },
+          { "name": "hz", "hint": "hz", "desc": "Half-extent along Z", "default": "0.25" }
+        ]
+      ],
+      "example": "sdf: box(0.25, 0.25, 0.25)"
+    },
+    {
+      "name": "torus",
+      "category": "sdf",
+      "badge": "SDF · L = 1.0",
+      "summary": "Exact 3D torus energy ring SDF hitbox.",
+      "segments": [
+        [
+          { "name": "major_r", "hint": "major", "desc": "Major ring radius", "default": "1.2" },
+          { "name": "minor_r", "hint": "minor", "desc": "Tube minor radius", "default": "0.18" }
+        ]
+      ],
+      "example": "sdf: torus(1.2, 0.18)"
+    },
+    {
+      "name": "union",
+      "category": "sdf",
+      "badge": "CSG · L = max",
+      "summary": "Exact CSG union min(a, b) of two SDF expressions.",
+      "segments": [
+        [
+          { "name": "sdf_a", "hint": "", "desc": "First child SDF expression", "default": "sphere(0.2)" },
+          { "name": "sdf_b", "hint": "", "desc": "Second child SDF expression", "default": "sphere(0.2)" }
+        ]
+      ]
+    },
+    {
+      "name": "smooth_union",
+      "category": "sdf",
+      "badge": "CSG · L = max",
+      "summary": "Polynomial smooth-minimum blend of two SDF shapes.",
+      "segments": [
+        [
+          { "name": "sdf_a", "hint": "", "desc": "First child SDF expression", "default": "sphere(0.2)" },
+          { "name": "sdf_b", "hint": "", "desc": "Second child SDF expression", "default": "capsule(0, 0, 0; 0, 0.6, 0; 0.15)" },
+          { "name": "k", "hint": "k", "desc": "Blend smoothing radius", "default": "0.1" }
+        ]
+      ],
+      "example": "sdf: smooth_union(sphere(0.22), capsule(0,0,0; 0,0.45,0; 0.14), 0.1)"
+    },
+    {
+      "name": "smooth_subtract",
+      "category": "sdf",
+      "badge": "CSG · L = max",
+      "summary": "Polynomial smooth-subtraction of two SDF shapes.",
+      "segments": [
+        [
+          { "name": "sdf_a", "hint": "", "desc": "Base child SDF expression", "default": "sphere(0.3)" },
+          { "name": "sdf_b", "hint": "", "desc": "Subtracted child SDF expression", "default": "sphere(0.15)" },
+          { "name": "k", "hint": "k", "desc": "Blend smoothing radius", "default": "0.08" }
+        ]
+      ]
+    },
+    {
+      "name": "smooth_intersect",
+      "category": "sdf",
+      "badge": "CSG · L = max",
+      "summary": "Polynomial smooth-intersection of two SDF shapes.",
+      "segments": [
+        [
+          { "name": "sdf_a", "hint": "", "desc": "First child SDF expression", "default": "sphere(0.3)" },
+          { "name": "sdf_b", "hint": "", "desc": "Second child SDF expression", "default": "box(0.25, 0.25, 0.25)" },
+          { "name": "k", "hint": "k", "desc": "Blend smoothing radius", "default": "0.08" }
+        ]
+      ]
+    },
+    {
+      "name": "domain_scale",
+      "category": "sdf",
+      "badge": "SDF Modifier",
+      "summary": "Uncompensated domain scale; Lipschitz bound automatically becomes L / factor.",
+      "segments": [
+        [
+          { "name": "sdf", "hint": "", "desc": "Child SDF expression", "default": "sphere(0.25)" },
+          { "name": "factor", "hint": "scale", "desc": "Positive domain scale factor", "default": "0.5" }
+        ]
+      ]
+    },
+    {
+      "name": "output_scale",
+      "category": "sdf",
+      "badge": "SDF Modifier",
+      "summary": "Multiplies signed distance output by factor; Lipschitz bound automatically becomes L * factor.",
+      "segments": [
+        [
+          { "name": "sdf", "hint": "", "desc": "Child SDF expression", "default": "sphere(0.25)" },
+          { "name": "factor", "hint": "scale", "desc": "Positive output scale multiplier", "default": "1.5" }
+        ]
+      ],
+      "example": "sdf: output_scale(sphere(0.25), 1.5)"
+    },
+    {
+      "name": "warp",
+      "category": "sdf",
+      "badge": "SDF Modifier",
+      "summary": "Opaque domain warp requiring an explicit conservative Lipschitz upper bound L.",
+      "signature": "warp(sdf, bound: L)",
+      "snippet": "warp(${1:sphere(0.25)}, bound: ${2:2.0})",
+      "segments": [
+        [
+          { "name": "sdf", "hint": "", "desc": "Child SDF expression", "default": "sphere(0.25)" },
+          { "name": "bound", "hint": "slope", "desc": "Explicit conservative upper Lipschitz bound L (> 0)", "default": "2.0" }
+        ]
+      ],
+      "example": "sdf: warp(sphere(0.25), bound: 2.0)"
+    },
+    {
+      "name": "enter",
+      "category": "trigger",
+      "badge": "Trigger",
+      "summary": "Fires when a projectile enters within radius of any entity matching the tag filter.",
+      "segments": [
+        [
+          { "name": "filter", "hint": "filter", "desc": "Boolean tag filter (e.g. living & !caster)", "default": "living & !caster" },
+          { "name": "radius", "hint": "radius", "desc": "Detection radius in world units", "default": "2.8" }
+        ]
+      ],
+      "example": "on enter(living & !caster, 2.8) { speed_scale: 0.25 }"
+    },
+    {
+      "name": "exit",
+      "category": "trigger",
+      "badge": "Trigger",
+      "summary": "Fires when a projectile leaves the radius of all entities matching the tag filter.",
+      "segments": [
+        [
+          { "name": "filter", "hint": "filter", "desc": "Boolean tag filter (e.g. living & !caster)", "default": "living & !caster" },
+          { "name": "radius", "hint": "radius", "desc": "Detection radius in world units", "default": "2.8" }
+        ]
+      ],
+      "example": "on exit(living & !caster, 2.8) { speed_scale: 1.0; restore_appearance }"
+    },
+    {
+      "name": "time",
+      "category": "trigger",
+      "badge": "Trigger",
+      "summary": "Fires at exact local elapsed time t (seconds after birth) for dynamic property patches or 1-to-N burst.",
+      "segments": [
+        [
+          { "name": "t", "hint": "t", "desc": "Local elapsed time in seconds", "default": "0.75" }
+        ]
+      ],
+      "example": "on time(0.75) { speed_scale: 0.0 }"
+    },
+    {
+      "name": "homing",
+      "category": "trigger",
+      "badge": "Trigger",
+      "summary": "Re-aims the unit toward a recorded EntitySnapshot target at local elapsed time tau after birth.",
+      "segments": [
+        [
+          { "name": "tau", "hint": "tau", "desc": "Local elapsed time in seconds", "default": "0.6" },
+          { "name": "target", "hint": "target", "desc": "Declared target tag", "default": "player" },
+          { "name": "speed", "hint": "speed", "desc": "New linear speed (units/sec)", "default": "8.0" }
+        ]
+      ],
+      "example": "on time(0.6): homing(player, 8.0)"
+    }
+  ],
+  "dmk_fields": [
+    {
+      "name": "color",
+      "mode": "comma",
+      "hints": ["r", "g", "b", "a"]
+    },
+    {
+      "name": "aim",
+      "mode": "comma",
+      "hints": ["target", "speed"]
+    },
+    {
+      "name": "color_cycle",
+      "mode": "after_semicolon",
+      "hints": ["hz"]
+    }
+  ],
+  "world_calls": [
+    {
+      "name": "box",
+      "category": "collider",
+      "badge": "Collider · L = 1.0",
+      "summary": "Axis-aligned 3D box SDF collider.",
+      "segments": [
+        [
+          { "name": "x0", "hint": "x0", "desc": "Lower corner X", "default": "3.0" },
+          { "name": "y0", "hint": "y0", "desc": "Lower corner Y", "default": "0.0" },
+          { "name": "z0", "hint": "z0", "desc": "Lower corner Z", "default": "-1.2" }
+        ],
+        [
+          { "name": "x1", "hint": "x1", "desc": "Upper corner X", "default": "3.8" },
+          { "name": "y1", "hint": "y1", "desc": "Upper corner Y", "default": "2.4" },
+          { "name": "z1", "hint": "z1", "desc": "Upper corner Z", "default": "1.2" }
+        ]
+      ],
+      "example": "solid pillar = box(3.0, 0.0, -1.2; 3.8, 2.4, 1.2)"
+    },
+    {
+      "name": "sphere",
+      "category": "collider",
+      "badge": "Collider · L = 1.0",
+      "summary": "Exact 3D sphere SDF collider.",
+      "segments": [
+        [
+          { "name": "cx", "hint": "x", "desc": "World-space center X", "default": "-2.5" },
+          { "name": "cy", "hint": "y", "desc": "World-space center Y", "default": "1.2" },
+          { "name": "cz", "hint": "z", "desc": "World-space center Z", "default": "0.0" }
+        ],
+        [
+          { "name": "radius", "hint": "r", "desc": "Radius in world units", "default": "1.0" }
+        ]
+      ],
+      "example": "solid dome = sphere(-2.8, 1.2, 0.0; 1.0)"
+    },
+    {
+      "name": "capsule",
+      "category": "collider",
+      "badge": "Collider · L = 1.0",
+      "summary": "Exact 3D capsule segment SDF collider.",
+      "segments": [
+        [
+          { "name": "ax", "hint": "ax", "desc": "World endpoint A X", "default": "-1.5" },
+          { "name": "ay", "hint": "ay", "desc": "World endpoint A Y", "default": "1.4" },
+          { "name": "az", "hint": "az", "desc": "World endpoint A Z", "default": "-3.0" }
+        ],
+        [
+          { "name": "bx", "hint": "bx", "desc": "World endpoint B X", "default": "1.5" },
+          { "name": "by", "hint": "by", "desc": "World endpoint B Y", "default": "1.4" },
+          { "name": "bz", "hint": "bz", "desc": "World endpoint B Z", "default": "-3.0" }
+        ],
+        [
+          { "name": "radius", "hint": "r", "desc": "Tube radius", "default": "0.45" }
+        ]
+      ],
+      "example": "solid gate = capsule(-1.6, 1.4, -3.0; 1.6, 1.4, -3.0; 0.45)"
+    },
+    {
+      "name": "plane",
+      "category": "collider",
+      "badge": "Collider · L = 1.0",
+      "summary": "Infinite half-space floor or wall SDF (dot(p, n) - offset <= 0 is solid).",
+      "segments": [
+        [
+          { "name": "nx", "hint": "nx", "desc": "Outward normal X", "default": "0.0" },
+          { "name": "ny", "hint": "ny", "desc": "Outward normal Y", "default": "1.0" },
+          { "name": "nz", "hint": "nz", "desc": "Outward normal Z", "default": "0.0" }
+        ],
+        [
+          { "name": "offset", "hint": "offset", "desc": "Signed offset along normal", "default": "0.0" }
+        ]
+      ],
+      "example": "solid floor = plane(0.0, 1.0, 0.0; 0.0)"
+    },
+    {
+      "name": "pos",
+      "category": "entity_path",
+      "badge": "Entity Path",
+      "allow_colon": true,
+      "summary": "Stationary world-space f64 position for an entity.",
+      "signature": "pos: (x, y, z)",
+      "segments": [
+        [
+          { "name": "x", "hint": "x", "desc": "World X coordinate", "default": "0.0" },
+          { "name": "y", "hint": "y", "desc": "World Y coordinate", "default": "0.9" },
+          { "name": "z", "hint": "z", "desc": "World Z coordinate", "default": "0.0" }
+        ]
+      ],
+      "example": "pos: (0.0, 1.2, 0.0)"
+    },
+    {
+      "name": "linear",
+      "category": "entity_path",
+      "badge": "Entity Path",
+      "allow_colon": true,
+      "summary": "Constant-velocity world-space f64 path for an entity.",
+      "signature": "linear: (x, y, z; vx, vy, vz)",
+      "segments": [
+        [
+          { "name": "x", "hint": "x", "desc": "Initial X coordinate", "default": "0.0" },
+          { "name": "y", "hint": "y", "desc": "Initial Y coordinate", "default": "0.9" },
+          { "name": "z", "hint": "z", "desc": "Initial Z coordinate", "default": "0.0" }
+        ],
+        [
+          { "name": "vx", "hint": "vx", "desc": "Velocity X (units/sec)", "default": "1.5" },
+          { "name": "vy", "hint": "vy", "desc": "Velocity Y (units/sec)", "default": "0.0" },
+          { "name": "vz", "hint": "vz", "desc": "Velocity Z (units/sec)", "default": "0.0" }
+        ]
+      ],
+      "example": "linear: (-4.0, 0.9, 0.0; 1.5, 0.0, 0.0)"
+    },
+    {
+      "name": "arc",
+      "category": "entity_path",
+      "badge": "Entity Path",
+      "allow_colon": true,
+      "summary": "Closed-form circular orbiting f64 path for an entity.",
+      "signature": "arc: (cx, cy, cz; radius; start_deg; deg_per_sec)",
+      "segments": [
+        [
+          { "name": "cx", "hint": "x", "desc": "Orbit center X", "default": "0.0" },
+          { "name": "cy", "hint": "y", "desc": "Orbit center Y", "default": "0.9" },
+          { "name": "cz", "hint": "z", "desc": "Orbit center Z", "default": "0.0" }
+        ],
+        [
+          { "name": "radius", "hint": "r", "desc": "Orbit radius", "default": "3.6" }
+        ],
+        [
+          { "name": "start_deg", "hint": "deg", "desc": "Starting angle (degrees)", "default": "0.0" }
+        ],
+        [
+          { "name": "deg_per_sec", "hint": "ω", "desc": "Angular velocity (deg/sec)", "default": "38.0" }
+        ]
+      ],
+      "example": "arc: (0.0, 0.9, 0.0; 3.8; 15.0; 38.0)"
+    },
+    {
+      "name": "aim",
+      "category": "action",
+      "badge": "Action",
+      "summary": "Redirects a split projectile along a linear velocity vector aimed at `<entity>`.",
+      "segments": [
+        [
+          { "name": "entity", "hint": "target", "desc": "Target entity name", "default": "player_0" },
+          { "name": "speed", "hint": "speed", "desc": "Redirect speed (units/sec)", "default": "6.5" }
+        ]
+      ],
+      "example": "split nearest(player_0) -> aim(player_0, 6.5)"
+    }
+  ]
+}

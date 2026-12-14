@@ -4,9 +4,11 @@ use kiseki_dsl::ast::TrajectoryExpr;
 use kiseki_dsl::{lower_and_validate_sdf, parse_dmk};
 use tower_lsp::lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
+use crate::catalog::find_call;
 use crate::navigation::{
     extract_block_names, extract_solid_names, find_emitter, find_shot, word_at_position,
 };
+use crate::tokens::LanguageKind;
 
 /// Structured rich hover documentation card shared between VS Code Markdown and Kiseki Studio.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,110 +175,10 @@ fn rich(
 }
 
 fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
+    if let Some(spec) = find_call(LanguageKind::Dmk, word) {
+        return Some(spec.to_rich_hover());
+    }
     match word {
-        "arc" => Some(rich(
-            "Trajectory",
-            "arc(cx, cy, cz; radius; start_deg; deg_per_sec; vy)",
-            "Closed-form circular or helical orbital trajectory (exact f64, zero integration drift).",
-            &[
-                ("cx, cy, cz", "Orbital center in local coordinates"),
-                ("radius", "Horizontal orbit radius in world units"),
-                ("start_deg", "Initial azimuth angle at τ = 0 (degrees)"),
-                ("deg_per_sec", "Angular velocity ω (degrees/sec, +CCW / -CW)"),
-                ("vy", "Vertical axial velocity (units/sec)"),
-            ],
-            Some("trajectory: arc(0.0, 1.5, 0.0; 2.8; 0.0; 135.0; 0.55)"),
-        )),
-        "linear" => Some(rich(
-            "Trajectory",
-            "linear(ox, oy, oz; vx, vy, vz)",
-            "Constant-velocity analytical trajectory: p(τ) = o + v·τ.",
-            &[
-                ("ox, oy, oz", "Local launch origin"),
-                ("vx, vy, vz", "Constant velocity vector (units/sec)"),
-            ],
-            Some("trajectory: linear(0.0, 1.0, 0.0; 5.0, 0.0, 0.0)"),
-        )),
-        "accel" => Some(rich(
-            "Trajectory",
-            "accel(ox, oy, oz; vx, vy, vz; ax, ay, az)",
-            "Constant-acceleration parabolic trajectory: p(τ) = o + v·τ + ½a·τ².",
-            &[
-                ("o", "Local launch origin"),
-                ("v", "Initial velocity vector"),
-                ("a", "Constant acceleration (e.g. gravity)"),
-            ],
-            Some("trajectory: accel(0, 1.5, 0; 4.0, 3.0, 0; 0, -2.5, 0)"),
-        )),
-        "spline" => Some(rich(
-            "Trajectory",
-            "spline((x0, y0, z0), (x1, y1, z1), ...; duration)",
-            "Controlled short-horizon C1 cubic Hermite spline path.",
-            &[
-                ("points", "2+ control points in local coordinates"),
-                ("duration", "Total traversal time in seconds"),
-            ],
-            Some("trajectory: spline((0, 0, 0), (3, 2, 0.8), (6, 0.5, 0); 4.0)"),
-        )),
-        "static" => Some(rich(
-            "Trajectory",
-            "static(x, y, z)",
-            "Stationary projectile anchored at fixed local coordinates.",
-            &[("x, y, z", "Local coordinates")],
-            Some("trajectory: static(0.0, 1.5, 0.0)"),
-        )),
-        "sphere" => Some(rich(
-            "SDF · L = 1.0",
-            "sphere(radius)",
-            "Exact 3D sphere signed distance hitbox.",
-            &[("radius", "Collision & visual radius in world units")],
-            Some("sdf: sphere(0.22)"),
-        )),
-        "capsule" => Some(rich(
-            "SDF · L = 1.0",
-            "capsule(ax, ay, az; bx, by, bz; radius)",
-            "Exact 3D capsule segment SDF hitbox (ideal for needles & laser segments).",
-            &[("a / b", "Segment endpoints in local space"), ("radius", "Tube radius")],
-            Some("sdf: capsule(0, 0, 0; 0, 0.5, 0; 0.14)"),
-        )),
-        "smooth_union" => Some(rich(
-            "CSG · L = max",
-            "smooth_union(sdf_a, sdf_b, k)",
-            "Polynomial smooth-minimum blend of two SDF shapes.",
-            &[("sdf_a, sdf_b", "Child SDF expressions"), ("k", "Blend smoothing radius")],
-            Some("sdf: smooth_union(sphere(0.22), capsule(0,0,0; 0,0.45,0; 0.14), 0.1)"),
-        )),
-        "union" => Some(rich(
-            "CSG · L = max",
-            "union(sdf_a, sdf_b)",
-            "Exact CSG union min(a, b) of two SDF expressions.",
-            &[("sdf_a, sdf_b", "Child SDF expressions")],
-            None,
-        )),
-        "domain_scale" => Some(rich(
-            "SDF Modifier",
-            "domain_scale(sdf, factor)",
-            "Uncompensated domain scale; Lipschitz bound automatically becomes L / factor.",
-            &[("factor", "Positive domain scale factor")],
-            None,
-        )),
-        "output_scale" => Some(rich(
-            "SDF Modifier",
-            "output_scale(sdf, factor)",
-            "Multiplies signed distance output by factor; Lipschitz bound automatically becomes L * factor.",
-            &[("factor", "Positive output scale multiplier")],
-            Some("sdf: output_scale(sphere(0.25), 1.5)"),
-        )),
-        "warp" => Some(rich(
-            "SDF Modifier",
-            "warp(sdf, bound: L)",
-            "Opaque domain warp requiring an explicit conservative Lipschitz upper bound L.",
-            &[
-                ("sdf", "Child SDF expression"),
-                ("bound", "Explicit conservative upper Lipschitz bound L (> 0)"),
-            ],
-            Some("sdf: warp(sphere(0.25), bound: 2.0)"),
-        )),
         "repeat" => Some(rich(
             "Pattern",
             "repeat <count> ring|fan|spiral|point(...) { emit(...) | alt(...) }",
@@ -502,35 +404,10 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
 }
 
 fn builtin_world_rich_hover(word: &str) -> Option<RichHoverDoc> {
+    if let Some(spec) = find_call(LanguageKind::World, word) {
+        return Some(spec.to_rich_hover());
+    }
     match word {
-        "box" => Some(rich(
-            "Collider · L = 1.0",
-            "box(x0, y0, z0; x1, y1, z1)",
-            "Axis-aligned 3D box SDF collider.",
-            &[("min", "Lower corner (x0, y0, z0)"), ("max", "Upper corner (x1, y1, z1)")],
-            Some("solid pillar = box(3.0, 0.0, -1.2; 3.8, 2.4, 1.2)"),
-        )),
-        "sphere" => Some(rich(
-            "Collider · L = 1.0",
-            "sphere(cx, cy, cz; radius)",
-            "Exact 3D sphere SDF collider.",
-            &[("center", "World-space center (cx, cy, cz)"), ("radius", "Radius in world units")],
-            Some("solid dome = sphere(-2.8, 1.2, 0.0; 1.0)"),
-        )),
-        "capsule" => Some(rich(
-            "Collider · L = 1.0",
-            "capsule(ax, ay, az; bx, by, bz; radius)",
-            "Exact 3D capsule segment SDF collider.",
-            &[("a / b", "World-space segment endpoints"), ("radius", "Tube radius")],
-            Some("solid gate = capsule(-1.6, 1.4, -3.0; 1.6, 1.4, -3.0; 0.45)"),
-        )),
-        "plane" => Some(rich(
-            "Collider · L = 1.0",
-            "plane(nx, ny, nz; offset)",
-            "Infinite half-space floor or wall SDF (dot(p, n) - offset <= 0 is solid).",
-            &[("normal", "Outward normal pointing into open air"), ("offset", "Signed offset along normal")],
-            Some("solid floor = plane(0.0, 1.0, 0.0; 0.0)"),
-        )),
         "spawn_origin" => Some(rich("Placement", "spawn_origin: (x, y, z) | <entity>", "Sets where the paired .dmk spell fires from. Units fly independently after birth.", &[], Some("spawn_origin: (0.0, 1.8, 0.0)"))),
         "anchor" => Some(rich("Placement", "anchor: <entity>", "Attaches the entire paired .dmk spell to a moving entity anchor (units translate with it).", &[], Some("anchor: player_0"))),
         "solid" => Some(rich("World", "solid <name> = box(...) | sphere(...) | capsule(...) | plane(...)", "Declares a universal analytical 3D SDF collider.", &[], None)),
@@ -542,10 +419,7 @@ fn builtin_world_rich_hover(word: &str) -> Option<RichHoverDoc> {
         "split" => Some(rich("HostEvent", "split nearest(<entity>) -> aim(<entity>, <speed>)", "Copy-on-Time-Splits the nearest live unit toward target entity.", &[], None)),
         "kill" => Some(rich("HostEvent", "kill radius(<entity>, <r>) | kill nearest(<entity>)", "Writes monotonic t_kill for affected live units.", &[], None)),
         "world" => Some(rich("World", "world <name> { spawn_origin, solid, entity, at }", "Top-level declarative 3D scenario container paired with a .dmk spell card.", &[], None)),
-        "pos" => Some(rich("Entity Path", "pos: (x, y, z)", "Stationary world-space f64 position for an entity.", &[], Some("pos: (0.0, 1.2, 0.0)"))),
-        "arc" => Some(rich("Entity Path", "arc: (cx, cy, cz; radius; start_deg; deg_per_sec)", "Closed-form circular orbiting f64 path for an entity.", &[], Some("arc: (0.0, 0.9, 0.0; 3.8; 15.0; 38.0)"))),
         "nearest" => Some(rich("Selector", "nearest(<entity>)", "Selects the closest live projectile to `<entity>` at the enclosing `at <t>` timestamp.", &[], None)),
-        "aim" => Some(rich("Action", "aim(<entity>, <speed>)", "Redirects a split projectile along a linear velocity vector aimed at `<entity>`.", &[], Some("split nearest(player_0) -> aim(player_0, 6.5)"))),
         _ => None,
     }
 }

@@ -551,6 +551,8 @@ dependencies = [
  "kiseki-dsl",
  "kiseki-ir",
  "kiseki-world",
+ "serde",
+ "serde_json",
  "tokio",
  "tower-lsp",
 ]

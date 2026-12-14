@@ -4,10 +4,12 @@ use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, Documentation, InsertTextFormat, Position,
 };
 
+use crate::catalog::calls_by_category;
 use crate::navigation::{
     BlockKind, WorldBlockKind, enclosing_block_kind, enclosing_world_block_kind,
     extract_block_names, extract_imported_assets, extract_shot_names, extract_solid_names,
 };
+use crate::tokens::LanguageKind;
 
 const BUILTIN_STUDIO_ASSETS: &[(&str, &str)] = &[
     ("orb", "Classic glowing round bullet (atlas 0)"),
@@ -42,32 +44,7 @@ pub fn complete_world(source: &str, position: Position) -> Vec<CompletionItem> {
     let solids = extract_solid_names(source);
 
     if prefix.starts_with("solid ") && prefix.contains('=') {
-        return vec![
-            snippet_item(
-                "box",
-                "box(min; max)",
-                &format!("{pad}box(${{1:3.0}}, ${{2:0.0}}, ${{3:-1.2}}; ${{4:3.8}}, ${{5:2.4}}, ${{6:1.2}})"),
-                "Axis-aligned 3D box SDF collider (L = 1.0).\n\nSyntax:\n  box(x0, y0, z0; x1, y1, z1)",
-            ),
-            snippet_item(
-                "sphere",
-                "sphere(c; r)",
-                &format!("{pad}sphere(${{1:-2.5}}, ${{2:1.2}}, ${{3:0.0}}; ${{4:1.0}})"),
-                "Exact 3D sphere SDF collider (L = 1.0).\n\nSyntax:\n  sphere(cx, cy, cz; radius)",
-            ),
-            snippet_item(
-                "capsule",
-                "capsule(a; b; r)",
-                &format!("{pad}capsule(${{1:-1.5}}, ${{2:1.4}}, ${{3:-3.0}}; ${{4:1.5}}, ${{5:1.4}}, ${{6:-3.0}}; ${{7:0.45}})"),
-                "Exact 3D capsule segment SDF collider (L = 1.0).\n\nSyntax:\n  capsule(ax, ay, az; bx, by, bz; radius)",
-            ),
-            snippet_item(
-                "plane",
-                "plane(n; offset)",
-                &format!("{pad}plane(${{1:0.0}}, ${{2:1.0}}, ${{3:0.0}}; ${{4:0.0}})"),
-                "Infinite half-space floor or wall SDF (L = 1.0).\n\nSyntax:\n  plane(nx, ny, nz; offset)",
-            ),
-        ];
+        return catalog_completion_items(LanguageKind::World, "collider", pad);
     }
 
     if prefix.starts_with("remove ") {
@@ -118,20 +95,7 @@ pub fn complete_world(source: &str, position: Position) -> Vec<CompletionItem> {
             "world ${1:arena_demo} {\n    spawn_origin: (0.0, 1.5, 0.0)\n    entity player_0 {\n        arc: (0.0, 0.9, 0.0; 3.6; 0.0; 38.0)\n    }\n}",
             "Declare a programmable .world scenario container.",
         )],
-        WorldBlockKind::Entity => vec![
-            snippet_item(
-                "pos",
-                "(x, y, z)",
-                "pos: (${1:0.0}, ${2:0.9}, ${3:0.0})",
-                "Static world-space f64 position for an entity.",
-            ),
-            snippet_item(
-                "arc",
-                "(c; r; deg; deg/s)",
-                "arc: (${1:0.0}, ${2:0.9}, ${3:0.0}; ${4:3.6}; ${5:0.0}; ${6:38.0})",
-                "Circular orbiting f64 entity path.\n\nSyntax:\n  arc: (cx, cy, cz; radius; start_deg; deg_per_sec)",
-            ),
-        ],
+        WorldBlockKind::Entity => catalog_completion_items(LanguageKind::World, "entity_path", ""),
         WorldBlockKind::At => vec![
             snippet_item(
                 "solid",
@@ -348,81 +312,12 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
 
     // 4. `trajectory:` field inside `shot`
     if prefix.starts_with("trajectory:") {
-        return vec![
-            snippet_item(
-                "linear",
-                "linear(o; v)",
-                &format!("{pad}linear(${{1:0.0}}, ${{2:0.0}}, ${{3:0.0}}; ${{4:6.0}}, ${{5:0.0}}, ${{6:0.0}})"),
-                "Constant-velocity linear trajectory.\n\nSyntax:\n  linear(ox, oy, oz; vx, vy, vz)",
-            ),
-            snippet_item(
-                "accel",
-                "accel(o; v; a)",
-                &format!("{pad}accel(${{1:0.0}}, ${{2:0.0}}, ${{3:0.0}}; ${{4:4.0}}, ${{5:2.0}}, ${{6:0.0}}; ${{7:0.0}}, ${{8:-2.0}}, ${{9:0.0}})"),
-                "Constant-acceleration parabolic trajectory.\n\nSyntax:\n  accel(ox, oy, oz; vx, vy, vz; ax, ay, az)",
-            ),
-            snippet_item(
-                "static",
-                "static(x, y, z)",
-                &format!("{pad}static(${{1:0.0}}, ${{2:0.0}}, ${{3:0.0}})"),
-                "Stationary point trajectory at fixed local coordinates.",
-            ),
-            snippet_item(
-                "arc",
-                "arc(c; r; deg; ω; vy)",
-                &format!("{pad}arc(${{1:0.0}}, ${{2:0.0}}, ${{3:0.0}}; ${{4:3.0}}; ${{5:0.0}}; ${{6:90.0}}; ${{7:0.0}})"),
-                "Closed-form circular / helical orbital arc trajectory.\n\nSyntax:\n  arc(cx, cy, cz; radius; start_deg; deg_per_sec; vy)",
-            ),
-            snippet_item(
-                "spline",
-                "spline(pts; dur)",
-                &format!("{pad}spline((${{1:0.0}}, ${{2:0.0}}, ${{3:0.0}}), (${{4:2.0}}, ${{5:1.5}}, ${{6:0.0}}), (${{7:4.0}}, ${{8:0.0}}, ${{9:0.0}}); ${{10:2.0}})"),
-                "Controlled short-horizon C1 cubic Hermite spline chain.",
-            ),
-        ];
+        return catalog_completion_items(LanguageKind::Dmk, "trajectory", pad);
     }
 
     // 5. `sdf:` field inside `shot`
     if prefix.starts_with("sdf:") {
-        return vec![
-            snippet_item("sphere", "sphere(r)", &format!("{pad}sphere(${{1:0.25}})"), "Exact sphere SDF (L = 1.0)."),
-            snippet_item(
-                "capsule",
-                "capsule(a; b; r)",
-                &format!("{pad}capsule(${{1:0.0}}, ${{2:0.0}}, ${{3:0.0}}; ${{4:12.0}}, ${{5:0.0}}, ${{6:0.0}}; ${{7:0.20}})"),
-                "Exact 3D capsule segment SDF (L = 1.0) — also renders as a continuous 3D beam or loose laser.",
-            ),
-            snippet_item(
-                "union",
-                "union(a, b)",
-                &format!("{pad}union(${{1:sphere(0.2)}}, ${{2:sphere(0.2)}})"),
-                "CSG union min(a, b) with L = max(L_a, L_b).",
-            ),
-            snippet_item(
-                "smooth_union",
-                "smooth_union(a, b, k)",
-                &format!("{pad}smooth_union(${{1:sphere(0.2)}}, ${{2:capsule(0, 0, 0; 0, 0.6, 0; 0.15)}}, ${{3:0.1}})"),
-                "Polynomial smooth-min CSG blend with L = max(L_a, L_b).",
-            ),
-            snippet_item(
-                "domain_scale",
-                "domain_scale(sdf, s)",
-                &format!("{pad}domain_scale(${{1:sphere(0.25)}}, ${{2:0.5}})"),
-                "Uncompensated domain scale with L = L_child / factor.",
-            ),
-            snippet_item(
-                "output_scale",
-                "output_scale(sdf, s)",
-                &format!("{pad}output_scale(${{1:sphere(0.25)}}, ${{2:1.5}})"),
-                "Output scale with L = L_child * factor.",
-            ),
-            snippet_item(
-                "warp",
-                "warp(sdf, bound: L)",
-                &format!("{pad}warp(${{1:sphere(0.25)}}, bound: ${{2:2.0}})"),
-                "Opaque warp requiring an explicit conservative Lipschitz bound.",
-            ),
-        ];
+        return catalog_completion_items(LanguageKind::Dmk, "sdf", pad);
     }
 
     // 6. `alt(...)` / `emit(...)` inside `repeat`
@@ -811,6 +706,23 @@ fn symbol_item(label: String, kind: CompletionItemKind, detail: &str, doc: &str)
         documentation: Some(Documentation::String(doc.to_string())),
         ..CompletionItem::default()
     }
+}
+
+fn catalog_completion_items(
+    lang: LanguageKind,
+    category: &'static str,
+    pad: &str,
+) -> Vec<CompletionItem> {
+    calls_by_category(lang, category)
+        .map(|spec| {
+            snippet_item(
+                &spec.name,
+                &spec.display_signature(),
+                &spec.completion_snippet(pad),
+                &spec.completion_documentation(),
+            )
+        })
+        .collect()
 }
 
 fn snippet_item(label: &str, detail: &str, insert_text: &str, doc: &str) -> CompletionItem {

@@ -4,6 +4,7 @@
 //! to power editor diagnostics, completions, semantic tokens, parameter hints, hover docs,
 //! and go-to-definition across both external IDEs (VS Code stdio LSP) and Kiseki Studio.
 
+pub mod catalog;
 pub mod completion;
 pub mod diagnostics;
 pub mod hints;
