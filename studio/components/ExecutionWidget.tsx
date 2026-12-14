@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import { Activity } from "nsh-icon-lucide";
-import { studioSnap } from "../store/studioStore";
+import { activeExecLines, activeUnitCount } from "../store/studioStore";
 import { iconClass, studioTokens, Surface } from "../ui";
 
 /** Compact floating widget displaying active `.dmk` / `.world` lines without overlapping text. */
@@ -41,12 +41,12 @@ export function ExecutionWidget() {
             color: studioTokens().text.primary,
           }}
         >
-          {() => t("exec.units", { count: studioSnap().activeUnits })}
+          {() => t("exec.units", { count: activeUnitCount() })}
         </Text>
       </View>
 
       {() => {
-        const lines = studioSnap().activeLines;
+        const lines = activeExecLines();
         if (lines.length === 0) {
           return (
             <Text style={{ fontSize: 10.5, color: studioTokens().text.muted }}>

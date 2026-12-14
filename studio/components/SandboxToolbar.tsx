@@ -2,8 +2,11 @@ import { Box, Crosshair, Layers, Orbit } from "nsh-icon-lucide";
 import { t } from "nsh/i18n";
 import {
   focusCameraOnEmitter,
+  renderStyle,
   setCameraPreset,
-  studioSnap,
+  showGridEnabled,
+  showTargetEnabled,
+  showTerrainEnabled,
   toggleHomingTarget,
   toggleRenderStyle,
   toggleVoxelTerrain,
@@ -38,19 +41,19 @@ export function SandboxToolbar(props: SandboxToolbarProps) {
             <IconButton
               icon={Crosshair}
               label={t("toolbar.entities")}
-              selected={studioSnap().showTarget}
+              selected={showTargetEnabled()}
               onPress={toggleHomingTarget}
             />
             <IconButton
               icon={Box}
               label={t("toolbar.voxelWall")}
-              selected={studioSnap().showTerrain}
+              selected={showTerrainEnabled()}
               onPress={toggleVoxelTerrain}
             />
             <IconButton
               icon={Layers}
               label={t("toolbar.grid")}
-              selected={studioSnap().showGrid}
+              selected={showGridEnabled()}
               onPress={toggleWorldGrid}
             />
           </>
@@ -59,19 +62,19 @@ export function SandboxToolbar(props: SandboxToolbarProps) {
             <StudioButton
               icon={Crosshair}
               label={t("toolbar.entities")}
-              selected={studioSnap().showTarget}
+              selected={showTargetEnabled()}
               onPress={toggleHomingTarget}
             />
             <StudioButton
               icon={Box}
               label={t("toolbar.voxelWall")}
-              selected={studioSnap().showTerrain}
+              selected={showTerrainEnabled()}
               onPress={toggleVoxelTerrain}
             />
             <StudioButton
               icon={Layers}
               label={t("toolbar.grid")}
-              selected={studioSnap().showGrid}
+              selected={showGridEnabled()}
               onPress={toggleWorldGrid}
             />
           </>
@@ -97,13 +100,13 @@ export function SandboxToolbar(props: SandboxToolbarProps) {
       />
       <StudioButton
         label={
-          studioSnap().renderStyle === "3d"
+          renderStyle() === "3d"
             ? t("toolbar.style3d")
             : t("toolbar.style2d")
         }
         variant="chip"
         size="xs"
-        selected={studioSnap().renderStyle === "3d"}
+        selected={renderStyle() === "3d"}
         onPress={toggleRenderStyle}
       />
       <IconButton

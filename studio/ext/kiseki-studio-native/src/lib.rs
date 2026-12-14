@@ -184,7 +184,28 @@ pub(crate) struct LspCompletionItemDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct TelemetryDto {
+    revision: u64,
+    sim_time: f64,
+    duration: f64,
+    playing: bool,
+    active_units: usize,
+    wall_clamped: usize,
+    voxel_count: usize,
+    lipschitz_bound: f64,
+    entities: Vec<EntityPoseDto>,
+    active_lines: Vec<ActiveLineDto>,
+    mcp_enabled: bool,
+    mcp_running: bool,
+    mcp_port: u16,
+    mcp_addr: String,
+    mcp_error: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct StudioSnapshotDto {
+    revision: u64,
     workspace_name: String,
     project_root: String,
     mcp_enabled: bool,
@@ -279,6 +300,7 @@ impl KisekiStudio {
 
         let mcp = bridge::runtime_state();
         let dto = StudioSnapshotDto {
+            revision: guard.revision,
             workspace_name: guard.workspace_name(),
             project_root: guard.project_root_path(),
             mcp_enabled: mcp.enabled,
@@ -315,6 +337,49 @@ impl KisekiStudio {
             diagnostics,
             active_lines,
             replay_markers,
+        };
+        serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_owned())
+    }
+
+    /// Returns lightweight 10 Hz HUD telemetry + workspace revision serialized as JSON.
+    pub fn telemetry_json() -> String {
+        let session = shared_session();
+        let Ok(guard) = session.lock() else {
+            return "{}".to_owned();
+        };
+        let active_lines = guard
+            .active_emit_lines()
+            .into_iter()
+            .map(|a| ActiveLineDto {
+                line: a.line,
+                phase: a.phase,
+                emitter: a.emitter,
+                active_units: a.active_units,
+                dot_color: a.dot_color,
+            })
+            .collect();
+        let entities = guard
+            .evaluated_entities()
+            .into_iter()
+            .map(|(name, pose)| EntityPoseDto { name, pose })
+            .collect();
+        let mcp = bridge::runtime_state();
+        let dto = TelemetryDto {
+            revision: guard.revision,
+            sim_time: guard.sim_time,
+            duration: guard.telemetry.duration,
+            playing: guard.playing,
+            active_units: guard.telemetry.active_units,
+            wall_clamped: guard.telemetry.wall_clamped,
+            voxel_count: guard.telemetry.voxel_count,
+            lipschitz_bound: guard.telemetry.lipschitz_bound,
+            entities,
+            active_lines,
+            mcp_enabled: mcp.enabled,
+            mcp_running: mcp.running,
+            mcp_port: mcp.port,
+            mcp_addr: mcp.addr,
+            mcp_error: mcp.error.unwrap_or_default(),
         };
         serde_json::to_string(&dto).unwrap_or_else(|_| "{}".to_owned())
     }

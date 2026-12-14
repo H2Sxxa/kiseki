@@ -8,11 +8,15 @@ import {
   StepForward,
 } from "nsh-icon-lucide";
 import {
+  isPlaying,
   jumpToTime,
+  playbackSpeed,
+  replayMarkers,
   scrubToTime,
   setPlaybackSpeed,
+  simTime,
+  spellDuration,
   stepSimTime,
-  studioSnap,
   togglePlaying,
   toggleTimelineDock,
 } from "../store/studioStore";
@@ -36,7 +40,7 @@ const SPEED_STEPS = [0.25, 0.5, 1.0, 2.0];
 export function TimelineDock(props: TimelineDockProps) {
   const isCompact = () => props.compact?.() ?? false;
   const cycleSpeed = () => {
-    const cur = studioSnap().playbackSpeed;
+    const cur = playbackSpeed();
     const idx = SPEED_STEPS.findIndex((s) => Math.abs(s - cur) < 0.05);
     const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
     setPlaybackSpeed(next);
@@ -69,8 +73,8 @@ export function TimelineDock(props: TimelineDockProps) {
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <IconButton
-            icon={studioSnap().playing ? Pause : Play}
-            label={studioSnap().playing ? t("timeline.pause") : t("timeline.play")}
+            icon={isPlaying() ? Pause : Play}
+            label={isPlaying() ? t("timeline.pause") : t("timeline.play")}
             variant="primary"
             onPress={togglePlaying}
           />
@@ -92,14 +96,14 @@ export function TimelineDock(props: TimelineDockProps) {
             }}
           >
             {() =>
-              `t = ${studioSnap().simTime.toFixed(3)}s / ${studioSnap().duration.toFixed(1)}s`
+              `t = ${simTime().toFixed(3)}s / ${spellDuration().toFixed(1)}s`
             }
           </Text>
           <StudioButton
-            label={`${studioSnap().playbackSpeed}×`}
+            label={`${playbackSpeed()}×`}
             variant="chip"
             size="xs"
-            selected={Math.abs(studioSnap().playbackSpeed - 1.0) > 0.01}
+            selected={Math.abs(playbackSpeed() - 1.0) > 0.01}
             onPress={cycleSpeed}
           />
         </View>
@@ -113,8 +117,8 @@ export function TimelineDock(props: TimelineDockProps) {
           }}
         >
           {() =>
-            studioSnap()
-              .replayMarkers.slice(isCompact() ? -1 : -3)
+            replayMarkers()
+              .slice(isCompact() ? -1 : -3)
               .map((m) => (
                 <StudioButton
                   label={`${m.kind} @ ${m.t.toFixed(1)}s`}
@@ -140,8 +144,8 @@ export function TimelineDock(props: TimelineDockProps) {
       </View>
 
       <TimeSlider
-        value={studioSnap().simTime}
-        max={studioSnap().duration}
+        value={simTime()}
+        max={spellDuration()}
         onChange={scrubToTime}
       />
     </Surface>

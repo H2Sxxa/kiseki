@@ -1,0 +1,365 @@
+import { batch, signal } from "nsh";
+import { KisekiStudio } from "kiseki-studio-native";
+import {
+  applyInitialPreferences,
+  editorAutoSave,
+  navigateTo,
+  setEditorOpen,
+} from "./preferencesStore";
+import {
+  DEFAULT_SNAPSHOT,
+  type ActiveLine,
+  type CompileDiag,
+  type EntityPose,
+  type FileSummary,
+  type RenderStyle,
+  type ReplayMarker,
+  type StudioSnapshot,
+  type StudioTelemetry,
+  type WorldBindingKind,
+} from "./types";
+
+function readSnapshot(): StudioSnapshot {
+  try {
+    const parsed = JSON.parse(
+      KisekiStudio.snapshotJson(),
+    ) as Partial<StudioSnapshot>;
+    return { ...DEFAULT_SNAPSHOT, ...parsed };
+  } catch {
+    return DEFAULT_SNAPSHOT;
+  }
+}
+
+function readTelemetry(): StudioTelemetry | null {
+  try {
+    const parsed = JSON.parse(
+      KisekiStudio.telemetryJson(),
+    ) as Partial<StudioTelemetry>;
+    if (typeof parsed.revision !== "number") return null;
+    return parsed as StudioTelemetry;
+  } catch {
+    return null;
+  }
+}
+
+const _initial = readSnapshot();
+let _lastRevision = _initial.revision;
+let _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let _tickerStarted = false;
+
+// Full snapshot mirror (only refreshed on workspace/config changes or explicit refresh)
+const _snap = signal<StudioSnapshot>(_initial);
+
+// Low-frequency workspace & settings signals
+const _workspaceName = signal<string>(_initial.workspaceName);
+const _worldName = signal<string>(_initial.worldName);
+const _files = signal<FileSummary[]>(_initial.files);
+const _activeFile = signal<number>(_initial.activeFile);
+const _activeDmk = signal<number>(_initial.activeDmk);
+const _activeWorld = signal<number>(_initial.activeWorld);
+const _activeShader = signal<number>(_initial.activeShader);
+const _worldBinding = signal<WorldBindingKind>(_initial.worldBinding);
+const _source = signal<string>(_initial.source);
+const _diagnostics = signal<CompileDiag[]>(_initial.diagnostics);
+const _replayMarkers = signal<ReplayMarker[]>(_initial.replayMarkers);
+const _kirVersion = signal<string>(_initial.kirVersion);
+const _replayEvents = signal<number>(_initial.replayEvents);
+const _renderStyle = signal<RenderStyle>(_initial.renderStyle);
+const _autoOrbit = signal<boolean>(_initial.autoOrbit);
+const _showGrid = signal<boolean>(_initial.showGrid);
+const _showTarget = signal<boolean>(_initial.showTarget);
+const _showTerrain = signal<boolean>(_initial.showTerrain);
+const _playbackSpeed = signal<number>(_initial.playbackSpeed);
+const _saveNotice = signal("");
+
+// High-frequency 10 Hz HUD telemetry signals
+const _simTime = signal<number>(_initial.simTime);
+const _duration = signal<number>(_initial.duration);
+const _playing = signal<boolean>(_initial.playing);
+const _activeUnits = signal<number>(_initial.activeUnits);
+const _wallClamped = signal<number>(_initial.wallClamped);
+const _voxelCount = signal<number>(_initial.voxelCount);
+const _lipschitzBound = signal<number>(_initial.lipschitzBound);
+const _entities = signal<EntityPose[]>(_initial.entities);
+const _activeLines = signal<ActiveLine[]>(_initial.activeLines);
+const _frameTick = signal(0);
+
+// MCP bridge signals
+const _mcpEnabled = signal<boolean>(_initial.mcpEnabled);
+const _mcpRunning = signal<boolean>(_initial.mcpRunning);
+const _mcpPort = signal<number>(_initial.mcpPort);
+const _mcpAddr = signal<string>(_initial.mcpAddr);
+const _mcpError = signal<string>(_initial.mcpError);
+
+function syncActiveLines(nextLines: ActiveLine[]) {
+  const prev = _activeLines();
+  const changed =
+    prev.length !== nextLines.length ||
+    prev.some(
+      (a, i) =>
+        a.line !== nextLines[i].line ||
+        a.dotColor !== nextLines[i].dotColor ||
+        a.activeUnits !== nextLines[i].activeUnits,
+    );
+  if (changed) _activeLines.set(nextLines);
+}
+
+function syncMcpFields(next: {
+  mcpEnabled: boolean;
+  mcpRunning: boolean;
+  mcpPort: number;
+  mcpAddr: string;
+  mcpError: string;
+}) {
+  if (_mcpEnabled() !== next.mcpEnabled) _mcpEnabled.set(next.mcpEnabled);
+  if (_mcpRunning() !== next.mcpRunning) _mcpRunning.set(next.mcpRunning);
+  if (_mcpPort() !== next.mcpPort) _mcpPort.set(next.mcpPort);
+  if (_mcpAddr() !== next.mcpAddr) _mcpAddr.set(next.mcpAddr);
+  if (_mcpError() !== next.mcpError) _mcpError.set(next.mcpError);
+}
+
+function syncTelemetryFields(t: StudioTelemetry) {
+  if (_simTime() !== t.simTime) _simTime.set(t.simTime);
+  if (_duration() !== t.duration) _duration.set(t.duration);
+  if (_playing() !== t.playing) _playing.set(t.playing);
+  if (_activeUnits() !== t.activeUnits) _activeUnits.set(t.activeUnits);
+  if (_wallClamped() !== t.wallClamped) _wallClamped.set(t.wallClamped);
+  if (_voxelCount() !== t.voxelCount) _voxelCount.set(t.voxelCount);
+  if (_lipschitzBound() !== t.lipschitzBound) _lipschitzBound.set(t.lipschitzBound);
+  _entities.set(t.entities);
+  syncActiveLines(t.activeLines);
+  syncMcpFields(t);
+}
+
+/** Pulls the full native snapshot and updates only changed fine-grained signals inside one `batch()`. */
+export function refreshStudioState() {
+  const next = readSnapshot();
+  _lastRevision = next.revision;
+  batch(() => {
+    _frameTick.set(_frameTick() + 1);
+    _snap.set(next);
+
+    // Update `_source` BEFORE `_activeFile` inside one reactive batch so `<Editor>`
+    // receives the new buffer text and its matching decorations in a single pass.
+    if (_source() !== next.source) _source.set(next.source);
+    if (_workspaceName() !== next.workspaceName) _workspaceName.set(next.workspaceName);
+    if (_worldName() !== next.worldName) _worldName.set(next.worldName);
+
+    const prevFiles = _files();
+    const filesChanged =
+      prevFiles.length !== next.files.length ||
+      prevFiles.some(
+        (f, i) =>
+          f.name !== next.files[i].name ||
+          f.relPath !== next.files[i].relPath ||
+          f.kind !== next.files[i].kind ||
+          f.dirty !== next.files[i].dirty ||
+          f.lines !== next.files[i].lines,
+      );
+    if (filesChanged) _files.set(next.files);
+
+    if (_activeFile() !== next.activeFile) _activeFile.set(next.activeFile);
+    if (_activeDmk() !== next.activeDmk) _activeDmk.set(next.activeDmk);
+    if (_activeWorld() !== next.activeWorld) _activeWorld.set(next.activeWorld);
+    if (_activeShader() !== next.activeShader) _activeShader.set(next.activeShader);
+    if (_worldBinding() !== next.worldBinding) _worldBinding.set(next.worldBinding);
+    if (_kirVersion() !== next.kirVersion) _kirVersion.set(next.kirVersion);
+    if (_replayEvents() !== next.replayEvents) _replayEvents.set(next.replayEvents);
+    if (_renderStyle() !== next.renderStyle) _renderStyle.set(next.renderStyle);
+    if (_autoOrbit() !== next.autoOrbit) _autoOrbit.set(next.autoOrbit);
+    if (_showGrid() !== next.showGrid) _showGrid.set(next.showGrid);
+    if (_showTarget() !== next.showTarget) _showTarget.set(next.showTarget);
+    if (_showTerrain() !== next.showTerrain) _showTerrain.set(next.showTerrain);
+    if (_playbackSpeed() !== next.playbackSpeed) _playbackSpeed.set(next.playbackSpeed);
+
+    const prevDiags = _diagnostics();
+    const diagsChanged =
+      prevDiags.length !== next.diagnostics.length ||
+      prevDiags.some(
+        (d, i) =>
+          d.line !== next.diagnostics[i].line ||
+          d.message !== next.diagnostics[i].message,
+      );
+    if (diagsChanged) _diagnostics.set(next.diagnostics);
+
+    const prevMarkers = _replayMarkers();
+    const markersChanged =
+      prevMarkers.length !== next.replayMarkers.length ||
+      prevMarkers.some(
+        (m, i) =>
+          m.t !== next.replayMarkers[i].t || m.kind !== next.replayMarkers[i].kind,
+      );
+    if (markersChanged) _replayMarkers.set(next.replayMarkers);
+
+    syncTelemetryFields(next);
+  });
+}
+
+/** Bumps the frame tick signal without triggering a full snapshot parse (used by camera drag/zoom). */
+export function bumpFrameTick() {
+  _frameTick.set(_frameTick() + 1);
+}
+
+/** Starts the lightweight 10 Hz HUD telemetry poller (`GpuView` renders natively at 60/120+ FPS). */
+export function startStudioTicker() {
+  if (_tickerStarted) return;
+  _tickerStarted = true;
+  applyInitialPreferences();
+  setInterval(() => {
+    KisekiStudio.tick(0.1);
+    const telemetry = readTelemetry();
+    if (!telemetry) return;
+    if (telemetry.revision !== _lastRevision) {
+      refreshStudioState();
+      return;
+    }
+    batch(() => {
+      _frameTick.set(_frameTick() + 1);
+      syncTelemetryFields(telemetry);
+    });
+  }, 100);
+}
+
+function flashNotice(message: string, ms = 1800) {
+  _saveNotice.set(message);
+  setTimeout(() => _saveNotice.set(""), ms);
+}
+
+// Tracked read-only accessors
+export const studioSnap = () => _snap();
+export const workspaceName = () => _workspaceName();
+export const activeWorldName = () => _worldName();
+export const workspaceFiles = () => _files();
+export const activeFileIndex = () => _activeFile();
+export const activeDmkIndex = () => _activeDmk();
+export const activeWorldIndex = () => _activeWorld();
+export const activeShaderIndex = () => _activeShader();
+export const worldBindingSource = () => _worldBinding();
+export const activeDmkSource = () => _source();
+export const activeDiagnostics = () => _diagnostics();
+export const replayMarkers = () => _replayMarkers();
+export const kirVersion = () => _kirVersion();
+export const replayEventCount = () => _replayEvents();
+export const renderStyle = () => _renderStyle();
+export const autoOrbitEnabled = () => _autoOrbit();
+export const showGridEnabled = () => _showGrid();
+export const showTargetEnabled = () => _showTarget();
+export const showTerrainEnabled = () => _showTerrain();
+export const playbackSpeed = () => _playbackSpeed();
+export const saveNoticeText = () => _saveNotice();
+
+export const simTime = () => _simTime();
+export const spellDuration = () => _duration();
+export const isPlaying = () => _playing();
+export const activeUnitCount = () => _activeUnits();
+export const wallClampedCount = () => _wallClamped();
+export const voxelCount = () => _voxelCount();
+export const lipschitzBound = () => _lipschitzBound();
+export const worldEntities = () => _entities();
+export const activeExecLines = () => _activeLines();
+export const studioFrameTick = () => _frameTick();
+
+export const mcpEnabled = () => _mcpEnabled();
+export const mcpRunning = () => _mcpRunning();
+export const mcpPort = () => _mcpPort();
+export const mcpAddr = () => _mcpAddr();
+export const mcpError = () => _mcpError();
+
+// Workspace & .dmk editing actions
+export function selectDmkFile(index: number) {
+  KisekiStudio.selectFile(index);
+  refreshStudioState();
+}
+
+export function createNewDmkFile() {
+  KisekiStudio.createNewFile();
+  refreshStudioState();
+}
+
+export function createNewWorldFile() {
+  KisekiStudio.createNewWorldFile();
+  refreshStudioState();
+}
+
+export function createNewShaderFile() {
+  KisekiStudio.createNewShaderFile();
+  refreshStudioState();
+}
+
+export function openActiveWorldFile() {
+  const idx = _activeWorld();
+  if (idx >= 0) {
+    KisekiStudio.selectFile(idx);
+    setEditorOpen(true);
+    navigateTo("studio");
+    refreshStudioState();
+  } else {
+    createNewWorldFile();
+    setEditorOpen(true);
+    navigateTo("studio");
+  }
+}
+
+export function setWorldOverride(worldIndex: number) {
+  KisekiStudio.setWorldOverride(worldIndex);
+  refreshStudioState();
+}
+
+export function clearWorldOverride() {
+  KisekiStudio.setWorldOverride(-2);
+  refreshStudioState();
+}
+
+export function setShaderOverride(shaderIndex: number) {
+  KisekiStudio.setShaderOverride(shaderIndex);
+  refreshStudioState();
+}
+
+export function saveWorkspaceFile(index: number) {
+  const err = KisekiStudio.saveFile(index);
+  flashNotice(err ? `Err: ${err}` : "Saved");
+  refreshStudioState();
+}
+
+export function renameWorkspaceFile(index: number, newName: string): string {
+  const err = KisekiStudio.renameFile(index, newName);
+  if (err) flashNotice(`Err: ${err}`, 2200);
+  refreshStudioState();
+  return err;
+}
+
+export function duplicateWorkspaceFile(index: number) {
+  const err = KisekiStudio.duplicateFile(index);
+  if (err) flashNotice(`Err: ${err}`, 2200);
+  refreshStudioState();
+}
+
+export function deleteWorkspaceFile(index: number) {
+  const err = KisekiStudio.deleteFile(index);
+  if (err) flashNotice(`Err: ${err}`, 2200);
+  refreshStudioState();
+}
+
+export function refreshWorkspaceFiles() {
+  KisekiStudio.refreshWorkspace();
+  refreshStudioState();
+}
+
+export function updateDmkSource(source: string) {
+  KisekiStudio.updateSource(source);
+  refreshStudioState();
+  if (editorAutoSave()) {
+    if (_autoSaveTimer !== null) clearTimeout(_autoSaveTimer);
+    _autoSaveTimer = setTimeout(() => {
+      _autoSaveTimer = null;
+      const err = KisekiStudio.saveActiveFile();
+      if (!err) refreshStudioState();
+    }, 800);
+  }
+}
+
+export function saveActiveDmkFile() {
+  const err = KisekiStudio.saveActiveFile();
+  flashNotice(err ? `Err: ${err}` : "Saved");
+  refreshStudioState();
+}

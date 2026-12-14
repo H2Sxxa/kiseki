@@ -24,9 +24,9 @@ import {
   getLspHoverDoc,
   getLspParamHints,
   getLspSemanticTokens,
+  kirVersion,
   saveNoticeText,
   selectDmkFile,
-  studioSnap,
   updateDmkSource,
   worldBindingSource,
   workspaceFiles,
@@ -295,7 +295,7 @@ export function DmkWorkspacePanel() {
             const diags = activeDiagnostics();
             return diags.length > 0
               ? t("editor.errorCount", { count: diags.length })
-              : t("editor.ok", { version: studioSnap().kirVersion });
+              : t("editor.ok", { version: kirVersion() });
           }}
         </Text>
       </View>

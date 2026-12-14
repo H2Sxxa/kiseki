@@ -2,12 +2,14 @@ import { locale, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Monitor, Moon, Sun } from "nsh-icon-lucide";
 import {
+  autoOrbitEnabled,
+  renderStyle,
   setAutoOrbit,
   setLocalePreference,
   setRenderStyle,
   setShowGrid,
   setThemePreference,
-  studioSnap,
+  showGridEnabled,
   themePreference,
 } from "../../store/studioStore";
 import { StudioButton, StudioSwitch, Surface } from "../../ui";
@@ -96,14 +98,14 @@ export function GeneralSettingsSection() {
               label={t("settings.viewport.style3d")}
               variant="chip"
               size="sm"
-              selected={studioSnap().renderStyle === "3d"}
+              selected={renderStyle() === "3d"}
               onPress={() => setRenderStyle("3d")}
             />
             <StudioButton
               label={t("settings.viewport.style2d")}
               variant="chip"
               size="sm"
-              selected={studioSnap().renderStyle === "2d"}
+              selected={renderStyle() === "2d"}
               onPress={() => setRenderStyle("2d")}
             />
           </SettingsRow>
@@ -113,7 +115,7 @@ export function GeneralSettingsSection() {
           <StudioSwitch
             label={t("settings.viewport.autoOrbit")}
             description={t("settings.viewport.autoOrbitDesc")}
-            checked={studioSnap().autoOrbit}
+            checked={autoOrbitEnabled()}
             onChange={setAutoOrbit}
           />
 
@@ -122,7 +124,7 @@ export function GeneralSettingsSection() {
           <StudioSwitch
             label={t("settings.viewport.grid")}
             description={t("settings.viewport.gridDesc")}
-            checked={studioSnap().showGrid}
+            checked={showGridEnabled()}
             onChange={setShowGrid}
           />
         </Surface>

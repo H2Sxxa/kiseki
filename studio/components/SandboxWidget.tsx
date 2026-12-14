@@ -4,9 +4,14 @@ import { Icon } from "nsh-icon";
 import { Globe } from "nsh-icon-lucide";
 import {
   activeWorldIndex,
+  activeWorldName,
+  lipschitzBound,
   openActiveWorldFile,
-  studioSnap,
+  replayEventCount,
+  voxelCount,
+  wallClampedCount,
   worldBindingSource,
+  worldEntities,
 } from "../store/studioStore";
 import { iconClass, StudioButton, studioTokens, Surface } from "../ui";
 
@@ -49,7 +54,7 @@ export function SandboxWidget() {
             }}
           >
             {() => {
-              const name = studioSnap().worldName;
+              const name = activeWorldName();
               const tag = t(`world.binding.${worldBindingSource()}`);
               return name ? `${name} · ${tag}` : t("world.empty");
             }}
@@ -70,7 +75,7 @@ export function SandboxWidget() {
       {/* Compact single-container key-value telemetry */}
       <View style={{ gap: 3 }}>
         {() => {
-          const entities = studioSnap().entities;
+          const entities = worldEntities();
           if (entities.length === 0) return null;
           return entities.slice(0, 2).map((e) => (
             <View
@@ -114,10 +119,10 @@ export function SandboxWidget() {
           }}
         >
           <Text style={{ fontSize: 10.5, color: studioTokens().text.secondary }}>
-            {() => t("sandbox.voxels", { count: studioSnap().voxelCount })}
+            {() => t("sandbox.voxels", { count: voxelCount() })}
           </Text>
           <Text style={{ fontSize: 10.5, color: studioTokens().accent.primary }}>
-            {() => t("sandbox.tWall", { count: studioSnap().wallClamped })}
+            {() => t("sandbox.tWall", { count: wallClampedCount() })}
           </Text>
         </View>
 
@@ -134,7 +139,7 @@ export function SandboxWidget() {
           </Text>
           <Text style={{ fontSize: 10.5, color: studioTokens().text.primary }}>
             {() =>
-              `${studioSnap().lipschitzBound.toFixed(2)} · ${t("sandbox.events", { count: studioSnap().replayEvents })}`
+              `${lipschitzBound().toFixed(2)} · ${t("sandbox.events", { count: replayEventCount() })}`
             }
           </Text>
         </View>

@@ -2,7 +2,12 @@ import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import { SlidersHorizontal } from "nsh-icon-lucide";
-import { studioSnap } from "../../store/studioStore";
+import {
+  kirVersion,
+  lipschitzBound,
+  replayEventCount,
+  workspaceFiles,
+} from "../../store/studioStore";
 import { iconClass, studioTokens, Surface } from "../../ui";
 import { SettingsSectionHeader } from "./SettingsPrimitives";
 
@@ -47,8 +52,8 @@ export function KernelSettingsSection() {
         >
           {() =>
             t("settings.kernel.meta1", {
-              version: studioSnap().kirVersion,
-              files: studioSnap().files.length,
+              version: kirVersion(),
+              files: workspaceFiles().length,
             })
           }
         </Text>
@@ -60,8 +65,8 @@ export function KernelSettingsSection() {
         >
           {() =>
             t("settings.kernel.meta2", {
-              lipschitz: studioSnap().lipschitzBound.toFixed(2),
-              events: studioSnap().replayEvents,
+              lipschitz: lipschitzBound().toFixed(2),
+              events: replayEventCount(),
             })
           }
         </Text>
