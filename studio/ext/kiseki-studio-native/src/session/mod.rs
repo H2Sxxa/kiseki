@@ -7,7 +7,7 @@ mod workspace;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use nsh_core::time::Instant;
 
 use kiseki_core::{
     AdvancementConfig, AnalyticSolid, CompositeEnvironmentSnapshot, EnvironmentField, ReplayLog,
