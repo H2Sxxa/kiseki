@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use kiseki_dsl::{DslError, compile_dmk_to_program};
 use kiseki_world::parse_world_script_diagnostics;
-use tower_lsp::lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
+use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 
 use crate::navigation::find_shot_line;
 

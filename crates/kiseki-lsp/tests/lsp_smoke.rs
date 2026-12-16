@@ -1,7 +1,7 @@
 //! Smoke tests for `kiseki-lsp` diagnostics, completions, hover, and go-to-definition.
 
 use kiseki_lsp::{complete_dmk, diagnose_dmk, goto_definition_dmk, hover_dmk};
-use tower_lsp::lsp_types::{HoverContents, Position, Url};
+use lsp_types::{HoverContents, Position, Url};
 
 const SAMPLE_VALID_DMK: &str = r#"shot crimson_orb {
     trajectory: linear(0, 0, 0; 6.0, 0.0, 0.0)

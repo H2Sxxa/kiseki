@@ -15,7 +15,7 @@ kiseki-lsp = { path = "../../../crates/kiseki-lsp" }
 kiseki-mcp = { path = "../../../crates/kiseki-mcp" }
 kiseki-render = { path = "../../../crates/kiseki-render" }
 kiseki-world = { path = "../../../crates/kiseki-world" }
-tower-lsp = "0.20"
+lsp-types = "0.94"
 nsh-core = "0.9.0"
 nsh-gpu = "0.9.0"
 serde = { version = "1", features = ["derive"] }

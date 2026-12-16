@@ -1,6 +1,6 @@
 //! Context-aware LSP completion items for `.dmk` spell cards and `.world` scenario scripts.
 
-use tower_lsp::lsp_types::{
+use lsp_types::{
     CompletionItem, CompletionItemKind, Documentation, InsertTextFormat, Position,
 };
 

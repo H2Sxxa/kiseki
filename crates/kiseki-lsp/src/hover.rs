@@ -2,7 +2,7 @@
 
 use kiseki_dsl::ast::TrajectoryExpr;
 use kiseki_dsl::{lower_and_validate_sdf, parse_dmk};
-use tower_lsp::lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
+use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
 use crate::catalog::find_call;
 use crate::navigation::{

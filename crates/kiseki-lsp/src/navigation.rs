@@ -2,7 +2,7 @@
 
 use kiseki_dsl::ast::{DmkModule, EmitterDecl, ShotDecl};
 use kiseki_dsl::parse_dmk;
-use tower_lsp::lsp_types::{Location, Position, Range, Url};
+use lsp_types::{Location, Position, Range, Url};
 
 /// Enclosing `.dmk` block kind at a given line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -270,13 +270,13 @@ pub fn list_workspace_assets(workspace_root: Option<&str>) -> Result<WorkspaceAs
 }
 
 fn convert_lsp_diagnostics(
-    items: Vec<tower_lsp::lsp_types::Diagnostic>,
+    items: Vec<lsp_types::Diagnostic>,
 ) -> Vec<ValidationDiagnostic> {
     items
         .into_iter()
         .map(|d| {
             let severity = match d.severity {
-                Some(tower_lsp::lsp_types::DiagnosticSeverity::WARNING) => "warning",
+                Some(lsp_types::DiagnosticSeverity::WARNING) => "warning",
                 _ => "error",
             };
             ValidationDiagnostic {

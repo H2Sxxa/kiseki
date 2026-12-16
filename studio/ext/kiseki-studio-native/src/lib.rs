@@ -25,7 +25,7 @@ use kiseki_lsp::{
 use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;
 use serde::Serialize;
-use tower_lsp::lsp_types::{CompletionItemKind, Documentation, Position};
+use lsp_types::{CompletionItemKind, Documentation, Position};
 
 use crate::config::{McpConfig, StudioConfig, UiConfigPatch, ViewportConfig};
 use crate::session::{SharedSession, StudioSession};

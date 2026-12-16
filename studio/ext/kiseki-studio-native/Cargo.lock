@@ -989,6 +989,7 @@ dependencies = [
  "kiseki-dsl",
  "kiseki-ir",
  "kiseki-world",
+ "lsp-types",
  "serde",
  "serde_json",
  "tokio",
@@ -1004,10 +1005,10 @@ dependencies = [
  "kiseki-ir",
  "kiseki-lsp",
  "kiseki-world",
+ "lsp-types",
  "serde",
  "serde_json",
  "thiserror",
- "tower-lsp",
 ]
 
 [[package]]
@@ -1031,12 +1032,12 @@ dependencies = [
  "kiseki-mcp",
  "kiseki-render",
  "kiseki-world",
+ "lsp-types",
  "nsh-core",
  "nsh-gpu",
  "serde",
  "serde_json",
  "toml",
- "tower-lsp",
 ]
 
 [[package]]
