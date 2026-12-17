@@ -1,4 +1,4 @@
-import { createMotion, effect, platform, Scroll, signal, Text, View } from "nsh";
+import { createMotion, platform, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
@@ -37,17 +37,13 @@ export function SettingsPage() {
     spring: M3_SPRING.defaultSpatial,
   });
 
-  let initialized = false;
-  effect(() => {
-    section();
-    if (!initialized) {
-      initialized = true;
-      return;
-    }
+  function selectSection(next: SettingsSection) {
+    if (section() === next) return;
+    section.set(next);
     contentMotion.play(M3_MOTION.sectionEnter, {
       spring: M3_SPRING.defaultSpatial,
     });
-  });
+  }
 
   const sectionItems: {
     id: SettingsSection;
@@ -109,7 +105,7 @@ export function SettingsPage() {
 
         {sectionItems.map((item) => (
           <View
-            onPress={() => section.set(item.id)}
+            onPress={() => selectSection(item.id)}
             class="active:scale-95"
             style={{
               height: 34,

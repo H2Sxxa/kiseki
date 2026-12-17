@@ -81,7 +81,7 @@ export function CodeEditor(props: CodeEditorProps) {
     findOpen.set(true);
   });
 
-  keymap.bind("mod+h", () => {
+  keymap.bind("ctrl+h", () => {
     dismissHover();
     findOpen.set(true);
     replaceOpen.set(true);

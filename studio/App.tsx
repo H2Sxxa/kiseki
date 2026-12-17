@@ -8,8 +8,6 @@ import { activeRoute, startStudioTicker } from "./store/studioStore";
 import { StudioContextMenuHost, studioTokens } from "./ui";
 
 function App() {
-  startStudioTicker();
-
   return (
     <View
       style={{
@@ -35,6 +33,7 @@ function App() {
   );
 }
 
+startStudioTicker();
 mount(() => (
   <Window id="main" title="Kiseki Studio">
     {App}

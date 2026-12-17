@@ -36,7 +36,6 @@ const KisekiGpuViewport = gpuView("kiseki/viewport", {
 const MIN_FILE_TREE_PX = 156;
 const MIN_EDITOR_PX = 240;
 const MIN_PLAYER_PX = 320;
-const SNAP_EPSILON_PX = 4;
 
 /** Encapsulated 3D Danmaku Player pane with responsive overlay HUD layout. */
 function PlayerStagePane() {
@@ -227,7 +226,6 @@ export function StudioPage() {
           fixed: () => hasRightOfFileTree() && !isCompactWindow(),
           visible: isFileTreeOpen,
           canCollapse: () => visibleCount() > 1,
-          collapseThreshold: MIN_FILE_TREE_PX + SNAP_EPSILON_PX,
           onResize: (size) => {
             if (hasRightOfFileTree()) setFileTreeWidth(size);
           },
@@ -243,7 +241,6 @@ export function StudioPage() {
           fixed: () => false,
           visible: isEditorOpen,
           canCollapse: () => visibleCount() > 1,
-          collapseThreshold: MIN_EDITOR_PX + SNAP_EPSILON_PX,
           onResize: (size) => {
             if (isPlayerOpen()) setEditorPanelWidth(size);
           },
@@ -256,7 +253,6 @@ export function StudioPage() {
           maxSize: null,
           visible: isPlayerOpen,
           canCollapse: () => visibleCount() > 1,
-          collapseThreshold: MIN_PLAYER_PX + SNAP_EPSILON_PX,
           onCollapse: () => setPlayerOpen(false),
           content: () => <PlayerStagePane />,
         },
