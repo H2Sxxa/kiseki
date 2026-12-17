@@ -38,10 +38,19 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      - name: Select the runner's NDK LLVM toolchain for WebAssembly
+        run: |
+          bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$bin/clang" --print-targets | grep wasm32
+          "$bin/llvm-ar" --version
+          echo "CC_wasm32_unknown_unknown=$bin/clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=$bin/llvm-ar" >> "$GITHUB_ENV"
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: studio/ext/kiseki-studio-native
           cache-directories: studio/target
+          cache-on-failure: true
 
       - name: Install matching wasm-bindgen CLI
         working-directory: studio
@@ -52,9 +61,6 @@ jobs:
 
       - name: Check and package Studio
         working-directory: studio
-        env:
-          CC_wasm32_unknown_unknown: clang
-          AR_wasm32_unknown_unknown: llvm-ar
         run: |
           nsh check
           nsh package --target web --out .nsh/out/web
