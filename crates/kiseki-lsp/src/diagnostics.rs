@@ -12,53 +12,65 @@ use crate::navigation::find_shot_line;
 /// (including compile-time Lipschitz bound validation) with fault-tolerant line recovery so
 /// subsequent errors in the same file are also reported accurately.
 pub fn diagnose_dmk(source: &str) -> Vec<Diagnostic> {
+    match compile_dmk_to_program(source) {
+        Ok(_) => Vec::new(),
+        Err(err) => recover_dmk_diagnostics(source, err),
+    }
+}
+
+/// Maps an existing compiler error without recompiling the editor buffer.
+pub fn dmk_diagnostic(source: &str, err: &DslError) -> Diagnostic {
+    let line = error_line_zero_based(err, source);
+    let width = source
+        .lines()
+        .nth(line as usize)
+        .map_or(1, |s| s.len() as u32)
+        .max(1);
+    let message = match err.hint() {
+        Some(hint) => format!("{err} ({hint})"),
+        None => err.to_string(),
+    };
+    Diagnostic {
+        range: Range::new(Position::new(line, 0), Position::new(line, width)),
+        severity: Some(DiagnosticSeverity::ERROR),
+        source: Some("kiseki-dsl".to_string()),
+        message,
+        ..Diagnostic::default()
+    }
+}
+
+/// Continues recovery from the first failure after interactive typing has stopped.
+pub fn recover_dmk_diagnostics(source: &str, mut error: DslError) -> Vec<Diagnostic> {
     const MAX_ERRORS: usize = 16;
-
-    let orig_lines: Vec<&str> = source.lines().collect();
-    let mut working_lines: Vec<String> = orig_lines.iter().map(|l| (*l).to_owned()).collect();
-    let mut seen_lines = HashSet::<u32>::new();
-    let mut diags = Vec::new();
-
-    for _ in 0..MAX_ERRORS {
-        let candidate = working_lines.join("\n");
+    let mut lines: Vec<_> = source.lines().collect();
+    let mut seen_lines = HashSet::new();
+    let mut diagnostics = Vec::new();
+    let mut candidate = source.to_owned();
+    loop {
+        let diagnostic = dmk_diagnostic(&candidate, &error);
+        let line = diagnostic.range.start.line;
+        if !seen_lines.insert(line) {
+            break;
+        }
+        diagnostics.push(diagnostic);
+        if diagnostics.len() == MAX_ERRORS {
+            break;
+        }
+        let Some(slot) = lines.get_mut(line as usize) else {
+            break;
+        };
+        let Some(replacement) = recovery_placeholder_for_line(slot) else {
+            break;
+        };
+        *slot = replacement;
+        candidate = lines.join("\n");
         match compile_dmk_to_program(&candidate) {
             Ok(_) => break,
-            Err(err) => {
-                let line_0 = error_line_zero_based(&err, &candidate);
-                if !seen_lines.insert(line_0) {
-                    break;
-                }
-                let line_len = orig_lines
-                    .get(line_0 as usize)
-                    .map_or(1, |l| l.len() as u32)
-                    .max(1);
-                let message = match err.hint() {
-                    Some(hint) => format!("{err} ({hint})"),
-                    None => err.to_string(),
-                };
-                diags.push(Diagnostic {
-                    range: Range::new(Position::new(line_0, 0), Position::new(line_0, line_len)),
-                    severity: Some(DiagnosticSeverity::ERROR),
-                    source: Some("kiseki-dsl".to_string()),
-                    message,
-                    ..Diagnostic::default()
-                });
-
-                if let Some(slot) = working_lines.get_mut(line_0 as usize) {
-                    if let Some(replacement) = recovery_placeholder_for_line(slot) {
-                        *slot = replacement.to_owned();
-                    } else {
-                        break;
-                    }
-                } else {
-                    break;
-                }
-            }
+            Err(next) => error = next,
         }
     }
-
-    diags.sort_by_key(|d| d.range.start.line);
-    diags
+    diagnostics.sort_by_key(|d| d.range.start.line);
+    diagnostics
 }
 
 /// Computes multi-error LSP diagnostics for a `.world` scenario document.

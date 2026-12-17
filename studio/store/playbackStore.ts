@@ -1,4 +1,4 @@
-import { reportStorageError } from "./config";
+import { reportStorageError } from "./toastStore";
 import { KisekiStudio } from "kiseki-studio-native";
 import {
   bumpFrameTick,

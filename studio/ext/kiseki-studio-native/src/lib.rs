@@ -537,10 +537,33 @@ impl KisekiStudio {
         guard.refresh_workspace().err().unwrap_or_default()
     }
 
+    /// Updates the current draft for saving and completion without compiling.
+    pub fn edit_source(source: String) {
+        if let Ok(mut guard) = shared_session().lock() {
+            guard.edit_source(source);
+        }
+    }
+
+    /// Compiles the pending editor buffer and reports the first error.
+    pub fn compile_draft() {
+        if let Ok(mut guard) = shared_session().lock() {
+            guard.compile_draft();
+        }
+    }
+
+    /// Collects additional errors after typing stops.
+    pub fn recover_diagnostics() {
+        if let Ok(mut guard) = shared_session().lock() {
+            guard.recover_diagnostics();
+        }
+    }
+
     /// Updates the active `.dmk` or `.world` source text and immediately recompiles it.
     pub fn update_source(source: String) {
         if let Ok(mut guard) = shared_session().lock() {
-            guard.update_active_source(source);
+            guard.edit_source(source);
+            guard.compile_draft();
+            guard.recover_diagnostics();
         }
     }
 

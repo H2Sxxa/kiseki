@@ -1,5 +1,5 @@
-import { storageError } from "./store/config";
-import { mount, Text, View } from "nsh";
+import { ToastHost } from "./ui/Toast";
+import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { NavRail } from "./components/NavRail";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -30,17 +30,7 @@ function App() {
         return <StudioPage />;
       }}
       <StudioContextMenuHost />
-      {() => storageError() ? (
-        <View
-          style={{
-            position: "absolute", bottom: 18, left: 60, right: 18,
-            padding: 12, borderRadius: 10, backgroundColor: studioTokens().surface.dim,
-          }}
-          onPress={() => storageError.set("")}
-        >
-          <Text style={{ color: studioTokens().status.danger }}>{storageError()}  ×</Text>
-        </View>
-      ) : null}
+      <ToastHost />
     </View>
   );
 }

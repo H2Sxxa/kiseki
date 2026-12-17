@@ -14,9 +14,9 @@ use kiseki_core::{
     AdvancementConfig, AnalyticSolid, CompositeEnvironmentSnapshot, EnvironmentField, ReplayLog,
     SimulationWorld, WallBarrier,
 };
-use kiseki_dsl::compile_dmk_to_kir;
+use kiseki_dsl::{DslError, compile_dmk_to_kir};
 use kiseki_ir::CURRENT_SCHEMA_VERSION;
-use kiseki_lsp::{diagnose_dmk, diagnose_world};
+use kiseki_lsp::diagnostics::{dmk_diagnostic, recover_dmk_diagnostics};
 use kiseki_render::{
     CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds, TerrainBarrierContext,
 };
@@ -118,6 +118,16 @@ pub struct CompileDiagnostic {
     pub message: String,
 }
 
+impl From<lsp_types::Diagnostic> for CompileDiagnostic {
+    fn from(diagnostic: lsp_types::Diagnostic) -> Self {
+        Self {
+            line: diagnostic.range.start.line,
+            column: diagnostic.range.start.character,
+            message: diagnostic.message,
+        }
+    }
+}
+
 /// Live telemetry snapshot exposed to the UI widgets.
 #[derive(Clone, Debug)]
 pub struct StudioTelemetry {
@@ -199,9 +209,16 @@ pub struct StudioSession {
     /// Monotonic revision counter bumped whenever `.kir`, `.world`, or replay state changes.
     pub revision: u64,
 
+    // The draft is immediately available to completions and saves. Only the current
+    // document can have a pending compile or a pending multi-error recovery.
+    draft_pending: bool,
+    recovery_error: Option<DslError>,
+
     // Deterministic kernel state
     kir_bytes: Option<Vec<u8>>,
+    rebuild_pending: bool,
     compiled_world: CompiledWorld,
+    compiled_world_source: Option<String>,
     world: SimulationWorld,
     replay_log: ReplayLog,
     barrier: WallBarrier,
@@ -294,8 +311,12 @@ impl StudioSession {
                 world_name: String::new(),
             },
             revision: 1,
+            draft_pending: false,
+            recovery_error: None,
             kir_bytes: None,
+            rebuild_pending: false,
             compiled_world: CompiledWorld::default(),
+            compiled_world_source: None,
             world: SimulationWorld::new(),
             replay_log: ReplayLog::new(),
             barrier: WallBarrier::new(),
@@ -313,9 +334,8 @@ impl StudioSession {
         };
 
         let dmk_src = session.files[active_dmk].content.clone();
-        session.apply_world_for_active_dmk();
-        session.apply_shader_for_active_dmk();
         session.compile_dmk_source(&dmk_src, true);
+        session.recover_diagnostics();
         session
     }
 
@@ -433,6 +453,7 @@ impl StudioSession {
         if index >= self.files.len() {
             return;
         }
+        self.finish_edit();
         self.active_file = index;
         let kind = self.files[index].kind;
         let src = self.files[index].content.clone();
@@ -440,9 +461,8 @@ impl StudioSession {
             WorkspaceFileKind::Dmk => {
                 self.active_dmk = index;
                 self.world_override = None;
-                self.apply_world_for_active_dmk();
-                self.apply_shader_for_active_dmk();
                 self.compile_dmk_source(&src, true);
+                self.recover_diagnostics();
             }
             WorkspaceFileKind::World => {
                 self.world_override = Some(Some(index));
@@ -479,7 +499,7 @@ impl StudioSession {
     }
 
     /// Resolves and applies the `.world` (or clean empty world) for the currently active `.dmk`.
-    fn apply_world_for_active_dmk(&mut self) {
+    fn resolve_active_world(&mut self) {
         if let Some(forced) = self.world_override {
             self.active_world = forced;
             self.world_binding = WorldBindingSource::ManualOverride;
@@ -506,40 +526,62 @@ impl StudioSession {
                 self.world_binding = WorldBindingSource::Empty;
             }
         }
+    }
 
+    fn apply_world_for_active_dmk(&mut self) {
+        self.resolve_active_world();
         if let Some(w_idx) = self.active_world {
             let src = self.files[w_idx].content.clone();
             let update_diags = self.active_file == w_idx;
             self.compile_world_source(&src, update_diags);
         } else {
             self.compiled_world = CompiledWorld::default();
+            self.compiled_world_source = None;
             self.telemetry.world_name.clear();
             self.rebuild_world_and_replay();
             self.revision = self.revision.wrapping_add(1);
         }
     }
 
-    /// Applies an edit from the `nsh` code editor and immediately recompiles `.dmk`, `.world`, or `.wgsl`.
-    pub fn update_active_source(&mut self, new_source: String) {
-        if self.files[self.active_file].content == new_source {
+    /// Record the new buffer without scheduling a full workspace snapshot.
+    pub fn edit_source(&mut self, source: String) {
+        let file = &mut self.files[self.active_file];
+        if file.content == source {
             return;
         }
-        let kind = self.files[self.active_file].kind;
-        self.files[self.active_file].content = new_source.clone();
-        self.files[self.active_file].dirty = true;
-        match kind {
-            WorkspaceFileKind::Dmk => {
-                if self.world_override.is_none() {
-                    self.apply_world_for_active_dmk();
-                }
-                self.apply_shader_for_active_dmk();
-                self.compile_dmk_source(&new_source, true);
-            }
-            WorkspaceFileKind::World => self.compile_world_source(&new_source, true),
+        file.content = source;
+        file.dirty = true;
+        self.draft_pending = true;
+        self.recovery_error = None;
+        self.diagnostics.clear();
+    }
+
+    pub fn compile_draft(&mut self) {
+        if !std::mem::take(&mut self.draft_pending) {
+            return;
+        }
+        let source = self.current_file().content.clone();
+        match self.current_file().kind {
+            WorkspaceFileKind::Dmk => self.compile_dmk_source(&source, true),
+            WorkspaceFileKind::World => self.compile_world_source(&source, true),
             WorkspaceFileKind::Wgsl => {
                 self.active_shader = Some(self.active_file);
-                self.compile_wgsl_source(&new_source, true);
+                self.compile_wgsl_source(&source, true);
             }
+        }
+    }
+
+    fn finish_edit(&mut self) {
+        self.compile_draft();
+        self.recovery_error = None;
+    }
+
+    pub fn recover_diagnostics(&mut self) {
+        if let Some(error) = self.recovery_error.take() {
+            self.diagnostics = recover_dmk_diagnostics(&self.current_file().content, error)
+                .into_iter()
+                .map(CompileDiagnostic::from)
+                .collect();
         }
     }
 
@@ -550,37 +592,72 @@ impl StudioSession {
 
     /// Compiles `.dmk` source into `.kir` and rebuilds the simulation with the active `.world`.
     fn compile_dmk_source(&mut self, source: &str, update_diagnostics: bool) {
+        self.recovery_error = None;
+        self.revision = self.revision.wrapping_add(1);
+        let kir_bytes = match compile_dmk_to_kir(source) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if update_diagnostics {
+                    self.diagnostics = vec![dmk_diagnostic(source, &error).into()];
+                    self.recovery_error = Some(error);
+                }
+                return;
+            }
+        };
+        if update_diagnostics {
+            self.diagnostics.clear();
+        }
+
+        // Resolve dependencies before rebuilding so the old KIR is never replayed
+        // just to apply a binding that the new program might have changed.
+        let previous = (self.active_world, self.world_binding);
+        self.resolve_active_world();
+        let world_source = self.active_world.map(|index| self.files[index].content.as_str());
+        let world_changed = self.compiled_world_source.as_deref() != world_source;
+        if world_changed {
+            let world = match world_source.map(parse_world_script_diagnostics).transpose() {
+                Ok(world) => world.unwrap_or_default(),
+                Err(errors) => {
+                    (self.active_world, self.world_binding) = previous;
+                    if update_diagnostics {
+                        self.world_errors(errors);
+                    }
+                    return;
+                }
+            };
+            self.compiled_world_source = world_source.map(str::to_owned);
+            self.telemetry.world_name = world.name.clone();
+            self.compiled_world = world;
+        }
+
+        let shader_changed = self.resolve_active_shader();
         self.emit_schedules = parse_emit_schedules(source);
         self.telemetry.duration = parse_spell_duration(source).unwrap_or(12.0).max(1.0);
-
-        match compile_dmk_to_kir(source) {
-            Ok(kir_bytes) => {
-                if update_diagnostics {
-                    self.diagnostics.clear();
-                }
-                self.telemetry.kir_version = format!(
-                    "{}.{}.{}",
-                    CURRENT_SCHEMA_VERSION.major,
-                    CURRENT_SCHEMA_VERSION.minor,
-                    CURRENT_SCHEMA_VERSION.patch
-                );
-                self.kir_bytes = Some(kir_bytes);
-                self.rebuild_world_and_replay();
-            }
-            Err(_) => {
-                if update_diagnostics {
-                    self.diagnostics = diagnose_dmk(source)
-                        .into_iter()
-                        .map(|d| CompileDiagnostic {
-                            line: d.range.start.line,
-                            column: d.range.start.character,
-                            message: d.message,
-                        })
-                        .collect();
-                }
-            }
+        self.telemetry.kir_version = format!(
+            "{}.{}.{}",
+            CURRENT_SCHEMA_VERSION.major,
+            CURRENT_SCHEMA_VERSION.minor,
+            CURRENT_SCHEMA_VERSION.patch
+        );
+        if self.rebuild_pending
+            || world_changed
+            || shader_changed
+            || self.kir_bytes.as_ref() != Some(&kir_bytes)
+        {
+            self.kir_bytes = Some(kir_bytes);
+            self.rebuild_world_and_replay();
         }
-        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn world_errors(&mut self, errors: Vec<kiseki_world::WorldError>) {
+        self.diagnostics = errors
+            .into_iter()
+            .map(|err| CompileDiagnostic {
+                line: err.line().saturating_sub(1) as u32,
+                column: 0,
+                message: err.message().to_owned(),
+            })
+            .collect();
     }
 
     /// Compiles `.world` declarative source into terrain, analytical entities, and `ReplayLog`.
@@ -592,18 +669,12 @@ impl StudioSession {
                 }
                 self.telemetry.world_name = compiled.name.clone();
                 self.compiled_world = compiled;
+                self.compiled_world_source = Some(source.to_owned());
                 self.rebuild_world_and_replay();
             }
-            Err(_) => {
+            Err(errors) => {
                 if update_diagnostics {
-                    self.diagnostics = diagnose_world(source)
-                        .into_iter()
-                        .map(|d| CompileDiagnostic {
-                            line: d.range.start.line,
-                            column: d.range.start.character,
-                            message: d.message,
-                        })
-                        .collect();
+                    self.world_errors(errors);
                 }
             }
         }
@@ -631,20 +702,22 @@ impl StudioSession {
                     ),
                 });
             }
+            self.rebuild_pending = true;
             return;
         }
         let replay = self.compiled_world.compile_replay_log(&world);
         let mut replay_env = self.compiled_world.build_environment_at(0.0);
-        if let Err(err) = replay.replay_all(&mut world, &mut replay_env)
-            && self.diagnostics.is_empty()
-        {
+        if let Err(err) = replay.replay_all(&mut world, &mut replay_env) {
             self.diagnostics.push(CompileDiagnostic {
                 line: 0,
                 column: 0,
                 message: format!("replay application failed: {err}"),
             });
+            self.rebuild_pending = true;
+            return;
         }
 
+        self.rebuild_pending = false;
         self.world = world;
         self.replay_log = replay;
         self.barrier = WallBarrier::new();

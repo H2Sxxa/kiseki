@@ -7,7 +7,7 @@ pub(super) use crate::browser::discover_workspace_files;
 use std::path::{Path, PathBuf};
 
 use kiseki_lsp::LanguageKind;
-use kiseki_world::WorldBindingSource;
+use kiseki_world::{WorldBindingSource, parse_world_script_diagnostics};
 
 use super::{DEFAULT_BILLBOARD_WGSL, DEFAULT_DMK_SOURCE, StudioSession};
 use crate::wgsl::{parse_shader_directive, validate_wgsl_source};
@@ -129,6 +129,7 @@ impl StudioSession {
 
     /// Creates a new starter `.dmk` spell card file in `{workspace}/spells/` and activates it.
     pub fn create_new_dmk_file(&mut self) {
+        self.finish_edit();
         let name = self.next_unique_name(WorkspaceFileKind::Dmk, "spell_custom");
         let stem = name.trim_end_matches(".dmk");
         let content = format!(
@@ -148,13 +149,12 @@ impl StudioSession {
         self.active_file = idx;
         self.active_dmk = idx;
         self.world_override = None;
-        self.apply_world_for_active_dmk();
-        self.apply_shader_for_active_dmk();
         self.compile_dmk_source(&content, true);
     }
 
     /// Creates a new starter `.world` scenario file in `{workspace}/worlds/` and activates it.
     pub fn create_new_world_file(&mut self) {
+        self.finish_edit();
         let name = self.next_unique_name(WorkspaceFileKind::World, "arena_custom");
         let stem = name.trim_end_matches(".world");
         let content = format!(
@@ -180,6 +180,7 @@ impl StudioSession {
 
     /// Creates a new starter `.wgsl` billboard shader file in `{workspace}/shaders/`.
     pub fn create_new_shader_file(&mut self) {
+        self.finish_edit();
         let name = self.next_unique_name(WorkspaceFileKind::Wgsl, "shader_custom");
         let content = DEFAULT_BILLBOARD_WGSL.to_owned();
         let subdir = WorkspaceFileKind::Wgsl.subdir();
@@ -364,6 +365,7 @@ impl StudioSession {
 
     /// Deletes a workspace file from memory and disk, adjusting active indices safely.
     pub fn delete_file(&mut self, index: usize) -> Result<(), String> {
+        self.finish_edit();
         let Some(target) = self.files.get(index) else {
             return Err("file index out of range".to_owned());
         };
@@ -439,12 +441,14 @@ impl StudioSession {
 
     /// Rescans `{workspace}` recursively from disk while preserving unsaved dirty buffers.
     pub fn refresh_workspace(&mut self) -> Result<(), String> {
+        self.finish_edit();
         let active_rel = self.files.get(self.active_file).map(|f| f.rel_path.clone());
         let dmk_rel = self.files.get(self.active_dmk).map(|f| f.rel_path.clone());
         let world_rel = self
             .active_world
             .and_then(|i| self.files.get(i))
             .map(|f| f.rel_path.clone());
+        let previous_shader = self.active_shader_source().to_owned();
         let shader_rel = self
             .active_shader
             .and_then(|i| self.files.get(i))
@@ -517,15 +521,32 @@ impl StudioSession {
                 .position(|f| f.rel_path.eq_ignore_ascii_case(r))
         });
 
-        self.apply_world_for_active_dmk();
-        self.apply_shader_for_active_dmk();
+        if previous_shader != self.active_shader_source() {
+            self.shader_valid = validate_wgsl_source(self.active_shader_source()).is_empty();
+            if self.shader_valid {
+                self.shader_revision = self.shader_revision.wrapping_add(1);
+            }
+            self.rebuild_pending = true;
+        }
         let src = self.files[self.active_dmk].content.clone();
         self.compile_dmk_source(&src, self.active_file == self.active_dmk);
+        match self.current_file().kind {
+            WorkspaceFileKind::Dmk => self.recover_diagnostics(),
+            WorkspaceFileKind::Wgsl => {
+                self.diagnostics = validate_wgsl_source(&self.current_file().content);
+            }
+            WorkspaceFileKind::World => {
+                self.diagnostics.clear();
+                if let Err(errors) = parse_world_script_diagnostics(&self.current_file().content) {
+                    self.world_errors(errors);
+                }
+            }
+        }
         Ok(())
     }
 
     /// Resolves `// @shader <filename>` from the active `.dmk` file (falls back to built-in WGSL).
-    pub(super) fn apply_shader_for_active_dmk(&mut self) {
+    pub(super) fn resolve_active_shader(&mut self) -> bool {
         let directive = parse_shader_directive(&self.files[self.active_dmk].content);
         let resolved = directive.and_then(|target| {
             self.files.iter().position(|f| {
@@ -536,10 +557,20 @@ impl StudioSession {
                         ))
             })
         });
-        if self.active_shader != resolved {
-            self.active_shader = resolved;
-            let src = self.active_shader_source().to_owned();
-            self.compile_wgsl_source(&src, false);
+        if self.active_shader == resolved {
+            return false;
+        }
+        self.active_shader = resolved;
+        self.shader_valid = validate_wgsl_source(self.active_shader_source()).is_empty();
+        if self.shader_valid {
+            self.shader_revision = self.shader_revision.wrapping_add(1);
+        }
+        true
+    }
+
+    fn apply_shader_for_active_dmk(&mut self) {
+        if self.resolve_active_shader() && self.shader_valid {
+            self.rebuild_world_and_replay();
         }
     }
 

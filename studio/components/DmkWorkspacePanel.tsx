@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, keymap, Text, untracked, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import type {
@@ -25,7 +25,10 @@ import {
   getLspParamHints,
   getLspSemanticTokens,
   kirVersion,
-  saveNoticeText,
+  activeFileSaved,
+  editorSyntaxVersion,
+  isCompilePending,
+  saveActiveDmkFile,
   selectDmkFile,
   updateDmkSource,
   worldBindingSource,
@@ -41,55 +44,31 @@ import {
 
 /** Focused `.dmk` / `.world` code editor panel powered directly by `kiseki-lsp` (semantic tokens, completions, multi-line diagnostics). */
 export function DmkWorkspacePanel() {
-  let cachedTokensSrc = "";
-  let cachedTokensFile = -1;
-  let cachedShowHints = true;
-  let cachedTokens: EditorDecoration[] = [];
+  keymap.bind("mod+s", saveActiveDmkFile);
 
-  const syntaxDecorations = (): EditorDecoration[] => {
-    const src = activeDmkSource();
-    const fileIdx = activeFileIndex();
-    const showHints = editorParamHints();
-    if (
-      src !== cachedTokensSrc ||
-      fileIdx !== cachedTokensFile ||
-      showHints !== cachedShowHints
-    ) {
-      cachedTokensSrc = src;
-      cachedTokensFile = fileIdx;
-      cachedShowHints = showHints;
-      const semanticDecos: EditorDecoration[] = getLspSemanticTokens().map(
-        (tok) => ({
+  const syntaxDecorations = computed(() => {
+    editorSyntaxVersion();
+    const tokens: EditorDecoration[] = getLspSemanticTokens().map((token) => ({
+      range: {
+        start: { line: token.line, column: token.startCol },
+        end: { line: token.line, column: token.endCol },
+      },
+      token: token.token,
+    }));
+    if (editorParamHints()) {
+      for (const hint of getLspParamHints()) {
+        tokens.push({
           range: {
-            start: { line: tok.line, column: tok.startCol },
-            end: { line: tok.line, column: tok.endCol },
+            start: { line: hint.line, column: hint.startCol },
+            end: { line: hint.line, column: hint.endCol },
           },
-          token: tok.token,
-        }),
-      );
-      const hintDecos: EditorDecoration[] = showHints
-        ? getLspParamHints().map((h) => ({
-            range: {
-              start: { line: h.line, column: h.startCol },
-              end: { line: h.line, column: h.endCol },
-            },
-            label: h.label,
-            labelClass: "text-[#8b95a5]",
-          }))
-        : [];
-      cachedTokens = [...semanticDecos, ...hintDecos];
+          label: hint.label,
+          labelClass: "text-[#8b95a5]",
+        });
+      }
     }
-    return cachedTokens;
-  };
-
-  const lineBounds = (source: string, line0: number): [number, number] => {
-    const lines = source.split("\n");
-    const text = lines[line0] ?? "";
-    const trimmed = text.trimStart();
-    const startCol = text.length - trimmed.length;
-    const endCol = Math.max(startCol + 1, text.length);
-    return [startCol, endCol];
-  };
+    return tokens;
+  });
 
   const decorations = (): EditorDecoration[] => {
     const execDecos: EditorDecoration[] = editorLiveExecHighlight()
@@ -139,8 +118,10 @@ export function DmkWorkspacePanel() {
     return [gutterAnchor, ...syntaxDecorations(), ...execDecos, ...errDecos];
   };
 
-  const diagnostics = (): EditorDiagnostic[] => {
-    const src = activeDmkSource();
+  const diagnostics = computed<EditorDiagnostic[]>(() => {
+    const errors = activeDiagnostics();
+    if (!errors.length) return [];
+    const lines = untracked(activeDmkSource).split("\n");
     const active = workspaceFiles()[activeFileIndex()];
     const diagSource =
       active?.kind === "world"
@@ -148,8 +129,10 @@ export function DmkWorkspacePanel() {
         : active?.kind === "wgsl"
           ? "wgpu-wgsl"
           : "kiseki-dsl";
-    return activeDiagnostics().map((d) => {
-      const [startCol, endCol] = lineBounds(src, d.line);
+    return errors.map((d): EditorDiagnostic => {
+      const text = lines[d.line] ?? "";
+      const startCol = text.length - text.trimStart().length;
+      const endCol = Math.max(startCol + 1, text.length);
       return {
         range: {
           start: { line: d.line, column: startCol },
@@ -160,7 +143,7 @@ export function DmkWorkspacePanel() {
         source: diagSource,
       };
     });
-  };
+  });
 
   return (
     <Surface
@@ -218,6 +201,12 @@ export function DmkWorkspacePanel() {
               }}
             </Text>
           </View>
+
+          {() => activeFileSaved() ? (
+            <Text style={{ fontSize: 11, color: studioTokens().accent.primary }}>
+              {t("editor.saved")}
+            </Text>
+          ) : null}
 
           {/* Paired active .world / .dmk quick-switch pill */}
           {() => {
@@ -290,8 +279,7 @@ export function DmkWorkspacePanel() {
           }}
         >
           {() => {
-            const note = saveNoticeText();
-            if (note) return note === "Saved" ? t("editor.saved") : note;
+            if (isCompilePending()) return t("editor.pending");
             const diags = activeDiagnostics();
             return diags.length > 0
               ? t("editor.errorCount", { count: diags.length })

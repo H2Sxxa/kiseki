@@ -1,12 +1,6 @@
-import { signal } from "nsh";
+import { reportStorageError } from "./toastStore";
 import { KisekiStudio } from "kiseki-studio-native";
 import type { PersistedStudioConfig, ThemePreference } from "./types";
-
-export const storageError = signal("");
-
-export function reportStorageError(message: string) {
-  if (message) storageError.set(message);
-}
 
 /** Loads unified `kiseki-studio.toml` preferences from the native host. */
 export function loadPersistedConfig(): PersistedStudioConfig {

@@ -1,5 +1,6 @@
 import { batch, Picker, platform, signal } from "nsh";
-import { reportStorageError } from "./config";
+import { t } from "nsh/i18n";
+import { dismissToast, reportStorageError, showToast } from "./toastStore";
 import { KisekiStudio } from "kiseki-studio-native";
 import {
   applyInitialPreferences,
@@ -71,7 +72,13 @@ const _showGrid = signal<boolean>(_initial.showGrid);
 const _showTarget = signal<boolean>(_initial.showTarget);
 const _showTerrain = signal<boolean>(_initial.showTerrain);
 const _playbackSpeed = signal<number>(_initial.playbackSpeed);
-const _saveNotice = signal("");
+const savedPath = signal("");
+const pendingCompile = signal(false);
+const syntaxVersion = signal(0);
+let savedTimer: ReturnType<typeof setTimeout> | undefined;
+let compileTimer: ReturnType<typeof setTimeout> | undefined;
+let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+let syntaxTimer: ReturnType<typeof setTimeout> | undefined;
 
 // High-frequency 10 Hz HUD telemetry signals
 const _simTime = signal<number>(_initial.simTime);
@@ -135,8 +142,18 @@ function syncTelemetryFields(t: StudioTelemetry) {
 /** Pulls the full native snapshot and updates only changed fine-grained signals inside one `batch()`. */
 export function refreshStudioState() {
   const next = readSnapshot();
+  const changedDocument =
+    next.activeFile !== _activeFile() ||
+    next.files[next.activeFile]?.relPath !== _files()[_activeFile()]?.relPath ||
+    next.source !== _source();
   _lastRevision = next.revision;
   batch(() => {
+    if (changedDocument) {
+      clearTimeout(compileTimer);
+      clearTimeout(recoveryTimer);
+      pendingCompile.set(false);
+      refreshSyntax();
+    }
     _frameTick.set(_frameTick() + 1);
     _snap.set(next);
 
@@ -222,9 +239,27 @@ export function startStudioTicker() {
   }, 100);
 }
 
-function flashNotice(message: string, ms = 1800) {
-  _saveNotice.set(message);
-  setTimeout(() => _saveNotice.set(""), ms);
+function refreshSyntax() {
+  clearTimeout(syntaxTimer);
+  syntaxTimer = undefined;
+  syntaxVersion.set(syntaxVersion() + 1);
+}
+
+function compileDraft() {
+  clearTimeout(compileTimer);
+  compileTimer = undefined;
+  if (!pendingCompile()) return;
+  KisekiStudio.compileDraft();
+  batch(() => {
+    pendingCompile.set(false);
+    refreshStudioState();
+  });
+  if (_diagnostics().length && _files()[_activeFile()]?.kind === "dmk") {
+    recoveryTimer = setTimeout(() => {
+      KisekiStudio.recoverDiagnostics();
+      refreshStudioState();
+    }, 320);
+  }
 }
 
 // Tracked read-only accessors
@@ -248,7 +283,9 @@ export const showGridEnabled = () => _showGrid();
 export const showTargetEnabled = () => _showTarget();
 export const showTerrainEnabled = () => _showTerrain();
 export const playbackSpeed = () => _playbackSpeed();
-export const saveNoticeText = () => _saveNotice();
+export const editorSyntaxVersion = () => syntaxVersion();
+export const isCompilePending = () => pendingCompile();
+export const activeFileSaved = () => savedPath() === _files()[_activeFile()]?.relPath;
 
 export const simTime = () => _simTime();
 export const spellDuration = () => _duration();
@@ -278,6 +315,7 @@ export async function importWorkspaceFile() {
     const err = KisekiStudio.importFile(picked.name, await picked.file.text());
     if (err) return reportStorageError(err);
     refreshStudioState();
+    showToast({ key: "import", kind: "success", message: t("toast.imported", { name: picked.name }) });
   } catch (error) {
     reportStorageError(String(error));
   }
@@ -340,19 +378,58 @@ export function setShaderOverride(shaderIndex: number) {
   refreshStudioState();
 }
 
-export function saveWorkspaceFile(index: number) {
-  cancelAutoSave(_files()[index].relPath);
+function saveFile(index: number, reason: "manual" | "auto") {
+  const file = _files()[index];
+  if (!file) return;
+  const { relPath, name } = file;
+  cancelAutoSave(relPath);
+  const key = "save:" + relPath;
+  dismissToast("saved:" + relPath);
   const err = KisekiStudio.saveFile(index);
-  if (err) reportStorageError(err);
-  else flashNotice("Saved");
+  if (err) {
+    const conflict = err.includes("another tab");
+    showToast({
+      key,
+      kind: conflict ? "warning" : "error",
+      message: t("toast.saveFailed", { name, error: err }),
+      action: conflict
+        ? { label: t("fileTree.refresh"), run: refreshWorkspaceFiles }
+        : {
+            label: t("toast.retry"),
+            run: () => {
+              const current = _files().findIndex((entry) => entry.relPath === relPath);
+              if (current >= 0) saveWorkspaceFile(current);
+            },
+          },
+    });
+    return;
+  }
+  dismissToast(key);
   refreshStudioState();
+  if (reason === "manual") {
+    showToast({ key: "saved:" + relPath, kind: "success", message: t("toast.saved", { name }) });
+  } else if (_activeFile() === index) {
+    clearTimeout(savedTimer);
+    savedPath.set(relPath);
+    savedTimer = setTimeout(() => savedPath.set(""), 2000);
+  }
+}
+
+export function saveWorkspaceFile(index: number) {
+  if (index === _activeFile()) compileDraft();
+  saveFile(index, "manual");
 }
 
 export function renameWorkspaceFile(index: number, newName: string): string {
   const previous = _files()[index].relPath;
+  if (index === _activeFile()) compileDraft();
   const err = KisekiStudio.renameFile(index, newName);
   if (err) reportStorageError(err);
   refreshStudioState();
+  if (!err) {
+    dismissToast("save:" + previous);
+    dismissToast("saved:" + previous);
+  }
   if (!err && pendingSaves.has(previous)) {
     cancelAutoSave(previous);
     scheduleAutoSave(_files()[index].relPath);
@@ -367,13 +444,20 @@ export function duplicateWorkspaceFile(index: number) {
 }
 
 export function deleteWorkspaceFile(index: number) {
+  compileDraft();
   const err = KisekiStudio.deleteFile(index);
-  if (!err) cancelAutoSave(_files()[index].relPath);
+  if (!err) {
+    const path = _files()[index].relPath;
+    cancelAutoSave(path);
+    dismissToast("save:" + path);
+    dismissToast("saved:" + path);
+  }
   if (err) reportStorageError(err);
   refreshStudioState();
 }
 
 export function refreshWorkspaceFiles() {
+  compileDraft();
   reportStorageError(KisekiStudio.refreshWorkspace());
   refreshStudioState();
 }
@@ -390,17 +474,33 @@ function scheduleAutoSave(path: string) {
     pendingSaves.delete(path);
     const index = _files().findIndex((file) => file.relPath === path && file.dirty);
     if (index < 0 || !editorAutoSave()) return;
-    const err = KisekiStudio.saveFile(index);
-    if (err) reportStorageError(err);
-    else refreshStudioState();
+    saveFile(index, "auto");
   }, 800);
   pendingSaves.set(path, timer);
 }
 
 export function updateDmkSource(source: string) {
-  KisekiStudio.updateSource(source);
-  refreshStudioState();
-  if (editorAutoSave()) scheduleAutoSave(_files()[_activeFile()].relPath);
+  if (source === _source()) return;
+  const index = _activeFile();
+  const file = _files()[index];
+  KisekiStudio.editSource(source);
+  batch(() => {
+    _source.set(source);
+    if (!file.dirty) {
+      const files = _files().slice();
+      files[index] = { ...file, dirty: true };
+      _files.set(files);
+    }
+    if (_diagnostics().length) _diagnostics.set([]);
+    pendingCompile.set(true);
+    savedPath.set("");
+  });
+  dismissToast("saved:" + file.relPath);
+  clearTimeout(recoveryTimer);
+  clearTimeout(compileTimer);
+  compileTimer = setTimeout(compileDraft, 220);
+  if (syntaxTimer === undefined) syntaxTimer = setTimeout(refreshSyntax, 60);
+  if (editorAutoSave()) scheduleAutoSave(file.relPath);
 }
 
 export function saveActiveDmkFile() {

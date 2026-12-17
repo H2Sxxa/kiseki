@@ -165,11 +165,15 @@ export function CodeEditor(props: CodeEditorProps) {
           findOpen.set(true);
         }}
         completion={Boolean(props.getCompletions)}
-        completionTriggerCharacters={[":", "(", "@", "{", ",", "=", " "]}
+        completionTriggerCharacters={[":", "(", "@", "{", ",", "="]}
         onCompletionRequest={(req) => {
           if (!props.getCompletions || !editorRef) return;
+          if (req.trigger === "typing" && req.query.length < 2) {
+            editorRef.presentCompletions(req.id, [], true);
+            return;
+          }
           const items = props.getCompletions(req);
-          editorRef.presentCompletions(req.id, items, true);
+          editorRef.presentCompletions(req.id, items, false);
         }}
         onHover={(e) => {
           const doc = props.getHover
@@ -233,15 +237,15 @@ export function CodeEditor(props: CodeEditorProps) {
           if (props.softWrap || props.diagnostics.length === 0) return null;
           const lh = lineHeight();
           const sy = scrollY();
-          const lines = props.value.split("\n");
+          const height = editorHeight();
           const charW = fontSize() * 0.58;
           const gutterW = (props.lineNumbers ?? true) ? 50 : 14;
 
           return props.diagnostics.map((d) => {
             const lineIdx = d.range.start.line;
             const top = lineIdx * lh - sy;
-            if (top < -lh || top > 2000) return null;
-            const lineLen = (lines[lineIdx] ?? "").length;
+            if (top < -lh || top > height) return null;
+            const lineLen = d.range.end.column;
             const leftPad = Math.round(gutterW + lineLen * charW + 12);
             const conciseMsg = d.message.replace(
               /^parse error (?:at|on) line \d+:\s*/i,
