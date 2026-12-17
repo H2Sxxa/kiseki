@@ -6,7 +6,12 @@
 //! - Native module [`KisekiStudio`] for `.dmk` + `.world` file management, live compilation,
 //!   deterministic `f64` timeline control, and programmable `ReplayLog` / SDF terrain inspection.
 
+#[cfg(not(target_arch = "wasm32"))]
 mod bridge;
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(target_arch = "wasm32")]
+use browser as bridge;
 mod config;
 mod mesh3d;
 mod scene_lines;
@@ -31,6 +36,16 @@ use crate::config::{McpConfig, StudioConfig, UiConfigPatch, ViewportConfig};
 use crate::session::{SharedSession, StudioSession};
 use crate::stage::KisekiStage;
 use crate::viewport::KisekiViewportRenderer;
+
+/// Snapshot of the Studio MCP loopback bridge state exposed to Studio Settings UI.
+#[derive(Clone, Debug)]
+pub struct BridgeRuntimeState {
+    pub enabled: bool,
+    pub running: bool,
+    pub port: u16,
+    pub addr: String,
+    pub error: Option<String>,
+}
 
 static STUDIO_SESSION: OnceLock<SharedSession> = OnceLock::new();
 
@@ -80,13 +95,16 @@ fn persist_studio_config(ui_patch: Option<UiConfigPatch>) -> Result<(), String> 
 /// Registers Kiseki Studio's native viewport, Direct2D stage component, and Rust simulation bridge.
 #[native_module("kiseki-studio-native")]
 fn native(registry: &mut Registry) {
-    let session = shared_session();
-    let mcp_cfg = session
-        .lock()
-        .ok()
-        .map(|g| StudioConfig::load(&StudioConfig::file_path(&PathBuf::from(g.project_root_path()))).mcp)
-        .unwrap_or_default();
-    bridge::init_from_config(session, &mcp_cfg);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let session = shared_session();
+        let mcp_cfg = session
+            .lock()
+            .ok()
+            .map(|g| StudioConfig::load(&StudioConfig::file_path(&PathBuf::from(g.project_root_path()))).mcp)
+            .unwrap_or_default();
+        bridge::init_from_config(session, &mcp_cfg);
+    }
     registry
         .register::<KisekiStage>()
         .module::<KisekiStudio>()
@@ -391,6 +409,46 @@ impl KisekiStudio {
         }
     }
 
+    /// Imports a text file without replacing an existing workspace entry.
+    pub fn import_file(name: String, content: String) -> String {
+        let shared = shared_session();
+        let Ok(mut session) = shared.lock() else {
+            return "studio session lock poisoned".to_owned();
+        };
+        session.import_file(name, content).err().unwrap_or_default()
+    }
+
+    /// Downloads the current editor buffer, including unsaved changes.
+    pub fn download_file() -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let shared = shared_session();
+            let Ok(session) = shared.lock() else {
+                return "studio session lock poisoned".to_owned();
+            };
+            let file = session.current_file();
+            browser::download(&file.name, &file.content).err().unwrap_or_default()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        "downloads require the web host".to_owned()
+    }
+
+    /// Returns any browser storage error encountered during startup.
+    pub fn startup_error() -> String {
+        #[cfg(target_arch = "wasm32")]
+        return browser::startup_error();
+        #[cfg(not(target_arch = "wasm32"))]
+        String::new()
+    }
+
+    /// Reports whether the host exposes the WebGPU API.
+    pub fn has_gpu_api() -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return browser::has_gpu_api();
+        #[cfg(not(target_arch = "wasm32"))]
+        true
+    }
+
     /// Creates a new starter `.dmk` spell card file and activates it.
     pub fn create_new_file() {
         if let Ok(mut guard) = shared_session().lock() {
@@ -471,10 +529,12 @@ impl KisekiStudio {
     }
 
     /// Rescans `{workspace}` from disk while preserving unsaved dirty buffers.
-    pub fn refresh_workspace() {
-        if let Ok(mut guard) = shared_session().lock() {
-            guard.refresh_workspace();
-        }
+    pub fn refresh_workspace() -> String {
+        let shared = shared_session();
+        let Ok(mut guard) = shared.lock() else {
+            return "studio session lock poisoned".to_owned();
+        };
+        guard.refresh_workspace().err().unwrap_or_default()
     }
 
     /// Updates the active `.dmk` or `.world` source text and immediately recompiles it.
@@ -533,27 +593,27 @@ impl KisekiStudio {
     }
 
     /// Toggles automatic gentle camera orbiting during playback.
-    pub fn set_auto_orbit(enabled: bool) {
+    pub fn set_auto_orbit(enabled: bool) -> String {
         if let Ok(mut guard) = shared_session().lock() {
             guard.auto_orbit = enabled;
         }
-        let _ = persist_studio_config(None);
+        persist_studio_config(None).err().unwrap_or_default()
     }
 
     /// Toggles the 3D analytical ground grid in the viewport.
-    pub fn set_show_grid(enabled: bool) {
+    pub fn set_show_grid(enabled: bool) -> String {
         if let Ok(mut guard) = shared_session().lock() {
             guard.show_grid = enabled;
         }
-        let _ = persist_studio_config(None);
+        persist_studio_config(None).err().unwrap_or_default()
     }
 
     /// Switches the built-in bullet rendering style between `"3d"` (instanced meshes) and `"2d"` (SDF billboards).
-    pub fn set_render_style(style: String) {
+    pub fn set_render_style(style: String) -> String {
         if let Ok(mut guard) = shared_session().lock() {
             guard.render_style = crate::session::RenderStyle::from_str_tag(&style);
         }
-        let _ = persist_studio_config(None);
+        persist_studio_config(None).err().unwrap_or_default()
     }
 
     /// Enables/disables or rebinds the Studio loopback MCP bridge (`port` in `1024..=65535`).

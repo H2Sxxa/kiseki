@@ -1,5 +1,12 @@
+import { signal } from "nsh";
 import { KisekiStudio } from "kiseki-studio-native";
 import type { PersistedStudioConfig, ThemePreference } from "./types";
+
+export const storageError = signal("");
+
+export function reportStorageError(message: string) {
+  if (message) storageError.set(message);
+}
 
 /** Loads unified `kiseki-studio.toml` preferences from the native host. */
 export function loadPersistedConfig(): PersistedStudioConfig {
@@ -18,5 +25,5 @@ export function parseThemePreference(raw: string | undefined): ThemePreference {
 
 /** Persists UI-owned configuration sections (`general`, `editor`, `widgets`) to `kiseki-studio.toml`. */
 export function savePersistedUiConfig(payload: PersistedStudioConfig): void {
-  KisekiStudio.saveUiConfigJson(JSON.stringify(payload));
+  reportStorageError(KisekiStudio.saveUiConfigJson(JSON.stringify(payload)));
 }

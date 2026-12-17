@@ -1,6 +1,9 @@
 //! Workspace file discovery, CRUD operations, and active shader binding for [`StudioSession`].
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(target_arch = "wasm32")]
+pub(super) use crate::browser::discover_workspace_files;
 use std::path::{Path, PathBuf};
 
 use kiseki_lsp::LanguageKind;
@@ -75,7 +78,55 @@ pub struct WorkspaceFileEntry {
     pub dirty: bool,
 }
 
+impl WorkspaceFileEntry {
+    pub(crate) fn from_text(root: &Path, name: String, content: String) -> Result<Self, String> {
+        if name.trim().is_empty() || name.contains(['/', '\\', '\0']) || name.contains("..") {
+            return Err("invalid file name".to_owned());
+        }
+        let extension = Path::new(&name).extension().and_then(|s| s.to_str());
+        let kind = match extension.map(str::to_ascii_lowercase).as_deref() {
+            Some("dmk") => WorkspaceFileKind::Dmk,
+            Some("world") => WorkspaceFileKind::World,
+            Some("wgsl") => WorkspaceFileKind::Wgsl,
+            _ => return Err("expected a .dmk, .world or .wgsl file".to_owned()),
+        };
+        let rel_path = format!("{}/{name}", kind.subdir());
+        Ok(Self {
+            path: Some(root.join(&rel_path)),
+            rel_path,
+            name,
+            kind,
+            content,
+            dirty: false,
+        })
+    }
+}
+
 impl StudioSession {
+    pub fn import_file(&mut self, name: String, content: String) -> Result<(), String> {
+        let entry = WorkspaceFileEntry::from_text(&self.workspace_dir, name, content)?;
+        if self.files.iter().any(|f| f.rel_path.eq_ignore_ascii_case(&entry.rel_path)) {
+            return Err(format!("file '{}' already exists", entry.name));
+        }
+        self.write_file(&entry.rel_path, &entry.content)?;
+        self.files.push(entry);
+        self.select_file(self.files.len() - 1);
+        Ok(())
+    }
+
+    fn write_file(&self, relative: &str, content: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        return crate::browser::save(relative, content);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.workspace_dir.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+            }
+            fs::write(path, content).map_err(|err| err.to_string())
+        }
+    }
+
     /// Creates a new starter `.dmk` spell card file in `{workspace}/spells/` and activates it.
     pub fn create_new_dmk_file(&mut self) {
         let name = self.next_unique_name(WorkspaceFileKind::Dmk, "spell_custom");
@@ -185,17 +236,14 @@ impl StudioSession {
 
     /// Saves a workspace file by index back to disk when a path is known.
     pub fn save_file(&mut self, index: usize) -> Result<(), String> {
-        let Some(entry) = self.files.get_mut(index) else {
+        let Some(entry) = self.files.get(index) else {
             return Err("file index out of range".to_owned());
         };
-        let Some(path) = &entry.path else {
+        if entry.path.is_none() {
             return Err("no disk path assigned".to_owned());
-        };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        fs::write(path, &entry.content).map_err(|err| err.to_string())?;
-        entry.dirty = false;
+        self.write_file(&entry.rel_path, &entry.content)?;
+        self.files[index].dirty = false;
         Ok(())
     }
 
@@ -242,6 +290,9 @@ impl StudioSession {
             return Err(format!("file '{new_name}' already exists"));
         }
 
+        #[cfg(target_arch = "wasm32")]
+        crate::browser::rename(&entry.rel_path, &new_rel)?;
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(old_path) = &entry.path
             && old_path.exists()
         {
@@ -296,10 +347,7 @@ impl StudioSession {
         let new_path = parent_dir.join(&new_name);
         let new_rel = relative_posix_path(&self.workspace_dir, &new_path, src_entry.kind, &new_name);
 
-        if let Some(parent) = new_path.parent() {
-            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-        }
-        fs::write(&new_path, &src_entry.content).map_err(|err| err.to_string())?;
+        self.write_file(&new_rel, &src_entry.content)?;
 
         self.files.push(WorkspaceFileEntry {
             name: new_name,
@@ -330,6 +378,9 @@ impl StudioSession {
             return Err("cannot delete the last .dmk spell card".to_owned());
         }
 
+        #[cfg(target_arch = "wasm32")]
+        crate::browser::delete(&target.rel_path)?;
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = &target.path
             && path.exists()
         {
@@ -387,7 +438,7 @@ impl StudioSession {
     }
 
     /// Rescans `{workspace}` recursively from disk while preserving unsaved dirty buffers.
-    pub fn refresh_workspace(&mut self) {
+    pub fn refresh_workspace(&mut self) -> Result<(), String> {
         let active_rel = self.files.get(self.active_file).map(|f| f.rel_path.clone());
         let dmk_rel = self.files.get(self.active_dmk).map(|f| f.rel_path.clone());
         let world_rel = self
@@ -402,7 +453,10 @@ impl StudioSession {
         let dirty_entries: Vec<WorkspaceFileEntry> =
             self.files.iter().filter(|f| f.dirty).cloned().collect();
 
+        #[cfg(not(target_arch = "wasm32"))]
         let mut scanned = discover_workspace_files(&self.workspace_dir);
+        #[cfg(target_arch = "wasm32")]
+        let mut scanned = discover_workspace_files(&self.workspace_dir)?;
         for dirty in dirty_entries {
             if let Some(existing) = scanned
                 .iter_mut()
@@ -467,6 +521,7 @@ impl StudioSession {
         self.apply_shader_for_active_dmk();
         let src = self.files[self.active_dmk].content.clone();
         self.compile_dmk_source(&src, self.active_file == self.active_dmk);
+        Ok(())
     }
 
     /// Resolves `// @shader <filename>` from the active `.dmk` file (falls back to built-in WGSL).
@@ -544,6 +599,7 @@ fn relative_posix_path(
         .unwrap_or_else(|| format!("{}/{name}", kind.subdir()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn discover_workspace_files(root: &Path) -> Vec<WorkspaceFileEntry> {
     let mut out = Vec::new();
     collect_workspace_files(root, root, &mut out);
@@ -551,6 +607,7 @@ pub(super) fn discover_workspace_files(root: &Path) -> Vec<WorkspaceFileEntry> {
     out
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<WorkspaceFileEntry>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;

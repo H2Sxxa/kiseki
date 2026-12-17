@@ -1,5 +1,6 @@
 //! Persistent unified TOML configuration (`kiseki-studio.toml`) for Kiseki Studio.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -165,6 +166,7 @@ impl StudioConfig {
     }
 
     /// Loads `kiseki-studio.toml` from `path`, falling back to defaults if missing or invalid.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(path: &Path) -> Self {
         let Ok(raw) = fs::read_to_string(path) else {
             return Self::default();
@@ -172,7 +174,21 @@ impl StudioConfig {
         toml::from_str(&raw).unwrap_or_default()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn load(_: &Path) -> Self {
+        crate::browser::load_config().unwrap_or_else(|error| {
+            crate::browser::report_error(error);
+            Self::default()
+        })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn save(&self, _: &Path) -> Result<(), String> {
+        crate::browser::save_config(self)
+    }
+
     /// Writes `self` as formatted TOML to `path`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let body = toml::to_string_pretty(self)
             .map_err(|err| format!("failed to serialize kiseki-studio.toml: {err}"))?;

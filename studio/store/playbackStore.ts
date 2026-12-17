@@ -1,3 +1,4 @@
+import { reportStorageError } from "./config";
 import { KisekiStudio } from "kiseki-studio-native";
 import {
   bumpFrameTick,
@@ -53,17 +54,17 @@ export function toggleWorldGrid() {
 }
 
 export function setAutoOrbit(enabled: boolean) {
-  KisekiStudio.setAutoOrbit(enabled);
+  reportStorageError(KisekiStudio.setAutoOrbit(enabled));
   refreshStudioState();
 }
 
 export function setShowGrid(enabled: boolean) {
-  KisekiStudio.setShowGrid(enabled);
+  reportStorageError(KisekiStudio.setShowGrid(enabled));
   refreshStudioState();
 }
 
 export function setRenderStyle(style: RenderStyle) {
-  KisekiStudio.setRenderStyle(style);
+  reportStorageError(KisekiStudio.setRenderStyle(style));
   refreshStudioState();
 }
 

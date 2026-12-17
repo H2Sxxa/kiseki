@@ -1,4 +1,5 @@
-import { batch, signal } from "nsh";
+import { batch, Picker, platform, signal } from "nsh";
+import { reportStorageError } from "./config";
 import { KisekiStudio } from "kiseki-studio-native";
 import {
   applyInitialPreferences,
@@ -44,7 +45,7 @@ function readTelemetry(): StudioTelemetry | null {
 
 const _initial = readSnapshot();
 let _lastRevision = _initial.revision;
-let _autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingSaves = new Map<string, ReturnType<typeof setTimeout>>();
 let _tickerStarted = false;
 
 // Full snapshot mirror (only refreshed on workspace/config changes or explicit refresh)
@@ -205,6 +206,7 @@ export function startStudioTicker() {
   if (_tickerStarted) return;
   _tickerStarted = true;
   applyInitialPreferences();
+  reportStorageError(KisekiStudio.startupError());
   setInterval(() => {
     KisekiStudio.tick(0.1);
     const telemetry = readTelemetry();
@@ -265,6 +267,26 @@ export const mcpPort = () => _mcpPort();
 export const mcpAddr = () => _mcpAddr();
 export const mcpError = () => _mcpError();
 
+export async function importWorkspaceFile() {
+  try {
+    const [picked] = await Picker.pickFiles({
+      filters: [{ name: "Kiseki", extensions: ["dmk", "world", "wgsl"] }],
+      maxSize: 5 * 1024 * 1024,
+    });
+    if (!picked) return;
+    if (!picked.file) throw new Error("File exceeds 5 MiB");
+    const err = KisekiStudio.importFile(picked.name, await picked.file.text());
+    if (err) return reportStorageError(err);
+    refreshStudioState();
+  } catch (error) {
+    reportStorageError(String(error));
+  }
+}
+
+export function downloadActiveFile() {
+  reportStorageError(KisekiStudio.downloadFile());
+}
+
 // Workspace & .dmk editing actions
 export function selectDmkFile(index: number) {
   KisekiStudio.selectFile(index);
@@ -274,16 +296,19 @@ export function selectDmkFile(index: number) {
 export function createNewDmkFile() {
   KisekiStudio.createNewFile();
   refreshStudioState();
+  if (platform.os === "web") saveWorkspaceFile(_activeFile());
 }
 
 export function createNewWorldFile() {
   KisekiStudio.createNewWorldFile();
   refreshStudioState();
+  if (platform.os === "web") saveWorkspaceFile(_activeFile());
 }
 
 export function createNewShaderFile() {
   KisekiStudio.createNewShaderFile();
   refreshStudioState();
+  if (platform.os === "web") saveWorkspaceFile(_activeFile());
 }
 
 export function openActiveWorldFile() {
@@ -316,50 +341,68 @@ export function setShaderOverride(shaderIndex: number) {
 }
 
 export function saveWorkspaceFile(index: number) {
+  cancelAutoSave(_files()[index].relPath);
   const err = KisekiStudio.saveFile(index);
-  flashNotice(err ? `Err: ${err}` : "Saved");
+  if (err) reportStorageError(err);
+  else flashNotice("Saved");
   refreshStudioState();
 }
 
 export function renameWorkspaceFile(index: number, newName: string): string {
+  const previous = _files()[index].relPath;
   const err = KisekiStudio.renameFile(index, newName);
-  if (err) flashNotice(`Err: ${err}`, 2200);
+  if (err) reportStorageError(err);
   refreshStudioState();
+  if (!err && pendingSaves.has(previous)) {
+    cancelAutoSave(previous);
+    scheduleAutoSave(_files()[index].relPath);
+  }
   return err;
 }
 
 export function duplicateWorkspaceFile(index: number) {
   const err = KisekiStudio.duplicateFile(index);
-  if (err) flashNotice(`Err: ${err}`, 2200);
+  if (err) reportStorageError(err);
   refreshStudioState();
 }
 
 export function deleteWorkspaceFile(index: number) {
   const err = KisekiStudio.deleteFile(index);
-  if (err) flashNotice(`Err: ${err}`, 2200);
+  if (!err) cancelAutoSave(_files()[index].relPath);
+  if (err) reportStorageError(err);
   refreshStudioState();
 }
 
 export function refreshWorkspaceFiles() {
-  KisekiStudio.refreshWorkspace();
+  reportStorageError(KisekiStudio.refreshWorkspace());
   refreshStudioState();
+}
+
+function cancelAutoSave(path: string) {
+  const timer = pendingSaves.get(path);
+  if (timer !== undefined) clearTimeout(timer);
+  pendingSaves.delete(path);
+}
+
+function scheduleAutoSave(path: string) {
+  cancelAutoSave(path);
+  const timer = setTimeout(() => {
+    pendingSaves.delete(path);
+    const index = _files().findIndex((file) => file.relPath === path && file.dirty);
+    if (index < 0 || !editorAutoSave()) return;
+    const err = KisekiStudio.saveFile(index);
+    if (err) reportStorageError(err);
+    else refreshStudioState();
+  }, 800);
+  pendingSaves.set(path, timer);
 }
 
 export function updateDmkSource(source: string) {
   KisekiStudio.updateSource(source);
   refreshStudioState();
-  if (editorAutoSave()) {
-    if (_autoSaveTimer !== null) clearTimeout(_autoSaveTimer);
-    _autoSaveTimer = setTimeout(() => {
-      _autoSaveTimer = null;
-      const err = KisekiStudio.saveActiveFile();
-      if (!err) refreshStudioState();
-    }, 800);
-  }
+  if (editorAutoSave()) scheduleAutoSave(_files()[_activeFile()].relPath);
 }
 
 export function saveActiveDmkFile() {
-  const err = KisekiStudio.saveActiveFile();
-  flashNotice(err ? `Err: ${err}` : "Saved");
-  refreshStudioState();
+  saveWorkspaceFile(_activeFile());
 }

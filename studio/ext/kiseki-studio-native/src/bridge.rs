@@ -12,22 +12,13 @@ use kiseki_mcp::{HttpMcpResponse, MCP_PROTOCOL_VERSION, McpServer, StudioBackend
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::BridgeRuntimeState;
 use crate::config::{DEFAULT_MCP_PORT, McpConfig};
 use crate::session::{RenderStyle, SharedSession, StudioSession, WorkspaceFileKind};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_SLEEP: Duration = Duration::from_millis(20);
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
-
-/// Snapshot of the Studio MCP loopback bridge state exposed to Studio Settings UI.
-#[derive(Clone, Debug)]
-pub struct BridgeRuntimeState {
-    pub enabled: bool,
-    pub running: bool,
-    pub port: u16,
-    pub addr: String,
-    pub error: Option<String>,
-}
 
 struct BridgeController {
     enabled: bool,
@@ -359,8 +350,8 @@ fn apply_open(session: &SharedSession, req: OpenSceneRequest) -> (u16, Value) {
         return (500, json!({ "error": "studio session lock poisoned" }));
     };
 
-    if req.refresh {
-        guard.refresh_workspace();
+    if req.refresh && let Err(error) = guard.refresh_workspace() {
+        return (500, json!({ "error": error }));
     }
 
     if let Some(dmk_query) = req.dmk.as_deref() {

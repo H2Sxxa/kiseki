@@ -1,4 +1,4 @@
-import { createMotion, effect, Scroll, signal, Text, View } from "nsh";
+import { createMotion, effect, platform, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
 import {
@@ -57,7 +57,9 @@ export function SettingsPage() {
     { id: "general", label: () => t("settings.sec.general"), icon: Globe },
     { id: "editor", label: () => t("settings.sec.editor"), icon: FileCode },
     { id: "widgets", label: () => t("settings.sec.widgets"), icon: Boxes },
-    { id: "mcp", label: () => t("settings.sec.mcp"), icon: Plug },
+    ...(platform.os === "web"
+      ? []
+      : [{ id: "mcp" as const, label: () => t("settings.sec.mcp"), icon: Plug }]),
     { id: "kernel", label: () => t("settings.sec.kernel"), icon: Activity },
   ];
 

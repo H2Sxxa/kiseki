@@ -12,7 +12,6 @@ kiseki-core = { path = "../../../crates/kiseki-core" }
 kiseki-dsl = { path = "../../../crates/kiseki-dsl" }
 kiseki-ir = { path = "../../../crates/kiseki-ir" }
 kiseki-lsp = { path = "../../../crates/kiseki-lsp" }
-kiseki-mcp = { path = "../../../crates/kiseki-mcp" }
 kiseki-render = { path = "../../../crates/kiseki-render" }
 kiseki-world = { path = "../../../crates/kiseki-world" }
 lsp-types = "0.94.0"
@@ -20,4 +19,11 @@ nsh-core = "0.10.0"
 nsh-gpu = "0.10.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 toml = "1"
+kiseki-mcp = { path = "../../../crates/kiseki-mcp" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Storage", "Window", "console"] }

@@ -4,6 +4,7 @@
 mod camera;
 mod workspace;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -34,6 +35,7 @@ pub use workspace::{WorkspaceFileEntry, WorkspaceFileKind};
 pub const DEFAULT_DMK_SOURCE: &str = include_str!("../../../../../assets/spells/spell_demo.dmk");
 
 /// Default bundled `.world` scenario used when `assets/worlds/arena_demo.world` is absent.
+#[cfg(not(target_arch = "wasm32"))]
 pub const DEFAULT_WORLD_SOURCE: &str = include_str!("../../../../../assets/worlds/arena_demo.world");
 
 /// Default built-in WGSL billboard shader with procedural 2D SDF `atlas` shapes.
@@ -211,12 +213,23 @@ pub struct StudioSession {
 impl StudioSession {
     /// Initializes a studio session from `{workspace}/{spells,worlds,shaders}`.
     pub fn new() -> Self {
-        let mut workspace_dir = PathBuf::from("assets");
-        let mut files = discover_workspace_files(&workspace_dir);
-        if files.is_empty() {
-            workspace_dir = PathBuf::from("../assets");
-            files = discover_workspace_files(&workspace_dir);
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let (workspace_dir, mut files) = {
+            let mut dir = PathBuf::from("assets");
+            let mut files = discover_workspace_files(&dir);
+            if files.is_empty() {
+                dir = PathBuf::from("../assets");
+                files = discover_workspace_files(&dir);
+            }
+            (dir, files)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let workspace_dir = PathBuf::from("assets");
+        #[cfg(target_arch = "wasm32")]
+        let mut files = discover_workspace_files(&workspace_dir).unwrap_or_else(|err| {
+            crate::browser::report_error(err);
+            Vec::new()
+        });
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             files.push(WorkspaceFileEntry {
                 name: "spell_demo.dmk".to_owned(),
@@ -227,6 +240,7 @@ impl StudioSession {
                 dirty: false,
             });
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::World) {
             files.push(WorkspaceFileEntry {
                 name: "arena_demo.world".to_owned(),
@@ -335,6 +349,7 @@ impl StudioSession {
     }
 
     /// Returns the absolute project root directory (parent of `assets/` when applicable), POSIX-formatted.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn project_root_path(&self) -> String {
         let abs = fs::canonicalize(&self.workspace_dir).unwrap_or_else(|_| self.workspace_dir.clone());
         let root = if abs.file_name().and_then(|n| n.to_str()) == Some("assets") {
@@ -344,6 +359,11 @@ impl StudioSession {
         };
         let s = root.to_string_lossy().replace('\\', "/");
         s.strip_prefix("//?/").unwrap_or(&s).to_owned()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn project_root_path(&self) -> String {
+        "browser".to_owned()
     }
 
     /// Returns the currently open file in the code editor.

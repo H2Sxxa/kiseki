@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { platform, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
+  Upload,
   FileCode,
   FilePlus,
   Globe,
@@ -27,6 +29,8 @@ import {
   createNewShaderFile,
   createNewWorldFile,
   deleteWorkspaceFile,
+  downloadActiveFile,
+  importWorkspaceFile,
   duplicateWorkspaceFile,
   type FileSummary,
   refreshWorkspaceFiles,
@@ -186,6 +190,12 @@ export function FileTreePanel() {
         </View>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          {platform.os === "web" ? (
+            <View style={{ flexDirection: "row", gap: 2 }}>
+              <IconButton icon={Upload} label={t("fileTree.import")} onPress={importWorkspaceFile} />
+              <IconButton icon={Download} label={t("fileTree.download")} onPress={downloadActiveFile} />
+            </View>
+          ) : null}
           <IconButton
             icon={RefreshCw}
             label={t("fileTree.refresh")}

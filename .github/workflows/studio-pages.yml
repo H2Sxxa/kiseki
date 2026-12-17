@@ -1,0 +1,81 @@
+name: Studio Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "studio/**"
+      - "assets/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/studio-pages.yml"
+      - ".github/scripts/studio-smoke.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.10.0"
+          components: web
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: studio/ext/kiseki-studio-native
+          cache-directories: studio/target
+
+      - name: Install matching wasm-bindgen CLI
+        working-directory: studio
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' ext/kiseki-studio-native/Cargo.lock)
+          test -n "$version"
+          cargo install wasm-bindgen-cli --version "=$version" --locked
+
+      - name: Check and package Studio
+        working-directory: studio
+        env:
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+        run: |
+          nsh check
+          nsh package --target web --out .nsh/out/web
+
+      - name: Verify editor and workspace persistence in Chrome
+        run: python3 .github/scripts/studio-smoke.py
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: "studio/.nsh/out/web/Kiseki Studio"
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

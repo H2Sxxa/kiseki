@@ -1,4 +1,6 @@
-import { gpuView, signal, View, windowSize } from "nsh";
+import { KisekiStudio } from "kiseki-studio-native";
+import { t } from "nsh/i18n";
+import { gpuView, signal, Text, View, windowSize } from "nsh";
 import { DmkWorkspacePanel } from "../components/DmkWorkspacePanel";
 import { ExecutionWidget } from "../components/ExecutionWidget";
 import { FileTreePanel } from "../components/FileTreePanel";
@@ -38,6 +40,7 @@ const SNAP_EPSILON_PX = 4;
 
 /** Encapsulated 3D Danmaku Player pane with responsive overlay HUD layout. */
 function PlayerStagePane() {
+  const hasGpu = KisekiStudio.hasGpuApi();
   const stageWidth = signal(720);
   const isCompactToolbar = () => stageWidth() < 740;
   const isNarrowStage = () => stageWidth() < 540;
@@ -137,7 +140,11 @@ function PlayerStagePane() {
         }}
       >
         {() =>
-          isPlayerOpen() ? (
+          !hasGpu ? (
+            <Text style={{ marginTop: 96, textAlign: "center", color: studioTokens().text.muted }}>
+              {t("player.noWebGpu")}
+            </Text>
+          ) : isPlayerOpen() ? (
             <KisekiGpuViewport
               style={{
                 position: "absolute",
