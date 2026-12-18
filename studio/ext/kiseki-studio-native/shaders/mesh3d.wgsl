@@ -9,7 +9,7 @@ struct CameraUniform {
     view_proj: mat4x4<f32>,
     /// `[right.x, right.y, right.z, sim_time]`
     cam_right: vec4<f32>,
-    /// `[up.x, up.y, up.z, shell_scale]` (1.0 for core pass, >1.0 for outer shell pass)
+    /// Camera up vector and the number of mesh instances prepared by compute.
     cam_up: vec4<f32>,
 };
 
@@ -45,21 +45,32 @@ fn build_flight_basis(tangent: vec3<f32>, spin: f32, do_spin: bool) -> mat3x3<f3
     return mat3x3<f32>(right, up, fwd);
 }
 
+fn instance_basis(pos_radius: vec4<f32>, material_meta: vec4<f32>, shape_extent: vec4<f32>) -> mat3x3<f32> {
+    let sim_time = u_camera.cam_right.w;
+    let atlas = u32(max(material_meta.z + 0.5, 0.0));
+    let spin_mesh = (atlas == 2u || atlas == 3u || atlas == 5u);
+    // Slight deterministic per-instance phase from world position so stars spin organically
+    let phase = (pos_radius.x * 0.7 + pos_radius.z * 0.9) * 0.6;
+    return build_flight_basis(shape_extent.xyz, sim_time * 2.8 + phase, spin_mesh);
+}
+
 fn vs_common(
     local_pos: vec3<f32>,
     local_normal: vec3<f32>,
     pos_radius: vec4<f32>,
     color_rgba: vec4<f32>,
     material_meta: vec4<f32>,
+    params: vec4<f32>,
     shape_extent: vec4<f32>,
     scale_mult: f32,
 ) -> VsOut {
-    let sim_time = u_camera.cam_right.w;
-    let atlas = u32(max(material_meta.z + 0.5, 0.0));
-    let spin_mesh = (atlas == 2u || atlas == 3u || atlas == 5u);
-    // Slight deterministic per-instance phase from world position so stars spin organically
-    let phase = (pos_radius.x * 0.7 + pos_radius.z * 0.9) * 0.6;
-    let basis = build_flight_basis(shape_extent.xyz, sim_time * 2.8 + phase, spin_mesh);
+    var basis: mat3x3<f32>;
+    if (u_camera.cam_up.w > 0.0) {
+        let forward = vec3<f32>(params.w, shape_extent.w, material_meta.w);
+        basis = mat3x3<f32>(params.xyz, shape_extent.xyz, forward);
+    } else {
+        basis = instance_basis(pos_radius, material_meta, shape_extent);
+    }
 
     let radius = max(pos_radius.w, 0.14) * 1.18 * scale_mult;
     let world_offset = basis * (local_pos * radius);
@@ -85,10 +96,10 @@ fn vs_core(
     @location(0) pos_radius: vec4<f32>,
     @location(1) color_rgba: vec4<f32>,
     @location(2) material_meta: vec4<f32>,
-    @location(3) _params: vec4<f32>,
+    @location(3) params: vec4<f32>,
     @location(4) shape_extent: vec4<f32>,
 ) -> VsOut {
-    return vs_common(local_pos, local_normal, pos_radius, color_rgba, material_meta, shape_extent, 0.78);
+    return vs_common(local_pos, local_normal, pos_radius, color_rgba, material_meta, params, shape_extent, 0.78);
 }
 
 @vertex
@@ -98,10 +109,10 @@ fn vs_shell(
     @location(0) pos_radius: vec4<f32>,
     @location(1) color_rgba: vec4<f32>,
     @location(2) material_meta: vec4<f32>,
-    @location(3) _params: vec4<f32>,
+    @location(3) params: vec4<f32>,
     @location(4) shape_extent: vec4<f32>,
 ) -> VsOut {
-    return vs_common(local_pos, local_normal, pos_radius, color_rgba, material_meta, shape_extent, 1.24);
+    return vs_common(local_pos, local_normal, pos_radius, color_rgba, material_meta, params, shape_extent, 1.24);
 }
 
 @fragment

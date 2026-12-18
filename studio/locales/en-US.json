@@ -180,5 +180,16 @@
   "settings.kernel.runtime": "Runtime Metadata",
   "settings.kernel.meta1": "KIR Schema: v%{version} · Loaded .dmk files: %{files}",
   "settings.kernel.meta2": "SDF Lipschitz Bound: L = %{lipschitz} · ReplayLog Events: %{events}",
-  "settings.kernel.renderer": "Active Stage: Native wgpu GpuView (kiseki/viewport · 80B ExportInstanceAbi GPU Instancing + WGSL Hot-Reload)"
+  "settings.kernel.acceleration": "GPU Compute acceleration",
+  "settings.kernel.auto": "Auto",
+  "settings.kernel.autoDesc": "Use GPU Compute for batches of 16,384 or more 3D mesh instances.",
+  "settings.kernel.cpuDesc": "Prepare instances on the CPU. The GPU still draws the scene.",
+  "settings.kernel.gpuDesc": "Use GPU Compute for every nonempty batch, regardless of size.",
+  "settings.kernel.unavailable": "GPU Compute is unavailable. The CPU prepares instances.",
+  "settings.kernel.pending": "Open the player to detect the graphics device.",
+  "settings.kernel.device": "%{device} · %{backend}",
+  "settings.kernel.execution": "Last frame · %{path}     Compute shaders · %{support}",
+  "settings.kernel.supported": "Supported",
+  "settings.kernel.unsupported": "Unavailable",
+  "settings.kernel.idle": "No instances"
 }

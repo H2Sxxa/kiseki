@@ -9,7 +9,7 @@ import {
   showTargetEnabled,
   showTerrainEnabled,
 } from "./kernelStore";
-import type { RenderStyle } from "./types";
+import type { AccelerationMode, RenderStyle } from "./types";
 
 // Deterministic timeline & playback actions
 export function togglePlaying() {
@@ -60,6 +60,11 @@ export function setAutoOrbit(enabled: boolean) {
 
 export function setShowGrid(enabled: boolean) {
   reportStorageError(KisekiStudio.setShowGrid(enabled));
+  refreshStudioState();
+}
+
+export function setAccelerationMode(mode: AccelerationMode) {
+  reportStorageError(KisekiStudio.setAccelerationMode(mode));
   refreshStudioState();
 }
 

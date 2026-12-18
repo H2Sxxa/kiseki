@@ -32,8 +32,8 @@ use nsh_gpu::GpuRegistry;
 use serde::Serialize;
 use lsp_types::{CompletionItemKind, Documentation, Position};
 
-use crate::config::{McpConfig, StudioConfig, UiConfigPatch, ViewportConfig};
-use crate::session::{SharedSession, StudioSession};
+use crate::config::{AccelerationMode, McpConfig, StudioConfig, UiConfigPatch, ViewportConfig};
+use crate::session::{RendererStatus, SharedSession, StudioSession};
 use crate::stage::KisekiStage;
 use crate::viewport::KisekiViewportRenderer;
 
@@ -55,6 +55,7 @@ pub(crate) fn shared_session() -> SharedSession {
         let cfg_path = StudioConfig::file_path(&PathBuf::from(session.project_root_path()));
         let cfg = StudioConfig::load(&cfg_path);
         session.render_style = crate::session::RenderStyle::from_str_tag(&cfg.viewport.render_style);
+        session.acceleration_mode = cfg.viewport.acceleration_mode;
         session.auto_orbit = cfg.viewport.auto_orbit;
         session.show_grid = cfg.viewport.show_grid;
         Arc::new(Mutex::new(session))
@@ -85,6 +86,7 @@ fn persist_studio_config(ui_patch: Option<UiConfigPatch>) -> Result<(), String> 
         port: mcp.port,
     };
     cfg.viewport = ViewportConfig {
+        acceleration_mode: guard.acceleration_mode,
         render_style: guard.render_style.as_str().to_owned(),
         auto_orbit: guard.auto_orbit,
         show_grid: guard.show_grid,
@@ -203,6 +205,7 @@ pub(crate) struct LspCompletionItemDto {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TelemetryDto {
+    renderer_status: Option<RendererStatus>,
     revision: u64,
     sim_time: f64,
     duration: f64,
@@ -223,6 +226,8 @@ struct TelemetryDto {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StudioSnapshotDto {
+    acceleration_mode: AccelerationMode,
+    renderer_status: Option<RendererStatus>,
     revision: u64,
     workspace_name: String,
     project_root: String,
@@ -318,6 +323,8 @@ impl KisekiStudio {
 
         let mcp = bridge::runtime_state();
         let dto = StudioSnapshotDto {
+            acceleration_mode: guard.acceleration_mode,
+            renderer_status: guard.renderer_status.clone(),
             revision: guard.revision,
             workspace_name: guard.workspace_name(),
             project_root: guard.project_root_path(),
@@ -383,6 +390,7 @@ impl KisekiStudio {
             .collect();
         let mcp = bridge::runtime_state();
         let dto = TelemetryDto {
+            renderer_status: guard.renderer_status.clone(),
             revision: guard.revision,
             sim_time: guard.sim_time,
             duration: guard.telemetry.duration,
@@ -628,6 +636,23 @@ impl KisekiStudio {
         if let Ok(mut guard) = shared_session().lock() {
             guard.show_grid = enabled;
         }
+        persist_studio_config(None).err().unwrap_or_default()
+    }
+
+    /// Applies the new compute policy on the next frame without restarting playback.
+    pub fn set_acceleration_mode(mode: String) -> String {
+        let mode = match mode.as_str() {
+            "auto" => AccelerationMode::Auto,
+            "cpu" => AccelerationMode::Cpu,
+            "gpu" => AccelerationMode::Gpu,
+            _ => return format!("invalid acceleration mode: {mode}"),
+        };
+        let session = shared_session();
+        let Ok(mut guard) = session.lock() else {
+            return "studio session lock poisoned".to_owned();
+        };
+        guard.acceleration_mode = mode;
+        drop(guard);
         persist_studio_config(None).err().unwrap_or_default()
     }
 

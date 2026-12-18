@@ -22,10 +22,11 @@ use kiseki_render::{
 };
 
 use kiseki_world::{
-    CompiledWorld, WorldBindingSource, WorldCandidate, parse_world_script_diagnostics,
+    CompiledWorld, WorldAction, WorldBindingSource, WorldCandidate, parse_world_script_diagnostics,
     resolve_world_binding,
 };
 
+use crate::config::AccelerationMode;
 use crate::wgsl::parse_wgsl_asset_bindings;
 use workspace::discover_workspace_files;
 
@@ -152,6 +153,38 @@ pub struct StudioTelemetry {
 /// Thread-safe shared handle between the `nsh` UI thread and renderers.
 pub type SharedSession = Arc<Mutex<StudioSession>>;
 
+/// Preparation path used by the most recently rendered viewport frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InstancePath {
+    Idle,
+    Cpu,
+    Gpu,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RendererStatus {
+    pub device: String,
+    pub backend: String,
+    pub compute_supported: bool,
+    pub path: InstancePath,
+}
+
+/// Visible instances and the matching terrain overlays for one render timestamp.
+pub struct SceneBatch {
+    pub batch: ExportBatch,
+    pub blocks: Arc<[[i32; 3]]>,
+    pub solids: Arc<[(String, AnalyticSolid)]>,
+}
+
+struct TerrainSnapshot {
+    event_count: usize,
+    blocks: Arc<[[i32; 3]]>,
+    solids: Arc<[(String, AnalyticSolid)]>,
+    environment: CompositeEnvironmentSnapshot,
+}
+
 /// Full deterministic `kiseki-studio` simulation state pairing a `.dmk` spell with a `.world` scenario.
 pub struct StudioSession {
     /// Workspace `.dmk`, `.world`, and `.wgsl` files.
@@ -188,6 +221,8 @@ pub struct StudioSession {
     pub show_grid: bool,
     /// Built-in bullet rendering style (`Mesh3d` vs `Billboard2d`).
     pub render_style: RenderStyle,
+    pub acceleration_mode: AccelerationMode,
+    pub renderer_status: Option<RendererStatus>,
     /// Camera yaw angle in radians.
     pub orbit_yaw: f64,
     /// Camera pitch angle in radians.
@@ -217,6 +252,7 @@ pub struct StudioSession {
     // Deterministic kernel state
     kir_bytes: Option<Vec<u8>>,
     rebuild_pending: bool,
+    terrain: Option<TerrainSnapshot>,
     compiled_world: CompiledWorld,
     compiled_world_source: Option<String>,
     world: SimulationWorld,
@@ -292,6 +328,8 @@ impl StudioSession {
             auto_orbit: true,
             show_grid: true,
             render_style: RenderStyle::Mesh3d,
+            acceleration_mode: AccelerationMode::Auto,
+            renderer_status: None,
             orbit_yaw: 0.58,
             orbit_pitch: 0.42,
             orbit_distance: 15.5,
@@ -315,6 +353,7 @@ impl StudioSession {
             recovery_error: None,
             kir_bytes: None,
             rebuild_pending: false,
+            terrain: None,
             compiled_world: CompiledWorld::default(),
             compiled_world_source: None,
             world: SimulationWorld::new(),
@@ -423,16 +462,6 @@ impl StudioSession {
     /// Returns the world-space `f64` emission origin of the paired `.dmk` spell at `self.sim_time`.
     pub fn emitter_origin(&self) -> [f64; 3] {
         self.compiled_world.emitter_origin_at(self.sim_time)
-    }
-
-    /// Returns the deterministic active solid voxel coordinates at `self.sim_time`.
-    pub fn current_terrain_blocks(&self) -> Vec<[i32; 3]> {
-        self.compiled_world.solid_voxels_at(self.sim_time)
-    }
-
-    /// Returns the deterministic active analytical 3D solids at `self.sim_time`.
-    pub fn current_solids(&self) -> Vec<(String, AnalyticSolid)> {
-        self.compiled_world.solids_at(self.sim_time)
     }
 
     /// Returns the timestamps and labels of recorded `HostEvent`s in the `ReplayLog`.
@@ -677,6 +706,8 @@ impl StudioSession {
 
     /// Rebuilds the deterministic `SimulationWorld` and compiles the `.world` `ReplayLog`.
     fn rebuild_world_and_replay(&mut self) {
+        self.terrain = None;
+        self.barrier = WallBarrier::new();
         let Some(kir_bytes) = &self.kir_bytes else {
             return;
         };
@@ -714,7 +745,6 @@ impl StudioSession {
         self.rebuild_pending = false;
         self.world = world;
         self.replay_log = replay;
-        self.barrier = WallBarrier::new();
         self.telemetry.lipschitz_bound = replay_env.lipschitz_bound().value();
         self.telemetry.replay_events = self.replay_log.len();
     }
@@ -754,51 +784,84 @@ impl StudioSession {
 
     /// Extracts a Tier-2 [`ExportBatch`] at `self.sim_time` using dynamic `.world` SDF terrain
     /// clamping when `self.show_terrain` is enabled.
-    pub fn extract_batch(&mut self, camera: &CameraSnapshot) -> ExportBatch {
+    pub fn extract_batch(&mut self, camera: &CameraSnapshot) -> SceneBatch {
         let t = self.sim_time;
-        let raw_batch = self
-            .engine
-            .extract_export_batch(&self.world, camera, &self.lod_thresholds, t)
-            .unwrap_or(ExportBatch {
-                instances: Vec::new(),
+        let world = &self.compiled_world;
+        // Terrain is piecewise constant between replay events.
+        let event_count = world.events.partition_point(|event| event.t <= t);
+        if let Some(previous) = &mut self.terrain {
+            let start = event_count.min(previous.event_count);
+            let end = event_count.max(previous.event_count);
+            let terrain_changed = world.events[start..end].iter().any(|event| {
+                matches!(
+                    event.action,
+                    WorldAction::VoxelBox { .. }
+                        | WorldAction::SolidUpsert { .. }
+                        | WorldAction::SolidRemove { .. }
+                )
             });
-
-        let voxels_now = self.compiled_world.solid_voxels_at(t);
-        let solids_now = self.compiled_world.solids_at(t);
-        self.telemetry.voxel_count = voxels_now.len() + solids_now.len();
-
-        if !self.show_terrain || (voxels_now.is_empty() && solids_now.is_empty()) {
-            self.telemetry.active_units = raw_batch.instances.len();
-            self.telemetry.wall_clamped = 0;
-            return raw_batch;
+            if terrain_changed {
+                if event_count < previous.event_count {
+                    // Rewinding can reuse an earlier epoch with a shorter dirty history.
+                    self.barrier = WallBarrier::new();
+                }
+                self.terrain = None;
+            } else {
+                previous.event_count = event_count;
+            }
         }
-
-        let terrain_now: CompositeEnvironmentSnapshot = self.compiled_world.build_environment_at(t);
-        self.telemetry.lipschitz_bound = terrain_now.lipschitz_bound().value();
-
-        let mut terrain_ctx = TerrainBarrierContext {
-            env: &terrain_now,
-            barrier: &mut self.barrier,
-            advancement: &self.advancement,
-        };
-        let terrain_batch = self
-            .engine
-            .extract_export_batch_with_terrain(
+        let snapshot = self.terrain.get_or_insert_with(|| TerrainSnapshot {
+            event_count,
+            blocks: world.solid_voxels_at(t).into(),
+            solids: world.solids_at(t).into(),
+            environment: world.build_environment_at(t),
+        });
+        self.telemetry.voxel_count = snapshot.blocks.len() + snapshot.solids.len();
+        let extracted = if self.show_terrain && self.telemetry.voxel_count > 0 {
+            self.telemetry.lipschitz_bound = snapshot.environment.lipschitz_bound().value();
+            let mut terrain = TerrainBarrierContext {
+                env: &snapshot.environment,
+                barrier: &mut self.barrier,
+                advancement: &self.advancement,
+            };
+            self.engine.extract_terrain_batch_with_count(
                 &self.world,
-                &mut terrain_ctx,
+                &mut terrain,
                 camera,
                 &self.lod_thresholds,
                 t,
             )
-            .unwrap_or_else(|_| raw_batch.clone());
-
-        let clamped = raw_batch
-            .instances
-            .len()
-            .saturating_sub(terrain_batch.instances.len());
-        self.telemetry.active_units = terrain_batch.instances.len();
-        self.telemetry.wall_clamped = clamped;
-        terrain_batch
+        } else {
+            self.engine
+                .extract_export_batch(&self.world, camera, &self.lod_thresholds, t)
+                .map(|batch| (batch, 0))
+        };
+        let batch = match extracted {
+            Ok((batch, clamped)) => {
+                self.telemetry.active_units = batch.instances.len();
+                self.telemetry.wall_clamped = clamped;
+                batch
+            }
+            Err(err) => {
+                self.telemetry.active_units = 0;
+                self.telemetry.wall_clamped = 0;
+                let message = format!("Render extraction failed: {err}");
+                if !self.diagnostics.iter().any(|d| d.message == message) {
+                    self.diagnostics.push(CompileDiagnostic {
+                        line: 0,
+                        column: 0,
+                        message,
+                    });
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                ExportBatch::default()
+            }
+        };
+        SceneBatch {
+            batch,
+            blocks: Arc::clone(&snapshot.blocks),
+            solids: Arc::clone(&snapshot.solids),
+        }
     }
 }
 

@@ -31,6 +31,15 @@ export interface ReplayMarker {
 }
 
 export type WorldBindingKind = "directive" | "sibling" | "override" | "empty";
+export type AccelerationMode = "auto" | "cpu" | "gpu";
+
+export interface RendererStatus {
+  device: string;
+  backend: string;
+  computeSupported: boolean;
+  path: "idle" | "cpu" | "gpu";
+}
+
 export type RenderStyle = "3d" | "2d";
 export type StudioRoute = "studio" | "settings";
 export type ThemePreference = "dark" | "light" | "system";
@@ -58,6 +67,8 @@ export interface StudioSnapshot {
   autoOrbit: boolean;
   showGrid: boolean;
   renderStyle: RenderStyle;
+  accelerationMode: AccelerationMode;
+  rendererStatus: RendererStatus | null;
   orbitDistance: number;
   showTarget: boolean;
   targetPose: [number, number, number];
@@ -76,6 +87,7 @@ export interface StudioSnapshot {
 }
 
 export interface StudioTelemetry {
+  rendererStatus: RendererStatus | null;
   revision: number;
   simTime: number;
   duration: number;
@@ -175,6 +187,8 @@ export const DEFAULT_SNAPSHOT: StudioSnapshot = {
   autoOrbit: true,
   showGrid: true,
   renderStyle: "3d",
+  accelerationMode: "auto",
+  rendererStatus: null,
   orbitDistance: 15.5,
   showTarget: true,
   targetPose: [3.6, 0.9, 1.4],

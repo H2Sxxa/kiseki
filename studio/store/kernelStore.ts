@@ -66,6 +66,8 @@ const _diagnostics = signal<CompileDiag[]>(_initial.diagnostics);
 const _replayMarkers = signal<ReplayMarker[]>(_initial.replayMarkers);
 const _kirVersion = signal<string>(_initial.kirVersion);
 const _replayEvents = signal<number>(_initial.replayEvents);
+const _accelerationMode = signal(_initial.accelerationMode);
+const _rendererStatus = signal(_initial.rendererStatus);
 const _renderStyle = signal<RenderStyle>(_initial.renderStyle);
 const _autoOrbit = signal<boolean>(_initial.autoOrbit);
 const _showGrid = signal<boolean>(_initial.showGrid);
@@ -127,6 +129,16 @@ function syncMcpFields(next: {
 }
 
 function syncTelemetryFields(t: StudioTelemetry) {
+  const prev = _rendererStatus();
+  const next = t.rendererStatus;
+  if (
+    prev?.path !== next?.path ||
+    prev?.device !== next?.device ||
+    prev?.backend !== next?.backend ||
+    prev?.computeSupported !== next?.computeSupported
+  ) {
+    _rendererStatus.set(next);
+  }
   if (_simTime() !== t.simTime) _simTime.set(t.simTime);
   if (_duration() !== t.duration) _duration.set(t.duration);
   if (_playing() !== t.playing) _playing.set(t.playing);
@@ -183,6 +195,9 @@ export function refreshStudioState() {
     if (_worldBinding() !== next.worldBinding) _worldBinding.set(next.worldBinding);
     if (_kirVersion() !== next.kirVersion) _kirVersion.set(next.kirVersion);
     if (_replayEvents() !== next.replayEvents) _replayEvents.set(next.replayEvents);
+    if (_accelerationMode() !== next.accelerationMode) {
+      _accelerationMode.set(next.accelerationMode);
+    }
     if (_renderStyle() !== next.renderStyle) _renderStyle.set(next.renderStyle);
     if (_autoOrbit() !== next.autoOrbit) _autoOrbit.set(next.autoOrbit);
     if (_showGrid() !== next.showGrid) _showGrid.set(next.showGrid);
@@ -277,6 +292,8 @@ export const activeDiagnostics = () => _diagnostics();
 export const replayMarkers = () => _replayMarkers();
 export const kirVersion = () => _kirVersion();
 export const replayEventCount = () => _replayEvents();
+export const accelerationMode = () => _accelerationMode();
+export const rendererStatus = () => _rendererStatus();
 export const renderStyle = () => _renderStyle();
 export const autoOrbitEnabled = () => _autoOrbit();
 export const showGridEnabled = () => _showGrid();

@@ -180,5 +180,16 @@
   "settings.kernel.runtime": "运行时信息",
   "settings.kernel.meta1": "KIR 协议：v%{version} · 已加载 .dmk 文件：%{files}",
   "settings.kernel.meta2": "SDF Lipschitz 上界：L = %{lipschitz} · ReplayLog 事件：%{events}",
-  "settings.kernel.renderer": "当前渲染后端：原生 wgpu GpuView（kiseki/viewport · 80B ExportInstanceAbi GPU 实例化 + WGSL 热重载）"
+  "settings.kernel.acceleration": "GPU Compute 加速",
+  "settings.kernel.auto": "自动",
+  "settings.kernel.autoDesc": "3D 网格实例达到 16,384 个时启用 GPU Compute。",
+  "settings.kernel.cpuDesc": "由 CPU 整理实例数据，画面仍由 GPU 绘制。",
+  "settings.kernel.gpuDesc": "只要有实例就启用 GPU Compute，不受数量限制。",
+  "settings.kernel.unavailable": "当前设备不支持 GPU Compute，将由 CPU 整理实例数据。",
+  "settings.kernel.pending": "打开播放器后即可检测图形设备。",
+  "settings.kernel.device": "%{device} · %{backend}",
+  "settings.kernel.execution": "上一帧执行路径 · %{path}     计算着色器 · %{support}",
+  "settings.kernel.supported": "支持",
+  "settings.kernel.unsupported": "不支持",
+  "settings.kernel.idle": "无实例"
 }

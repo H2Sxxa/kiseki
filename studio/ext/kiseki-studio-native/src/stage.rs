@@ -127,17 +127,17 @@ fn paint_kiseki_stage(session: &SharedSession, w: f32, h: f32) -> Painter {
             return p;
         };
         let cam = guard.camera(aspect);
-        let batch = guard.extract_batch(&cam);
+        let scene = guard.extract_batch(&cam);
         (
             cam,
             guard.sim_time as f32,
-            batch,
+            scene.batch,
             guard.show_grid,
             guard.show_target,
             guard.evaluated_entities(),
             guard.show_terrain,
-            guard.current_terrain_blocks(),
-            guard.current_solids(),
+            scene.blocks,
+            scene.solids,
             guard.emitter_origin(),
         )
     };
@@ -181,7 +181,7 @@ fn paint_kiseki_stage(session: &SharedSession, w: f32, h: f32) -> Painter {
         // 3a. Analytic solids (Box, Sphere, Capsule, Plane)
         if !solids.is_empty() {
             p = p.stroke_color(rgba_color(0.45, 0.85, 0.98, 0.58)).begin_path();
-            for (_, solid) in &solids {
+            for (_, solid) in solids.iter() {
                 match *solid {
                     AnalyticSolid::Box { min, max } => {
                         p = stroke_box_wireframe(
@@ -223,7 +223,7 @@ fn paint_kiseki_stage(session: &SharedSession, w: f32, h: f32) -> Painter {
         // 3b. Optional voxel terrain cubes
         if !blocks.is_empty() {
             p = p.stroke_color(rgba_color(0.66, 0.78, 0.98, 0.48)).begin_path();
-            for &[vx, vy, vz] in &blocks {
+            for &[vx, vy, vz] in blocks.iter() {
                 let x0 = vx as f64;
                 let y0 = vy as f64;
                 let z0 = vz as f64;

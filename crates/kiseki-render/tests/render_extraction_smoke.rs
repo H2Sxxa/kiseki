@@ -166,10 +166,23 @@ fn terrain_coupled_extraction_excludes_units_past_t_wall() {
         .expect("extract before wall");
     assert_eq!(before.instances.len(), 1);
 
-    let after = engine
-        .extract_export_batch_with_terrain(&world, &mut terrain, &camera, &lod, 0.8)
+    let (after, wall_clamped) = engine
+        .extract_terrain_batch_with_count(&world, &mut terrain, &camera, &lod, 0.8)
         .expect("extract after wall");
     assert_eq!(after.instances.len(), 0);
+    assert_eq!(wall_clamped, 1);
+
+    let distant = CameraSnapshot::looking_neg_z(
+        Vec3::new(2.0, 0.0, -20.0),
+        0.5,
+        100.0,
+        core::f64::consts::FRAC_PI_2,
+        16.0 / 9.0,
+    );
+    let (_, offscreen) = engine
+        .extract_terrain_batch_with_count(&world, &mut terrain, &distant, &lod, 0.8)
+        .expect("extract outside frustum");
+    assert_eq!(offscreen, 0);
 
     // Tier-1 SemanticRenderFrame enforces identical Corollary 1.4 terrain liveness.
     let sem_before = engine

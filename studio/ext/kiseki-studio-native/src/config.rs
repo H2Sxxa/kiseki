@@ -28,10 +28,21 @@ impl Default for GeneralConfig {
     }
 }
 
+/// Policy for preparing viewport instances. Rasterization always uses the GPU.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccelerationMode {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
 /// Persisted viewport preferences (`[viewport]` section).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ViewportConfig {
+    pub acceleration_mode: AccelerationMode,
     /// Built-in bullet render style (`"3d"` or `"2d"`).
     pub render_style: String,
     /// Whether the camera gently orbits during playback.
@@ -43,6 +54,7 @@ pub struct ViewportConfig {
 impl Default for ViewportConfig {
     fn default() -> Self {
         Self {
+            acceleration_mode: AccelerationMode::Auto,
             render_style: "3d".to_owned(),
             auto_orbit: true,
             show_grid: true,

@@ -147,7 +147,7 @@ impl KisekiEngine {
         lod_thresholds: &LodThresholds,
         timestamp: SimTime,
         mut on_visible: F,
-    ) -> Result<(usize, usize), CoreError>
+    ) -> Result<(usize, usize, usize), CoreError>
     where
         E: EnvironmentField,
         F: FnMut(SemanticInstance),
@@ -155,30 +155,13 @@ impl KisekiEngine {
         let frustum = ViewFrustum::from_camera(camera);
         let mut culled_count = 0usize;
         let mut appearance_eval_count = 0usize;
+        let mut wall_clamped = 0;
         let mut barrier_error: Option<CoreError> = None;
 
         world.for_each_alive_position(timestamp, |sample| {
             if barrier_error.is_some() {
                 return;
             }
-            match terrain.barrier.is_alive(
-                world,
-                terrain.env,
-                sample.unit_id,
-                timestamp,
-                terrain.advancement,
-            ) {
-                Ok(true) => {}
-                Ok(false) => {
-                    culled_count += 1;
-                    return;
-                }
-                Err(err) => {
-                    barrier_error = Some(err);
-                    return;
-                }
-            }
-
             let world_pos = sample.world_position;
             let radius = sample.segment.header.bounding_radius;
             if !frustum.intersects_sphere(world_pos, radius) {
@@ -192,6 +175,25 @@ impl KisekiEngine {
                 culled_count += 1;
                 return;
             };
+
+            match terrain.barrier.is_alive(
+                world,
+                terrain.env,
+                sample.unit_id,
+                timestamp,
+                terrain.advancement,
+            ) {
+                Ok(true) => {}
+                Ok(false) => {
+                    wall_clamped += 1;
+                    culled_count += 1;
+                    return;
+                }
+                Err(err) => {
+                    barrier_error = Some(err);
+                    return;
+                }
+            }
 
             let dt = timestamp - sample.segment.t_start;
             let mut appearance = eval_appearance(sample.segment, dt);
@@ -220,7 +222,7 @@ impl KisekiEngine {
         if let Some(err) = barrier_error {
             return Err(err);
         }
-        Ok((culled_count, appearance_eval_count))
+        Ok((culled_count, appearance_eval_count, wall_clamped))
     }
 
     /// Extracts a Tier-1 `repr(Rust)` [`SemanticRenderFrame`] while enforcing full
@@ -234,7 +236,7 @@ impl KisekiEngine {
         timestamp: SimTime,
     ) -> Result<SemanticRenderFrame, CoreError> {
         let mut instances = Vec::with_capacity(world.units().len().min(2048));
-        let (culled_count, appearance_eval_count) = Self::for_each_visible_instance_with_terrain(
+        let (culled_count, appearance_eval_count, _) = Self::for_each_visible_instance_with_terrain(
             world,
             terrain,
             camera,
@@ -262,8 +264,21 @@ impl KisekiEngine {
         lod_thresholds: &LodThresholds,
         timestamp: SimTime,
     ) -> Result<ExportBatch, CoreError> {
+        self.extract_terrain_batch_with_count(world, terrain, camera, lod_thresholds, timestamp)
+            .map(|(batch, _)| batch)
+    }
+
+    /// Returns the batch and the number of otherwise visible instances blocked by terrain.
+    pub fn extract_terrain_batch_with_count<E: EnvironmentField>(
+        &self,
+        world: &SimulationWorld,
+        terrain: &mut TerrainBarrierContext<'_, E>,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+    ) -> Result<(ExportBatch, usize), CoreError> {
         let mut instances = Vec::with_capacity(world.units().len().min(2048));
-        Self::for_each_visible_instance_with_terrain(
+        let (_, _, wall_clamped) = Self::for_each_visible_instance_with_terrain(
             world,
             terrain,
             camera,
@@ -271,7 +286,7 @@ impl KisekiEngine {
             timestamp,
             |inst| instances.push(ExportInstanceAbi::from(&inst)),
         )?;
-        Ok(ExportBatch { instances })
+        Ok((ExportBatch { instances }, wall_clamped))
     }
 
     /// Extracts visible units across 32k archetype columnar chunks in parallel via `rayon`,
