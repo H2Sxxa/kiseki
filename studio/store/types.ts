@@ -185,7 +185,7 @@ export const DEFAULT_SNAPSHOT: StudioSnapshot = {
   wallClamped: 0,
   lipschitzBound: 1.0,
   replayEvents: 0,
-  kirVersion: "0.2.0",
+  kirVersion: "—",
   worldName: "arena_demo",
   diagnostics: [],
   activeLines: [],

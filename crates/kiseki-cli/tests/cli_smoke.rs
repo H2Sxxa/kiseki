@@ -3,6 +3,7 @@
 use std::fs;
 
 use kiseki_cli::{CliError, check_file, compile_file, inspect_file, run_cli};
+use kiseki_ir::CURRENT_SCHEMA_VERSION;
 
 #[test]
 fn cli_compile_check_and_inspect_roundtrip_on_spell_demo() {
@@ -14,7 +15,7 @@ fn cli_compile_check_and_inspect_roundtrip_on_spell_demo() {
 
     let check_out = check_file(&demo_path).expect("check spell_demo.dmk");
     assert!(check_out.starts_with("ok "));
-    assert!(check_out.contains("schema 0.2.0"));
+    assert!(check_out.contains(&format!("schema {CURRENT_SCHEMA_VERSION}")));
 
     let out_kir = std::env::temp_dir().join("kiseki_cli_smoke_spell_demo.kir");
     let compile_out = compile_file(&demo_path, &out_kir).expect("compile spell_demo.dmk");
@@ -22,9 +23,8 @@ fn cli_compile_check_and_inspect_roundtrip_on_spell_demo() {
     assert!(out_kir.exists());
 
     let inspect_out = inspect_file(&out_kir).expect("inspect compiled .kir");
-    assert!(inspect_out.contains("schema: 0.2.0"));
-    assert!(inspect_out.contains("arc=1"));
-    assert!(inspect_out.contains("hermite=3"));
+    assert!(inspect_out.contains(&format!("schema: {CURRENT_SCHEMA_VERSION}")));
+    assert!(inspect_out.contains("arc=4, hermite=12)"));
 
     let _ = fs::remove_file(&out_kir);
 }

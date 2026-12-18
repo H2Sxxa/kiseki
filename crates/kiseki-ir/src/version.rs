@@ -4,12 +4,19 @@ use core::fmt;
 
 use crate::error::IrError;
 
-/// Current `.kir` schema version emitted and validated by this crate.
+/// The numeric components of the `kiseki-ir` Cargo package version.
 pub const CURRENT_SCHEMA_VERSION: SchemaVersion = SchemaVersion {
-    major: 0,
-    minor: 2,
-    patch: 0,
+    major: schema_component(env!("CARGO_PKG_VERSION_MAJOR")),
+    minor: schema_component(env!("CARGO_PKG_VERSION_MINOR")),
+    patch: schema_component(env!("CARGO_PKG_VERSION_PATCH")),
 };
+
+const fn schema_component(value: &str) -> u16 {
+    match u16::from_str_radix(value, 10) {
+        Ok(component) => component,
+        Err(_) => panic!("kiseki-ir package version component must fit in a .kir u16 field"),
+    }
+}
 
 /// Canonical maximum allowed anchor parent-chain depth.
 ///

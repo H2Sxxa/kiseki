@@ -307,7 +307,7 @@ impl StudioSession {
                 lipschitz_bound: 1.0,
                 replay_events: 0,
                 duration: 12.0,
-                kir_version: "0.2.0".to_owned(),
+                kir_version: CURRENT_SCHEMA_VERSION.to_string(),
                 world_name: String::new(),
             },
             revision: 1,
@@ -633,12 +633,6 @@ impl StudioSession {
         let shader_changed = self.resolve_active_shader();
         self.emit_schedules = parse_emit_schedules(source);
         self.telemetry.duration = parse_spell_duration(source).unwrap_or(12.0).max(1.0);
-        self.telemetry.kir_version = format!(
-            "{}.{}.{}",
-            CURRENT_SCHEMA_VERSION.major,
-            CURRENT_SCHEMA_VERSION.minor,
-            CURRENT_SCHEMA_VERSION.patch
-        );
         if self.rebuild_pending
             || world_changed
             || shader_changed
