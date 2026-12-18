@@ -1,4 +1,5 @@
 export { StudioButton } from "./Button";
+export { StudioSelect } from "./Select";
 export type { ButtonSize, ButtonVariant, StudioButtonProps } from "./Button";
 export { IconButton } from "./IconButton";
 export type { IconButtonProps, IconButtonVariant } from "./IconButton";
@@ -13,9 +14,7 @@ export type { StudioSwitchProps } from "./Switch";
 export { StudioPopover } from "./Popover";
 export type { StudioPopoverProps } from "./Popover";
 export {
-  closeStudioContextMenu,
   StudioContextMenu,
-  StudioContextMenuHost,
   StudioMenuItem,
   StudioMenuSeparator,
 } from "./ContextMenu";

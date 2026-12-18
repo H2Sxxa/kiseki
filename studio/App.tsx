@@ -5,7 +5,7 @@ import { NavRail } from "./components/NavRail";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StudioPage } from "./pages/StudioPage";
 import { activeRoute, startStudioTicker } from "./store/studioStore";
-import { StudioContextMenuHost, studioTokens } from "./ui";
+import { studioTokens } from "./ui";
 
 function App() {
   return (
@@ -27,7 +27,6 @@ function App() {
         if (route === "settings") return <SettingsPage />;
         return <StudioPage />;
       }}
-      <StudioContextMenuHost />
       <ToastHost />
     </View>
   );

@@ -2,7 +2,7 @@ import { KisekiStudio } from "kiseki-studio-native";
 import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Icon } from "nsh-icon";
-import { SlidersHorizontal } from "nsh-icon-lucide";
+import { Cpu, Gpu, SlidersHorizontal, WandSparkles } from "nsh-icon-lucide";
 import {
   accelerationMode,
   kirVersion,
@@ -12,7 +12,7 @@ import {
   replayEventCount,
   workspaceFiles,
 } from "../../store/studioStore";
-import { iconClass, StudioButton, studioTokens, Surface } from "../../ui";
+import { iconClass, StudioSelect, studioTokens, Surface } from "../../ui";
 import { SettingsDivider, SettingsRow, SettingsSectionHeader } from "./SettingsPrimitives";
 
 /** Live kernel version, Lipschitz bound, replay event count, and renderer diagnostics. */
@@ -55,16 +55,16 @@ export function KernelSettingsSection() {
           title={() => t("settings.kernel.acceleration")}
           description={modeDescription}
         >
-          {(["auto", "cpu", "gpu"] as const).map((mode) => (
-            <StudioButton
-              label={mode === "auto" ? t("settings.kernel.auto") : mode.toUpperCase()}
-              variant="chip"
-              size="sm"
-              selected={accelerationMode() === mode}
-              disabled={mode === "gpu" && unsupported()}
-              onPress={() => setAccelerationMode(mode)}
-            />
-          ))}
+          <StudioSelect
+            label={t("settings.kernel.acceleration")}
+            value={accelerationMode()}
+            items={[
+              { value: "auto", title: t("settings.kernel.auto"), icon: WandSparkles },
+              { value: "cpu", title: "CPU", icon: Cpu },
+              { value: "gpu", title: "GPU", icon: Gpu, disabled: unsupported() },
+            ]}
+            onChange={setAccelerationMode}
+          />
         </SettingsRow>
         <SettingsDivider />
         <Text style={{ fontSize: 12, color: studioTokens().text.secondary }}>
