@@ -127,18 +127,12 @@ fn compile_time_instance_budget_rejects_pattern_explosion() {
 }
 
 #[test]
-fn bindings_and_requires_manifest_emits_and_rejects_implicit_optional_default() {
+fn import_manifest_emits_and_rejects_legacy_bindings_syntax() {
     let valid = r#"
-        bindings {
-            required asset bullet_mesh
-            required material additive_glow
-            optional parameter difficulty = 1.5
-        }
-
-        requires {
-            tag(player)
-            tag(boss)
-        }
+        import asset { bullet_mesh }
+        import material { additive_glow }
+        import parameter { difficulty = 1.5 }
+        import tag { player, boss }
 
         shot orb {
             trajectory: static(0.0, 0.0, 0.0)
@@ -150,7 +144,7 @@ fn bindings_and_requires_manifest_emits_and_rejects_implicit_optional_default() 
         }
     "#;
 
-    let program = compile_dmk_to_program(valid).expect("compile with bindings");
+    let program = compile_dmk_to_program(valid).expect("compile with imports");
     assert_eq!(program.manifest.bindings.len(), 3);
     assert_eq!(program.manifest.required_tags, vec!["player", "boss"]);
 
@@ -158,17 +152,17 @@ fn bindings_and_requires_manifest_emits_and_rejects_implicit_optional_default() 
     let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode manifest");
     assert_eq!(decoded.manifest, program.manifest);
 
-    // Optional binding without explicit deterministic default must be rejected.
-    let invalid = r#"
+    // Legacy `bindings {}` syntax is removed in v1.
+    let legacy = r#"
         bindings {
-            optional parameter difficulty
+            optional parameter difficulty = 1.5
         }
         shot orb {
             trajectory: static(0.0, 0.0, 0.0)
             sdf: sphere(0.2)
         }
     "#;
-    assert!(compile_dmk_to_program(invalid).is_err());
+    assert!(compile_dmk_to_program(legacy).is_err());
 }
 
 #[test]
@@ -260,6 +254,79 @@ fn repeat_2048_sphere_and_1m_scale_compile_compactly_with_isomorphic_folding() {
             ..
         }
     ));
+}
+
+#[test]
+fn let_constants_shot_inheritance_reset_and_unified_trigger_blocks() {
+    let src = r#"
+        import tag { player, caster }
+
+        let SPEED = 8.0
+        let HALF_SPEED = SPEED / 2.0
+        let RING_COUNT = 6 * 2
+        let SPLIT_T = 0.5 + 0.25
+
+        shot child_spark {
+            trajectory: linear(0.0, 0.0, 0.0; HALF_SPEED, 0.0, 0.0)
+            sdf: sphere(0.15)
+            lifetime: 2.0
+        }
+
+        emitter spark_ring {
+            repeat 4 ring(radius: 0.2, at: 0.0) {
+                emit(child_spark)
+            }
+        }
+
+        shot base_orb {
+            trajectory: linear(0.0, 0.0, 0.0; SPEED, 0.0, 0.0)
+            sdf: sphere(0.25)
+            lifetime: 5.0
+            color: 1.0, 0.5, 0.2, 1.0
+            emissive: 1.5
+            on enter(player & !caster, 2.5) {
+                speed_scale: 0.2
+                accel: (0.0, -1.0, 0.0)
+                emissive: 3.0
+            }
+            on exit(player & !caster, 2.5) {
+                reset
+            }
+            on time(SPLIT_T) {
+                reset(style)
+                burst(spark_ring)
+            }
+        }
+
+        shot variant_orb : base_orb {
+            color: 0.2, 0.8, 1.0, 1.0
+            emissive: 2.2
+        }
+
+        repeat RING_COUNT ring(radius: 1.0, at: 0.25) {
+            alt(base_orb, variant_orb)
+        }
+    "#;
+
+    let program = compile_dmk_to_program(src).expect("modernized .dmk compiles cleanly");
+    // 12 parents + 12 * 4 burst children = 60 instances.
+    assert_eq!(program.total_instance_count().expect("count"), 60);
+    // 3 unique templates: base_orb, variant_orb, child_spark.
+    assert_eq!(program.templates.len(), 3);
+    // Both base_orb and variant_orb inherited the enter/exit/time triggers.
+    assert_eq!(program.templates[0].triggers.len(), 3);
+    assert_eq!(program.templates[2].triggers.len(), 3);
+
+    // Every real spell under assets/spells/*.dmk must compile without errors.
+    let spells_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells");
+    for entry in std::fs::read_dir(spells_dir).expect("read assets/spells") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|e| e.to_str()) == Some("dmk") {
+            let content = std::fs::read_to_string(&path).expect("read spell");
+            compile_dmk_to_program(&content)
+                .unwrap_or_else(|e| panic!("spell {} failed to compile: {e}", path.display()));
+        }
+    }
 }
 
 #[test]

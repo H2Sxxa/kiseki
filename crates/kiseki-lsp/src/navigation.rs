@@ -13,8 +13,6 @@ pub(crate) enum BlockKind {
     Repeat,
     Spell,
     Phase,
-    Bindings,
-    Requires,
 }
 
 /// Enclosing `.world` block kind at a given line.
@@ -67,10 +65,6 @@ pub(crate) fn enclosing_block_kind(source: &str, target_line: usize) -> BlockKin
                 BlockKind::Spell
             } else if trimmed.starts_with("phase ") {
                 BlockKind::Phase
-            } else if trimmed.starts_with("bindings") {
-                BlockKind::Bindings
-            } else if trimmed.starts_with("requires") {
-                BlockKind::Requires
             } else {
                 stack.last().copied().unwrap_or(BlockKind::TopLevel)
             };
@@ -110,7 +104,6 @@ pub(crate) fn enclosing_world_block_kind(source: &str, target_line: usize) -> Wo
 pub(crate) fn extract_imported_assets(source: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_import_asset_brace = false;
-    let mut in_bindings = false;
 
     for raw in source.lines() {
         let trimmed = raw.split("//").next().unwrap_or(raw).trim();
@@ -125,22 +118,6 @@ pub(crate) fn extract_imported_assets(source: &str) -> Vec<String> {
                 trimmed
             };
             push_asset_csv(body, &mut out);
-            continue;
-        }
-        if in_bindings {
-            if trimmed == "}" {
-                in_bindings = false;
-                continue;
-            }
-            let lhs = trimmed.split('=').next().unwrap_or(trimmed);
-            let parts: Vec<&str> = lhs.split_whitespace().collect();
-            if parts.len() == 3 && parts[1] == "asset" {
-                push_unique(&mut out, parts[2]);
-            }
-            continue;
-        }
-        if trimmed == "bindings {" || trimmed.starts_with("bindings{") {
-            in_bindings = true;
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("import ") {

@@ -12,7 +12,7 @@ const SAMPLE_VALID_DMK: &str = r#"shot crimson_orb {
     atlas: 1
 }
 
-repeat 16 ring(radius: 1.0, t_birth: 0.0) {
+repeat 16 ring(radius: 1.0, at: 0.0) {
     alt(crimson_orb)
 }
 "#;
@@ -26,7 +26,7 @@ fn diagnostics_report_clean_valid_dmk_and_flag_unprovable_lipschitz() {
     sdf: warp(sphere(0.3))
     lifetime: 3.0
 }
-repeat 4 ring(radius: 1.0, t_birth: 0.0) {
+repeat 4 ring(radius: 1.0, at: 0.0) {
     emit(bad_warp)
 }
 "#;
@@ -100,4 +100,53 @@ fn completion_hover_and_goto_definition_work_on_declared_shots() {
     let loc = goto_definition_dmk(SAMPLE_VALID_DMK, &uri, Position::new(10, 10))
         .expect("definition location");
     assert_eq!(loc.range.start.line, 0);
+}
+
+#[test]
+fn context_aware_semantic_tokens_distinguish_import_kinds_and_attributes() {
+    use kiseki_lsp::{LanguageKind, SemanticTokenKind, semantic_tokens};
+
+    let src = r#"let SPEED = 8.0
+import asset { orb_glow }
+shot foo : bar {
+    asset: orb_glow
+    color_cycle: (1.0, 0.2, 0.2), (0.2, 0.8, 1.0); 2.0 smooth
+    on wall_hit: reflect(1.0, 3)
+    on exit(player, 2.0) {
+        speed_scale: 1.0
+        reset
+    }
+}
+repeat 16 sphere(radius: 1.0, at: 0.0) {
+    emit(foo)
+}
+emit foo(repeat: 10, at: 0.0)"#;
+
+    let tokens = semantic_tokens(src, LanguageKind::Dmk);
+    let find = |line: u32, text: &str| -> SemanticTokenKind {
+        let line_str = src.lines().nth(line as usize).expect("line");
+        let start = line_str.find(text).expect("substring") as u32;
+        tokens
+            .iter()
+            .find(|t| t.line == line && t.start_col == start)
+            .unwrap_or_else(|| panic!("missing token for '{text}' on line {line}"))
+            .kind
+    };
+
+    assert_eq!(find(0, "let"), SemanticTokenKind::Keyword);
+    assert_eq!(find(0, "SPEED"), SemanticTokenKind::Title);
+    // `asset` after `import` is a contextual Keyword, while `asset:` is an Attr!
+    assert_eq!(find(1, "import"), SemanticTokenKind::Keyword);
+    assert_eq!(find(1, "asset"), SemanticTokenKind::Keyword);
+    assert_eq!(find(3, "asset"), SemanticTokenKind::Attr);
+    assert_eq!(find(4, "color_cycle"), SemanticTokenKind::Attr);
+    // `on wall_hit:` highlights `on` as Keyword and `wall_hit` as Built.
+    assert_eq!(find(5, "on"), SemanticTokenKind::Keyword);
+    assert_eq!(find(5, "wall_hit"), SemanticTokenKind::Built);
+    assert_eq!(find(7, "speed_scale"), SemanticTokenKind::Attr);
+    assert_eq!(find(8, "reset"), SemanticTokenKind::Keyword);
+    // Pattern `sphere` is Built (consistent with `ring`/`fan`/`spiral`/`point`).
+    assert_eq!(find(11, "sphere"), SemanticTokenKind::Built);
+    // Named arg `repeat:` is Attr, not Keyword!
+    assert_eq!(find(14, "repeat"), SemanticTokenKind::Attr);
 }

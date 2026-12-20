@@ -3,7 +3,7 @@
 use kiseki_ir::{AttachMode, BindingKind, ColorCycle, TriggerRule, Vec3};
 pub use kiseki_ir::SpawnPattern;
 
-/// Static resource or parameter binding declaration inside a `bindings { ... }` block.
+/// Static resource or parameter binding declaration from `import <kind> ...`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BindingDecl {
     /// 1-based declaration line number.
@@ -23,7 +23,7 @@ pub struct BindingDecl {
 pub struct DmkModule {
     /// Static resource and parameter binding declarations.
     pub bindings: Vec<BindingDecl>,
-    /// Required entity tags declared in `requires { tag(...) }` blocks.
+    /// Required entity tags declared via `import tag { ... }`.
     pub required_tags: Vec<String>,
     /// Named `shot` template declarations.
     pub shots: Vec<ShotDecl>,

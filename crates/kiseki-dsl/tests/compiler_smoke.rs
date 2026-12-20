@@ -26,7 +26,7 @@ fn alternating_repeat_ring_folds_into_at_most_two_shared_templates() {
             atlas: 2
         }
 
-        repeat 32 ring(radius: 1.5, t_birth: 0.0, group: 1, mask: 2) {
+        repeat 32 ring(radius: 1.5, at: 0.0, group: 1, mask: 2) {
             alt(red_orb, blue_lance)
         }
     "#;
@@ -57,7 +57,7 @@ fn unprovable_lipschitz_expression_fails_at_compile_time() {
             lifetime: 3.0
         }
 
-        repeat 4 ring(radius: 1.0, t_birth: 0.0) {
+        repeat 4 ring(radius: 1.0, at: 0.0) {
             emit(unprovable_shot)
         }
     "#;
@@ -79,7 +79,7 @@ fn unprovable_lipschitz_expression_fails_at_compile_time() {
             lifetime: 3.0
         }
 
-        repeat 4 ring(radius: 1.0, t_birth: 0.0) {
+        repeat 4 ring(radius: 1.0, at: 0.0) {
             emit(bounded_warp_shot)
         }
     "#;

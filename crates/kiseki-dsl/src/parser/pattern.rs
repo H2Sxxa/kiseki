@@ -4,11 +4,13 @@ use kiseki_ir::Vec3;
 
 use crate::ast::{EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern, SpellDecl};
 use crate::error::DslError;
+use crate::parser::const_expr::ConstEnv;
 use crate::parser::{parse_f64, parse_named_block_header, parse_u32, split_top_level};
 
 pub(crate) fn parse_emitter_block(
     lines: &[(usize, &str)],
     start_idx: usize,
+    consts: &ConstEnv,
 ) -> Result<(EmitterDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let name = parse_named_block_header(header, "emitter", header_line)?.to_string();
@@ -28,7 +30,7 @@ pub(crate) fn parse_emitter_block(
             break;
         }
         if text.starts_with("repeat ") {
-            let (emission, next_idx) = parse_repeat_block(lines, idx)?;
+            let (emission, next_idx) = parse_repeat_block(lines, idx, consts)?;
             emissions.push(emission);
             idx = next_idx;
         } else {
@@ -61,6 +63,7 @@ pub(crate) fn parse_emitter_block(
 pub(crate) fn parse_spell_block(
     lines: &[(usize, &str)],
     start_idx: usize,
+    consts: &ConstEnv,
 ) -> Result<(SpellDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let name = parse_named_block_header(header, "spell", header_line)?.to_string();
@@ -82,13 +85,13 @@ pub(crate) fn parse_spell_block(
             break;
         }
         if text.starts_with("phase ") {
-            let (phase, next_idx) = parse_phase_block(lines, idx)?;
+            let (phase, next_idx) = parse_phase_block(lines, idx, consts)?;
             phases.push(phase);
             idx = next_idx;
         } else if let Some((k, v)) = text.split_once(':') {
             match k.trim() {
                 "duration" => {
-                    duration = parse_f64(v.trim(), line_no)?;
+                    duration = parse_f64(v.trim(), line_no, consts)?;
                     idx += 1;
                 }
                 other => {
@@ -127,6 +130,7 @@ pub(crate) fn parse_spell_block(
 fn parse_phase_block(
     lines: &[(usize, &str)],
     start_idx: usize,
+    consts: &ConstEnv,
 ) -> Result<(PhaseDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let name = parse_named_block_header(header, "phase", header_line)?.to_string();
@@ -146,7 +150,7 @@ fn parse_phase_block(
             break;
         }
         if let Some(rest) = text.strip_prefix("emit ") {
-            emits.push(parse_phase_emit(rest.trim(), line_no)?);
+            emits.push(parse_phase_emit(rest.trim(), line_no, consts)?);
         } else {
             return Err(DslError::Parse {
                 line: line_no,
@@ -174,7 +178,11 @@ fn parse_phase_block(
     ))
 }
 
-fn parse_phase_emit(text: &str, line: usize) -> Result<PhaseEmitDecl, DslError> {
+fn parse_phase_emit(
+    text: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<PhaseEmitDecl, DslError> {
     let mut t_start = 0.0;
     let mut repeat_count = 1u32;
     let mut every = 0.0;
@@ -192,10 +200,10 @@ fn parse_phase_emit(text: &str, line: usize) -> Result<PhaseEmitDecl, DslError> 
                     message: format!("expected 'key: value' in emit args, found '{arg}'"),
                 })?;
                 match k.trim() {
-                    "at" => t_start = parse_f64(v.trim(), line)?,
-                    "repeat" => repeat_count = parse_u32(v.trim(), line)?,
-                    "every" => every = parse_f64(v.trim(), line)?,
-                    "phase_step" => phase_step_deg = parse_f64(v.trim(), line)?,
+                    "at" => t_start = parse_f64(v.trim(), line, consts)?,
+                    "repeat" => repeat_count = parse_u32(v.trim(), line, consts)?,
+                    "every" => every = parse_f64(v.trim(), line, consts)?,
+                    "phase_step" => phase_step_deg = parse_f64(v.trim(), line, consts)?,
                     other => {
                         return Err(DslError::Parse {
                             line,
@@ -236,6 +244,7 @@ fn parse_phase_emit(text: &str, line: usize) -> Result<PhaseEmitDecl, DslError> 
 pub(crate) fn parse_repeat_block(
     lines: &[(usize, &str)],
     start_idx: usize,
+    consts: &ConstEnv,
 ) -> Result<(EmissionDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let rest = header
@@ -253,9 +262,9 @@ pub(crate) fn parse_repeat_block(
                 line: header_line,
                 message: "expected repeat count followed by '<pattern>(...)'".to_string(),
             })?;
-    let count = parse_u32(count_str.trim(), header_line)?;
+    let count = parse_u32(count_str.trim(), header_line, consts)?;
     let (pattern, t_birth, collision_group, collision_mask) =
-        parse_pattern_call(pattern_part.trim(), header_line)?;
+        parse_pattern_call(pattern_part.trim(), header_line, consts)?;
 
     let mut branches = Vec::new();
     let mut idx = start_idx + 1;
@@ -322,10 +331,11 @@ pub(crate) fn parse_repeat_block(
 fn parse_pattern_call(
     text: &str,
     line: usize,
+    consts: &ConstEnv,
 ) -> Result<(SpawnPattern, f64, u32, u32), DslError> {
     let (kind, rest) = text.split_once('(').ok_or_else(|| DslError::Parse {
         line,
-        message: format!("expected pattern call '<point|ring|fan|spiral>(...)', found '{text}'"),
+        message: format!("expected pattern call '<point|ring|fan|spiral|sphere>(...)', found '{text}'"),
     })?;
     let args_str = rest.strip_suffix(')').ok_or_else(|| DslError::Parse {
         line,
@@ -345,20 +355,20 @@ fn parse_pattern_call(
             let key = k.trim();
             let val = v.trim();
             match key {
-                "t_birth" => t_birth = parse_f64(val, line)?,
-                "group" => collision_group = parse_u32(val, line)?,
-                "mask" => collision_mask = parse_u32(val, line)?,
+                "at" => t_birth = parse_f64(val, line, consts)?,
+                "group" => collision_group = parse_u32(val, line, consts)?,
+                "mask" => collision_mask = parse_u32(val, line, consts)?,
                 _ => pairs.push((key, val)),
             }
         }
     }
 
     let pattern = match kind.trim() {
-        "point" => parse_point_pattern(&pairs, line)?,
-        "ring" => parse_ring_pattern(&pairs, line)?,
-        "fan" => parse_fan_pattern(&pairs, line)?,
-        "sphere" => parse_sphere_pattern(&pairs, line)?,
-        "spiral" => parse_spiral_pattern(&pairs, line)?,
+        "point" => parse_point_pattern(&pairs, line, consts)?,
+        "ring" => parse_ring_pattern(&pairs, line, consts)?,
+        "fan" => parse_fan_pattern(&pairs, line, consts)?,
+        "sphere" => parse_sphere_pattern(&pairs, line, consts)?,
+        "spiral" => parse_spiral_pattern(&pairs, line, consts)?,
         other => {
             return Err(DslError::Parse {
                 line,
@@ -371,15 +381,19 @@ fn parse_pattern_call(
     Ok((pattern, t_birth, collision_group, collision_mask))
 }
 
-fn parse_point_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPattern, DslError> {
+fn parse_point_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
     let (mut x, mut y, mut z, mut yaw_deg, mut pitch_deg) = (0.0, 0.0, 0.0, 0.0, 0.0);
     for &(k, v) in pairs {
         match k {
-            "x" => x = parse_f64(v, line)?,
-            "y" => y = parse_f64(v, line)?,
-            "z" => z = parse_f64(v, line)?,
-            "yaw" => yaw_deg = parse_f64(v, line)?,
-            "pitch" => pitch_deg = parse_f64(v, line)?,
+            "x" => x = parse_f64(v, line, consts)?,
+            "y" => y = parse_f64(v, line, consts)?,
+            "z" => z = parse_f64(v, line, consts)?,
+            "yaw" => yaw_deg = parse_f64(v, line, consts)?,
+            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
             other => {
                 return Err(DslError::Parse {
                     line,
@@ -395,13 +409,17 @@ fn parse_point_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPatte
     })
 }
 
-fn parse_ring_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPattern, DslError> {
+fn parse_ring_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
     let (mut radius, mut phase_deg, mut tilt_deg) = (0.0, 0.0, 0.0);
     for &(k, v) in pairs {
         match k {
-            "radius" => radius = parse_f64(v, line)?,
-            "phase" => phase_deg = parse_f64(v, line)?,
-            "tilt" => tilt_deg = parse_f64(v, line)?,
+            "radius" => radius = parse_f64(v, line, consts)?,
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
+            "tilt" => tilt_deg = parse_f64(v, line, consts)?,
             other => {
                 return Err(DslError::Parse {
                     line,
@@ -417,14 +435,18 @@ fn parse_ring_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPatter
     })
 }
 
-fn parse_fan_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPattern, DslError> {
+fn parse_fan_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
     let (mut spread_deg, mut radius, mut phase_deg, mut pitch_deg) = (90.0, 0.0, 0.0, 0.0);
     for &(k, v) in pairs {
         match k {
-            "spread" => spread_deg = parse_f64(v, line)?,
-            "radius" => radius = parse_f64(v, line)?,
-            "phase" => phase_deg = parse_f64(v, line)?,
-            "pitch" => pitch_deg = parse_f64(v, line)?,
+            "spread" => spread_deg = parse_f64(v, line, consts)?,
+            "radius" => radius = parse_f64(v, line, consts)?,
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
+            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
             other => {
                 return Err(DslError::Parse {
                     line,
@@ -441,12 +463,16 @@ fn parse_fan_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPattern
     })
 }
 
-fn parse_sphere_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPattern, DslError> {
+fn parse_sphere_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
     let (mut radius, mut phase_deg) = (0.0, 0.0);
     for &(k, v) in pairs {
         match k {
-            "radius" => radius = parse_f64(v, line)?,
-            "phase" => phase_deg = parse_f64(v, line)?,
+            "radius" => radius = parse_f64(v, line, consts)?,
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
             other => {
                 return Err(DslError::Parse {
                     line,
@@ -458,16 +484,20 @@ fn parse_sphere_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPatt
     Ok(SpawnPattern::Sphere { radius, phase_deg })
 }
 
-fn parse_spiral_pattern(pairs: &[(&str, &str)], line: usize) -> Result<SpawnPattern, DslError> {
+fn parse_spiral_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
     let (mut turns, mut radius_start, mut radius_end, mut dt, mut phase_deg) =
         (1.0, 0.0, 1.0, 0.05, 0.0);
     for &(k, v) in pairs {
         match k {
-            "turns" => turns = parse_f64(v, line)?,
-            "radius_start" => radius_start = parse_f64(v, line)?,
-            "radius_end" => radius_end = parse_f64(v, line)?,
-            "dt" => dt = parse_f64(v, line)?,
-            "phase" => phase_deg = parse_f64(v, line)?,
+            "turns" => turns = parse_f64(v, line, consts)?,
+            "radius_start" => radius_start = parse_f64(v, line, consts)?,
+            "radius_end" => radius_end = parse_f64(v, line, consts)?,
+            "dt" => dt = parse_f64(v, line, consts)?,
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
             other => {
                 return Err(DslError::Parse {
                     line,

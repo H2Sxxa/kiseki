@@ -375,7 +375,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     ("radius", "f64", "radius: ${1:1.2}", "Ring spawn radius in world units."),
                     ("phase", "deg", "phase: ${1:0.0}", "Starting yaw angle in degrees."),
                     ("tilt", "deg", "tilt: ${1:45.0}", "3D ring plane tilt in degrees around the X axis."),
-                    ("t_birth", "f64 (s)", "t_birth: ${1:0.0}", "Base birth timestamp offset."),
+                    ("at", "f64 (s)", "at: ${1:0.0}", "Base birth timestamp offset."),
                     ("group", "u32", "group: ${1:1}", "Collision group bitmask."),
                     ("mask", "u32", "mask: ${1:2}", "Collision filter bitmask."),
                 ],
@@ -390,7 +390,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     ("radius", "f64", "radius: ${1:1.0}", "Spawn arc radius."),
                     ("phase", "deg", "phase: ${1:-30.0}", "Starting yaw angle in degrees."),
                     ("pitch", "deg", "pitch: ${1:20.0}", "3D elevation pitch angle in degrees."),
-                    ("t_birth", "f64 (s)", "t_birth: ${1:0.0}", "Base birth timestamp offset."),
+                    ("at", "f64 (s)", "at: ${1:0.0}", "Base birth timestamp offset."),
                     ("group", "u32", "group: ${1:1}", "Collision group bitmask."),
                     ("mask", "u32", "mask: ${1:2}", "Collision filter bitmask."),
                 ],
@@ -406,7 +406,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     ("radius_end", "f64", "radius_end: ${1:2.5}", "Ending spiral radius."),
                     ("dt", "f64 (s)", "dt: ${1:0.05}", "Time step between consecutive spiral shots."),
                     ("phase", "deg", "phase: ${1:0.0}", "Starting yaw angle in degrees."),
-                    ("t_birth", "f64 (s)", "t_birth: ${1:0.0}", "Base birth timestamp offset."),
+                    ("at", "f64 (s)", "at: ${1:0.0}", "Base birth timestamp offset."),
                 ],
             );
         }
@@ -419,7 +419,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     ("y", "f64", "y: ${1:0.0}", "Local Y spawn offset."),
                     ("z", "f64", "z: ${1:0.0}", "Local Z spawn offset."),
                     ("yaw", "deg", "yaw: ${1:0.0}", "Yaw rotation in degrees around +Y."),
-                    ("t_birth", "f64 (s)", "t_birth: ${1:0.0}", "Base birth timestamp offset."),
+                    ("at", "f64 (s)", "at: ${1:0.0}", "Base birth timestamp offset."),
                 ],
             );
         }
@@ -513,8 +513,8 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             snippet_item(
                 "on exit",
                 "exit(tag_expr, radius) { ... }",
-                "on exit(${1:living & !caster}, ${2:2.8}) {\n        speed_scale: 1.0\n        restore_appearance\n    }",
-                "Restore or patch attributes when exiting matching entity radius.",
+                "on exit(${1:living & !caster}, ${2:2.8}) {\n        reset\n    }",
+                "Restore or patch attributes when exiting matching entity radius (`reset`, `reset(style)`, `reset(speed)`).",
             ),
             snippet_item(
                 "atlas",
@@ -575,18 +575,6 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             }
             items
         }
-        BlockKind::Bindings => vec![
-            snippet_item("required asset", "required asset <sym>", "required asset ${1:star_5}", "Declare a required symbolic asset binding."),
-            snippet_item("optional parameter", "optional parameter <sym> = <val>", "optional parameter ${1:difficulty} = 1.0", "Declare an optional parameter with deterministic default."),
-            snippet_item("required material", "required material <sym>", "required material ${1:plasma}", "Declare a required symbolic material binding."),
-            snippet_item("required anchor", "required anchor <sym>", "required anchor ${1:boss_origin}", "Declare a required world-space anchor binding."),
-        ],
-        BlockKind::Requires => vec![snippet_item(
-            "tag",
-            "tag(<name>)",
-            "tag(${1:player})",
-            "Require a host entity snapshot tag.",
-        )],
         BlockKind::TopLevel => {
             let mut items = vec![
                 snippet_item(

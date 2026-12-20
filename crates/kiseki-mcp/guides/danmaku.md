@@ -40,5 +40,5 @@ color_cycle: (1.0, 0.12, 0.12), (1.0, 0.96, 0.18); 12.0 step
 - **Odd/Even Aimed Fan**: `repeat 5 fan(spread: 40.0, ...)` (odd: forces dodging sideways) or `repeat 4 fan(...)` (even: safe center gap) combined with `aim: player, <speed>`.
 - **Time-Stop Freeze & Dash (Sakuya)**: `on time(0.75) { speed_scale: 0.0; color: ... }` followed by `on time(1.75) { speed_scale: 1.65 }`.
 - **1-to-N Spherical Firework**: Launch slow `heart` shells via `sphere(...)`, then `on time(0.95): burst(child_sphere_emitter)`.
-- **Proximity Slowdown & Warning (Sentinel)**: `on enter(living & !caster, 2.8) { speed_scale: 0.24; color_cycle: ...; emissive: 3.0 }` + `on exit(...) { speed_scale: 1.0; restore_appearance }`.
+- **Proximity Slowdown & Warning (Sentinel)**: `on enter(living & !caster, 2.8) { speed_scale: 0.24; color_cycle: ...; emissive: 3.0 }` + `on exit(...) { reset }`.
 - **Master Spark Beam**: `sdf: capsule(0.0, 0.0, 0.0; 18.0, 0.0, 0.0; 1.1)` with `asset: beam_rainbow` (or `beam_laser` / `beam_solid`).

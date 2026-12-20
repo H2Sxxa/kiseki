@@ -2,12 +2,17 @@
 
 use crate::ast::{SdfExpr, TrajectoryExpr};
 use crate::error::DslError;
+use crate::parser::const_expr::ConstEnv;
 use crate::parser::{parse_f64, parse_vec3, split_top_level};
 
-pub(crate) fn parse_trajectory_expr(text: &str, line: usize) -> Result<TrajectoryExpr, DslError> {
+pub(crate) fn parse_trajectory_expr(
+    text: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<TrajectoryExpr, DslError> {
     if let Some(inner) = text.strip_prefix("static(").and_then(|s| s.strip_suffix(')')) {
         return Ok(TrajectoryExpr::Static {
-            origin: parse_vec3(inner, line)?,
+            origin: parse_vec3(inner, line, consts)?,
         });
     }
     if let Some(inner) = text.strip_prefix("linear(").and_then(|s| s.strip_suffix(')')) {
@@ -19,8 +24,8 @@ pub(crate) fn parse_trajectory_expr(text: &str, line: usize) -> Result<Trajector
             });
         }
         return Ok(TrajectoryExpr::Linear {
-            origin: parse_vec3(parts[0], line)?,
-            velocity: parse_vec3(parts[1], line)?,
+            origin: parse_vec3(parts[0], line, consts)?,
+            velocity: parse_vec3(parts[1], line, consts)?,
         });
     }
     if let Some(inner) = text.strip_prefix("accel(").and_then(|s| s.strip_suffix(')')) {
@@ -32,9 +37,9 @@ pub(crate) fn parse_trajectory_expr(text: &str, line: usize) -> Result<Trajector
             });
         }
         return Ok(TrajectoryExpr::ConstantAcceleration {
-            origin: parse_vec3(parts[0], line)?,
-            velocity: parse_vec3(parts[1], line)?,
-            acceleration: parse_vec3(parts[2], line)?,
+            origin: parse_vec3(parts[0], line, consts)?,
+            velocity: parse_vec3(parts[1], line, consts)?,
+            acceleration: parse_vec3(parts[2], line, consts)?,
         });
     }
     if let Some(inner) = text.strip_prefix("arc(").and_then(|s| s.strip_suffix(')')) {
@@ -47,20 +52,20 @@ pub(crate) fn parse_trajectory_expr(text: &str, line: usize) -> Result<Trajector
             });
         }
         let axial_velocity = if parts.len() == 5 {
-            parse_f64(parts[4].trim(), line)?
+            parse_f64(parts[4].trim(), line, consts)?
         } else {
             0.0
         };
         return Ok(TrajectoryExpr::CircularArc {
-            center: parse_vec3(parts[0], line)?,
-            radius: parse_f64(parts[1].trim(), line)?,
-            initial_angle_deg: parse_f64(parts[2].trim(), line)?,
-            angular_velocity_deg: parse_f64(parts[3].trim(), line)?,
+            center: parse_vec3(parts[0], line, consts)?,
+            radius: parse_f64(parts[1].trim(), line, consts)?,
+            initial_angle_deg: parse_f64(parts[2].trim(), line, consts)?,
+            angular_velocity_deg: parse_f64(parts[3].trim(), line, consts)?,
             axial_velocity,
         });
     }
     if let Some(inner) = text.strip_prefix("spline(").and_then(|s| s.strip_suffix(')')) {
-        return parse_spline_expr(inner, line);
+        return parse_spline_expr(inner, line, consts);
     }
     Err(DslError::Parse {
         line,
@@ -68,7 +73,11 @@ pub(crate) fn parse_trajectory_expr(text: &str, line: usize) -> Result<Trajector
     })
 }
 
-fn parse_spline_expr(inner: &str, line: usize) -> Result<TrajectoryExpr, DslError> {
+fn parse_spline_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<TrajectoryExpr, DslError> {
     let parts = split_top_level(inner, ';');
     if parts.len() != 2 {
         return Err(DslError::Parse {
@@ -88,20 +97,24 @@ fn parse_spline_expr(inner: &str, line: usize) -> Result<TrajectoryExpr, DslErro
                     "expected parenthesized spline waypoint '(x, y, z)', found '{trimmed}'"
                 ),
             })?;
-        waypoints.push(parse_vec3(coords, line)?);
+        waypoints.push(parse_vec3(coords, line, consts)?);
     }
-    let duration = parse_f64(parts[1].trim(), line)?;
+    let duration = parse_f64(parts[1].trim(), line, consts)?;
     Ok(TrajectoryExpr::Spline {
         waypoints,
         duration,
     })
 }
 
-pub(crate) fn parse_sdf_expr(text: &str, line: usize) -> Result<SdfExpr, DslError> {
+pub(crate) fn parse_sdf_expr(
+    text: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SdfExpr, DslError> {
     let text = text.trim();
     if let Some(inner) = text.strip_prefix("sphere(").and_then(|s| s.strip_suffix(')')) {
         return Ok(SdfExpr::Sphere {
-            radius: parse_f64(inner.trim(), line)?,
+            radius: parse_f64(inner.trim(), line, consts)?,
         });
     }
     if let Some(inner) = text.strip_prefix("capsule(").and_then(|s| s.strip_suffix(')')) {
@@ -113,9 +126,9 @@ pub(crate) fn parse_sdf_expr(text: &str, line: usize) -> Result<SdfExpr, DslErro
             });
         }
         return Ok(SdfExpr::Capsule {
-            start: parse_vec3(parts[0], line)?,
-            end: parse_vec3(parts[1], line)?,
-            radius: parse_f64(parts[2].trim(), line)?,
+            start: parse_vec3(parts[0], line, consts)?,
+            end: parse_vec3(parts[1], line, consts)?,
+            radius: parse_f64(parts[2].trim(), line, consts)?,
         });
     }
     if let Some(inner) = text.strip_prefix("union(").and_then(|s| s.strip_suffix(')')) {
@@ -127,8 +140,8 @@ pub(crate) fn parse_sdf_expr(text: &str, line: usize) -> Result<SdfExpr, DslErro
             });
         }
         return Ok(SdfExpr::Union {
-            a: Box::new(parse_sdf_expr(args[0], line)?),
-            b: Box::new(parse_sdf_expr(args[1], line)?),
+            a: Box::new(parse_sdf_expr(args[0], line, consts)?),
+            b: Box::new(parse_sdf_expr(args[1], line, consts)?),
         });
     }
     if let Some(inner) = text
@@ -143,9 +156,9 @@ pub(crate) fn parse_sdf_expr(text: &str, line: usize) -> Result<SdfExpr, DslErro
             });
         }
         return Ok(SdfExpr::SmoothUnion {
-            a: Box::new(parse_sdf_expr(args[0], line)?),
-            b: Box::new(parse_sdf_expr(args[1], line)?),
-            k: parse_f64(args[2].trim(), line)?,
+            a: Box::new(parse_sdf_expr(args[0], line, consts)?),
+            b: Box::new(parse_sdf_expr(args[1], line, consts)?),
+            k: parse_f64(args[2].trim(), line, consts)?,
         });
     }
     if let Some(inner) = text
@@ -160,8 +173,8 @@ pub(crate) fn parse_sdf_expr(text: &str, line: usize) -> Result<SdfExpr, DslErro
             });
         }
         return Ok(SdfExpr::DomainScale {
-            child: Box::new(parse_sdf_expr(args[0], line)?),
-            factor: parse_f64(args[1].trim(), line)?,
+            child: Box::new(parse_sdf_expr(args[0], line, consts)?),
+            factor: parse_f64(args[1].trim(), line, consts)?,
         });
     }
     if let Some(inner) = text
@@ -176,12 +189,12 @@ pub(crate) fn parse_sdf_expr(text: &str, line: usize) -> Result<SdfExpr, DslErro
             });
         }
         return Ok(SdfExpr::OutputScale {
-            child: Box::new(parse_sdf_expr(args[0], line)?),
-            factor: parse_f64(args[1].trim(), line)?,
+            child: Box::new(parse_sdf_expr(args[0], line, consts)?),
+            factor: parse_f64(args[1].trim(), line, consts)?,
         });
     }
     if let Some(inner) = text.strip_prefix("warp(").and_then(|s| s.strip_suffix(')')) {
-        return parse_warp_expr(inner, line);
+        return parse_warp_expr(inner, line, consts);
     }
 
     Err(DslError::Parse {
@@ -190,11 +203,15 @@ pub(crate) fn parse_sdf_expr(text: &str, line: usize) -> Result<SdfExpr, DslErro
     })
 }
 
-fn parse_warp_expr(inner: &str, line: usize) -> Result<SdfExpr, DslError> {
+fn parse_warp_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SdfExpr, DslError> {
     let args = split_top_level(inner, ',');
     if args.len() == 1 {
         return Ok(SdfExpr::Warp {
-            child: Box::new(parse_sdf_expr(args[0], line)?),
+            child: Box::new(parse_sdf_expr(args[0], line, consts)?),
             explicit_bound: None,
         });
     }
@@ -207,8 +224,8 @@ fn parse_warp_expr(inner: &str, line: usize) -> Result<SdfExpr, DslError> {
                 message: "warp second argument must be 'bound: <L>'".to_string(),
             })?;
         return Ok(SdfExpr::Warp {
-            child: Box::new(parse_sdf_expr(args[0], line)?),
-            explicit_bound: Some(parse_f64(bound_str.trim(), line)?),
+            child: Box::new(parse_sdf_expr(args[0], line, consts)?),
+            explicit_bound: Some(parse_f64(bound_str.trim(), line, consts)?),
         });
     }
     Err(DslError::Parse {

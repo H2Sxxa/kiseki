@@ -73,8 +73,7 @@ on enter(living & !caster, 2.8) {
     emissive: 3.0
 }
 on exit(living & !caster, 2.8) {
-    speed_scale: 1.0
-    restore_appearance
+    reset
 }
 
 // Timed state change (supports speed_scale: 0.0 time-stop & resume!)
@@ -94,12 +93,13 @@ on time(0.95): burst(sphere_bloom)
 Available patch fields inside `on enter(...)` / `on exit(...)` / `on time(t)`:
 - `speed_scale: <f64>` (0.0 freezes in place; subsequent non-zero `speed_scale` resumes along original heading)
 - `angular_scale: <f64>` / `angular_velocity: <deg/s>`
-- `acceleration: <ax, ay, az>`
+- `accel: <ax, ay, az>`
 - `color: <r, g, b, a>`
 - `color_cycle: (r,g,b), ...; <hz> smooth|step`
 - `emissive: <f64>`
-- `restore_appearance`
+- `reset` / `reset(all)` (restores base speed + style), `reset(style)`, `reset(speed)`
 - `kill`
+- Inside `on time(t) { ... }`: also supports `burst(<emitter>)` and `homing(<tag>, <speed>)`
 
 ## 4. Defining `emitter` Patterns (2D & True 3D)
 

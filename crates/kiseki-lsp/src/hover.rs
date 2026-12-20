@@ -191,19 +191,19 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
         )),
         "ring" => Some(rich(
             "Pattern",
-            "ring(radius: r, phase: deg, t_birth: s, group: g, mask: m)",
+            "ring(radius: r, phase: deg, at: s, group: g, mask: m)",
             "Distributes N projectiles evenly around a 360° horizontal circle, rotating each shot's yaw radially outward.",
             &[
                 ("radius", "Spawn ring radius in world units"),
                 ("phase", "Initial yaw offset in degrees"),
-                ("t_birth", "Optional local birth time offset (seconds)"),
+                ("at", "Optional local birth time offset (seconds)"),
                 ("group / mask", "Optional collision bitmasks"),
             ],
             Some("repeat 24 ring(radius: 1.2, phase: 0.0) { emit(orb) }"),
         )),
         "fan" => Some(rich(
             "Pattern",
-            "fan(spread: deg, radius: r, phase: deg, t_birth: s, group: g, mask: m)",
+            "fan(spread: deg, radius: r, phase: deg, at: s, group: g, mask: m)",
             "Spreads N projectiles evenly across an angular arc of `spread` degrees starting at `phase`.",
             &[
                 ("spread", "Total fan angle in degrees"),
@@ -226,12 +226,12 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
         )),
         "point" => Some(rich(
             "Pattern",
-            "point(x: dx, y: dy, z: dz, yaw: deg, t_birth: s)",
+            "point(x: dx, y: dy, z: dz, yaw: deg, at: s)",
             "Emits projectile(s) from an exact local offset (x, y, z) with explicit yaw rotation.",
             &[
                 ("x, y, z", "Local spawn offset in world units"),
                 ("yaw", "Yaw rotation around +Y in degrees"),
-                ("t_birth", "Optional local birth time offset (seconds)"),
+                ("at", "Optional local birth time offset (seconds)"),
             ],
             Some("repeat 1 point(x: 0.0, y: 0.0, z: 0.0, yaw: 0.0) { emit(spark_main_beam) }"),
         )),
@@ -268,23 +268,9 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
             &[],
             Some("radius: 0.25"),
         )),
-        "bindings" => Some(rich(
-            "Contract",
-            "bindings { required|optional <kind> <symbol> [= default] }",
-            "Declares static resource and parameter contracts validated atomically at .kir load time (prefer `import` for concise declarations).",
-            &[],
-            None,
-        )),
-        "requires" => Some(rich(
-            "Contract",
-            "requires { tag(<name>) }",
-            "Declares required host entity snapshot tags validated at .kir load time (can also use `import tag { <name> }`).",
-            &[],
-            None,
-        )),
         "tag" => Some(rich(
             "Contract",
-            "tag(<name>)  |  import tag { <name> }",
+            "import tag { <name> }",
             "Declares a required host snapshot entity tag (e.g. `player`, `boss`).",
             &[],
             Some("import tag { player }"),
@@ -373,16 +359,16 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
         "enter" | "exit" => Some(rich(
             "Sensor",
             "on enter(<tag_filter>, <radius>) { ... } / on exit(...)",
-            "Tag-filtered proximity sensor supporting positive & excluded tags (e.g. living & !caster). Applies kinematic (speed_scale, angular_scale, angular_velocity, acceleration) and visual patches via Copy-on-Time-Split.",
+            "Tag-filtered proximity sensor supporting positive & excluded tags (e.g. living & !caster). Applies kinematic (speed_scale, angular_scale, angular_velocity, accel) and visual patches via Copy-on-Time-Split.",
             &[],
             Some("on enter(living & !caster, 2.8) { speed_scale: 0.25 }"),
         )),
-        "speed_scale" | "angular_scale" | "angular_velocity" | "restore_appearance" => Some(rich(
+        "speed_scale" | "angular_scale" | "angular_velocity" | "reset" => Some(rich(
             "Trigger Patch",
-            "speed_scale | angular_scale | angular_velocity | acceleration | restore_appearance",
-            "Dynamic kinematic or visual property patch applied on trigger firing via deterministic Copy-on-Time-Split (speed_scale: 0.0 performs time-stop).",
+            "speed_scale | angular_scale | angular_velocity | accel | reset[(all|style|speed)]",
+            "Dynamic kinematic or visual property patch applied on trigger firing via deterministic Copy-on-Time-Split (`speed_scale: 0.0` performs time-stop; `reset` restores both speed and style, `reset(style)` restores visual appearance only, `reset(speed)` restores base speed).",
             &[],
-            None,
+            Some("on exit(living & !caster, 2.8) { reset }"),
         )),
         "aim" => Some(rich(
             "Field",

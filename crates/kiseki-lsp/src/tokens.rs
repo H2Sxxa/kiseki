@@ -67,6 +67,8 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
         let len = bytes.len();
         let mut i = 0usize;
         let mut expect_decl_title = false;
+        let mut expect_import_kind = false;
+        let mut after_on = false;
         let push_span = |out: &mut Vec<SemanticTokenSpan>,
                          start_b: usize,
                          end_b: usize,
@@ -172,20 +174,41 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 if expect_decl_title {
                     push_span(&mut out, start, i, SemanticTokenKind::Title);
                     expect_decl_title = false;
-                } else if is_keyword(word, lang) {
+                    expect_import_kind = false;
+                    after_on = false;
+                } else if expect_import_kind
+                    && lang == LanguageKind::Dmk
+                    && is_dmk_import_kind(word)
+                {
                     push_span(&mut out, start, i, SemanticTokenKind::Keyword);
-                    if is_decl_head(word, lang) {
-                        expect_decl_title = true;
-                    }
+                    expect_import_kind = false;
+                    after_on = false;
+                } else if after_on && lang == LanguageKind::Dmk && word == "wall_hit" {
+                    push_span(&mut out, start, i, SemanticTokenKind::Built);
+                    after_on = false;
                 } else if followed_by_colon {
                     push_span(&mut out, start, i, SemanticTokenKind::Attr);
+                    expect_import_kind = false;
+                    after_on = false;
+                } else if is_keyword(word, lang) {
+                    push_span(&mut out, start, i, SemanticTokenKind::Keyword);
+                    expect_decl_title = is_decl_head(word, lang);
+                    expect_import_kind = lang == LanguageKind::Dmk && word == "import";
+                    after_on = lang == LanguageKind::Dmk && word == "on";
                 } else if is_builtin(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
+                    expect_import_kind = false;
+                    after_on = false;
+                } else {
+                    expect_import_kind = false;
+                    after_on = false;
                 }
                 continue;
             }
 
             expect_decl_title = false;
+            expect_import_kind = false;
+            after_on = false;
             i += line[i..].chars().next().map_or(1, char::len_utf8);
         }
     }
@@ -206,48 +229,26 @@ fn span(line: u32, start: usize, end: usize, kind: SemanticTokenKind) -> Semanti
     }
 }
 
+fn is_dmk_import_kind(word: &str) -> bool {
+    matches!(word, "asset" | "material" | "parameter" | "anchor" | "tag")
+}
+
 fn is_keyword(word: &str, lang: LanguageKind) -> bool {
     match lang {
         LanguageKind::Dmk => matches!(
             word,
-            "shot"
+            "let"
+                | "import"
+                | "shot"
                 | "emitter"
                 | "spell"
                 | "phase"
+                | "repeat"
                 | "emit"
                 | "alt"
-                | "repeat"
-                | "ring"
-                | "fan"
-                | "spiral"
-                | "point"
-                | "import"
-                | "bindings"
-                | "requires"
-                | "required"
-                | "optional"
-                | "anchor"
-                | "spawn_origin"
-                | "attach"
-                | "asset"
-                | "material"
-                | "parameter"
-                | "tag"
                 | "on"
-                | "enter"
-                | "exit"
-                | "wall_hit"
-                | "reflect"
-                | "homing"
-                | "aim"
-                | "burst"
-                | "color_cycle"
-                | "speed_scale"
-                | "angular_scale"
-                | "angular_velocity"
-                | "acceleration"
-                | "restore_appearance"
-                | "let"
+                | "kill"
+                | "reset"
         ),
         LanguageKind::World => matches!(
             word,
@@ -268,7 +269,7 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
 
 fn is_decl_head(word: &str, lang: LanguageKind) -> bool {
     match lang {
-        LanguageKind::Dmk => matches!(word, "shot" | "emitter" | "spell" | "phase"),
+        LanguageKind::Dmk => matches!(word, "let" | "shot" | "emitter" | "spell" | "phase"),
         LanguageKind::World => matches!(word, "world" | "entity" | "solid"),
     }
 }
@@ -289,6 +290,17 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "domain_scale"
                 | "output_scale"
                 | "warp"
+                | "ring"
+                | "fan"
+                | "spiral"
+                | "point"
+                | "enter"
+                | "exit"
+                | "time"
+                | "wall_hit"
+                | "reflect"
+                | "homing"
+                | "burst"
         ),
         LanguageKind::World => matches!(
             word,

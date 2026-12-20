@@ -28,28 +28,16 @@ shot prism_even {
         emissive: 3.0
     }
     on exit(living & !caster, 2.8) {
-        speed_scale: 1.0
-        restore_appearance
+        reset
     }
 }
 
-shot prism_odd {
-    trajectory: linear(0.0, 0.0, 0.0; 7.5, 0.0, 0.0)
+shot prism_odd : prism_even {
     sdf: sphere(0.24)
-    lifetime: 6.0
     color: 1.00, 0.35, 0.78, 1.0
     color_cycle: (1.0, 0.35, 0.78), (0.35, 1.0, 0.55), (0.45, 0.65, 1.0); 1.2 smooth
     emissive: 2.0
     asset: star_5
-    on enter(living & !caster, 2.8) {
-        speed_scale: 0.24
-        color_cycle: (1.0, 0.12, 0.12), (1.0, 0.96, 0.18); 12.0 step
-        emissive: 3.0
-    }
-    on exit(living & !caster, 2.8) {
-        speed_scale: 1.0
-        restore_appearance
-    }
 }
 
 emitter staggered_ring {

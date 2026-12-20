@@ -4,9 +4,11 @@
   "scopeName": "source.dmk",
   "patterns": [
     { "include": "#comments" },
+    { "include": "#imports" },
     { "include": "#declarations" },
-    { "include": "#keywords" },
+    { "include": "#trigger-events" },
     { "include": "#fields" },
+    { "include": "#keywords" },
     { "include": "#builtins" },
     { "include": "#numbers" },
     { "include": "#punctuation" }
@@ -15,18 +17,70 @@
     "comments": {
       "patterns": [
         {
+          "match": "(//\\s*)(@(?:world|shader))(\\s+\\S+)?(.*)$",
+          "captures": {
+            "1": { "name": "comment.line.double-slash.dmk" },
+            "2": { "name": "keyword.control.directive.dmk" },
+            "3": { "name": "string.unquoted.dmk" },
+            "4": { "name": "comment.line.double-slash.dmk" }
+          }
+        },
+        {
           "name": "comment.line.double-slash.dmk",
           "match": "//.*$"
+        }
+      ]
+    },
+    "imports": {
+      "patterns": [
+        {
+          "match": "\\b(import)\\s+(asset|material|parameter|anchor|tag)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.import.dmk" },
+            "2": { "name": "keyword.other.binding-kind.dmk" }
+          }
         }
       ]
     },
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(shot)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(shot)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s*(:)\\s*([A-Za-z_][A-Za-z0-9_]*))?",
+          "captures": {
+            "1": { "name": "keyword.declaration.dmk" },
+            "2": { "name": "entity.name.type.dmk" },
+            "3": { "name": "punctuation.separator.inheritance.dmk" },
+            "4": { "name": "entity.other.inherited-class.dmk" }
+          }
+        },
+        {
+          "match": "\\b(let|emitter|spell|phase)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.dmk" },
             "2": { "name": "entity.name.type.dmk" }
+          }
+        }
+      ]
+    },
+    "trigger-events": {
+      "patterns": [
+        {
+          "match": "\\b(on)\\s+(wall_hit)\\s*(:)",
+          "captures": {
+            "1": { "name": "keyword.control.dmk" },
+            "2": { "name": "support.function.trigger.dmk" },
+            "3": { "name": "punctuation.separator.key-value.dmk" }
+          }
+        }
+      ]
+    },
+    "fields": {
+      "patterns": [
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)",
+          "captures": {
+            "1": { "name": "variable.other.property.dmk" },
+            "2": { "name": "punctuation.separator.key-value.dmk" }
           }
         }
       ]
@@ -35,18 +89,7 @@
       "patterns": [
         {
           "name": "keyword.control.dmk",
-          "match": "\\b(repeat|ring|alt|emit)\\b"
-        }
-      ]
-    },
-    "fields": {
-      "patterns": [
-        {
-          "match": "\\b(trajectory|sdf|lifetime|radius|color|emissive|atlas|t_birth|group|mask|bound)\\s*(:)",
-          "captures": {
-            "1": { "name": "variable.other.property.dmk" },
-            "2": { "name": "punctuation.separator.key-value.dmk" }
-          }
+          "match": "\\b(let|import|shot|emitter|spell|phase|repeat|alt|emit|on|kill|reset)\\b"
         }
       ]
     },
@@ -54,11 +97,19 @@
       "patterns": [
         {
           "name": "support.function.trajectory.dmk",
-          "match": "\\b(static|linear|accel)\\b(?=\\s*\\()"
+          "match": "\\b(static|linear|accel|arc|spline)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.sdf.dmk",
           "match": "\\b(sphere|capsule|union|smooth_union|domain_scale|output_scale|warp)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.pattern.dmk",
+          "match": "\\b(point|ring|fan|spiral|sphere)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.trigger.dmk",
+          "match": "\\b(enter|exit|time|reflect|homing|burst)\\b(?=\\s*\\()"
         }
       ]
     },

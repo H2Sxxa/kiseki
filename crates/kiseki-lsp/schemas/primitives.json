@@ -309,7 +309,7 @@
           { "name": "radius", "hint": "radius", "desc": "Detection radius in world units", "default": "2.8" }
         ]
       ],
-      "example": "on exit(living & !caster, 2.8) { speed_scale: 1.0; restore_appearance }"
+      "example": "on exit(living & !caster, 2.8) { reset }"
     },
     {
       "name": "time",
