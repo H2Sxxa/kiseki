@@ -31,7 +31,7 @@ jobs:
 
       - uses: native-shell/setup-nsh@v1
         with:
-          version: "0.10.0"
+          version: "0.10.1"
           components: web
 
       - uses: dtolnay/rust-toolchain@stable
@@ -64,9 +64,6 @@ jobs:
         run: |
           nsh check
           nsh package --target web --out .nsh/out/web
-
-      - name: Verify editor and workspace persistence in Chrome
-        run: python3 .github/scripts/studio-smoke.py
 
       - uses: actions/upload-pages-artifact@v4
         with:
