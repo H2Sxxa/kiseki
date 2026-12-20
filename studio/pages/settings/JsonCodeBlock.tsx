@@ -1,7 +1,8 @@
 import { colorScheme, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Check, Copy } from "nsh-icon-lucide";
-import { STUDIO_RADIUS, StudioButton, studioTokens } from "../../ui";
+import { Button, Card, Icon } from "nsh-m3";
+import { CHECK, CONTENT_COPY } from "nsh-m3/icons/outlined";
+import { studioTokens } from "../../ui";
 
 type JsonTokenKind = "key" | "string" | "number" | "literal" | "punct" | "plain";
 
@@ -71,14 +72,15 @@ export function JsonCodeBlock(props: {
   copyState: "idle" | "copied" | "failed";
 }) {
   return (
-    <View
-      style={{
-        borderRadius: STUDIO_RADIUS.md,
-        backgroundColor: studioTokens().surface.base,
-        overflow: "hidden",
-      }}
+    <Card
+      variant="filled"
+      containerColor="surfaceContainer"
+      shape="medium"
+      elevation={0}
+      style={{ overflow: "hidden" }}
     >
       <View
+        class="bg-m3-surface-container-high"
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -86,20 +88,21 @@ export function JsonCodeBlock(props: {
           paddingLeft: 12,
           paddingRight: 8,
           height: 34,
-          backgroundColor: studioTokens().surface.high,
         }}
       >
         <Text
-          style={{
-            fontSize: 11,
-            fontFamily: "monospace",
-            color: studioTokens().text.muted,
-          }}
+          class="text-m3-on-surface-variant"
+          style={{ fontSize: 11, fontFamily: "monospace" }}
         >
           {props.badge}
         </Text>
-        <StudioButton
-          icon={props.copyState === "copied" ? Check : Copy}
+        <Button
+          leadingIcon={
+            <Icon
+              source={props.copyState === "copied" ? CHECK : CONTENT_COPY}
+              size={15}
+            />
+          }
           label={
             props.copyState === "copied"
               ? t("settings.mcp.copied")
@@ -107,9 +110,8 @@ export function JsonCodeBlock(props: {
                 ? t("settings.mcp.copyFailed")
                 : t("settings.mcp.copy")
           }
-          variant="chip"
-          size="xs"
-          selected={props.copyState === "copied"}
+          variant={props.copyState === "copied" ? "tonal" : "text"}
+          size={24}
           onPress={props.onCopy}
         />
       </View>
@@ -141,6 +143,6 @@ export function JsonCodeBlock(props: {
           ))
         }
       </View>
-    </View>
+    </Card>
   );
 }

@@ -1,9 +1,9 @@
 import { createMotion, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Icon } from "nsh-icon";
-import { Activity } from "nsh-icon-lucide";
+import { Badge, Card, Divider, Icon } from "nsh-m3";
+import { MONITORING } from "nsh-m3/icons/outlined";
 import { activeExecLines, activeUnitCount } from "../store/studioStore";
-import { iconClass, M3_MOTION, M3_SPRING, studioTokens, Surface } from "../ui";
+import { M3_MOTION, M3_SPRING } from "../ui";
 
 /** Compact floating widget displaying active `.dmk` / `.world` lines without overlapping text. */
 export function ExecutionWidget() {
@@ -13,7 +13,13 @@ export function ExecutionWidget() {
   });
 
   return (
-    <Surface variant="float" style={{ padding: 9, gap: 5, ...widgetMotion.style }}>
+    <Card
+      variant="elevated"
+      containerColor="surfaceContainerHigh"
+      shape="large"
+      elevation="level2"
+      style={{ padding: 11, gap: 7, ...widgetMotion.style }}
+    >
       <View
         style={{
           flexDirection: "row",
@@ -22,39 +28,34 @@ export function ExecutionWidget() {
           gap: 8,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Icon
-            icon={Activity}
-            size={12.5}
-            strokeWidth={1.8}
-            class={iconClass("secondary")}
+            source={MONITORING}
+            size={15}
+            class="text-m3-primary"
           />
           <Text
-            style={{
-              fontSize: 11,
-              fontWeight: "600",
-              color: studioTokens().text.secondary,
-            }}
+            class="text-m3-on-surface"
+            style={{ fontSize: 11.5, fontWeight: "600" }}
           >
             {() => t("exec.title")}
           </Text>
         </View>
-        <Text
-          style={{
-            fontSize: 11,
-            fontWeight: "600",
-            color: studioTokens().text.primary,
-          }}
-        >
-          {() => t("exec.units", { count: activeUnitCount() })}
-        </Text>
+        <Badge
+          label={t("exec.units", { count: activeUnitCount() })}
+          containerColor="primaryContainer"
+          contentColor="onPrimaryContainer"
+          inline
+        />
       </View>
+
+      <Divider />
 
       {() => {
         const lines = activeExecLines();
         if (lines.length === 0) {
           return (
-            <Text style={{ fontSize: 10.5, color: studioTokens().text.muted }}>
+            <Text class="text-m3-on-surface-variant" style={{ fontSize: 11 }}>
               {() => t("exec.idle")}
             </Text>
           );
@@ -62,44 +63,35 @@ export function ExecutionWidget() {
         const visible = lines.slice(0, 4);
         const hiddenCount = lines.length - visible.length;
         return (
-          <View style={{ gap: 3 }}>
+          <View style={{ gap: 4 }}>
             {visible.map((item) => (
               <View
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 6,
-                  paddingTop: 2,
-                  paddingBottom: 2,
+                  paddingVertical: 1,
                   overflow: "hidden",
                 }}
               >
                 <View
                   style={{
-                    width: 5,
-                    height: 5,
-                    borderRadius: 2.5,
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
                     backgroundColor: item.dotColor,
                     flexShrink: 0,
                   }}
                 />
                 <Text
-                  style={{
-                    fontSize: 10,
-                    color: studioTokens().text.muted,
-                    flexShrink: 0,
-                  }}
+                  class="text-m3-on-surface-variant"
+                  style={{ fontSize: 10.5, fontFamily: "monospace", flexShrink: 0 }}
                 >
                   {`L${item.line}`}
                 </Text>
                 <Text
-                  class="truncate"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    fontSize: 11,
-                    color: studioTokens().text.primary,
-                  }}
+                  class="truncate text-m3-on-surface"
+                  style={{ flex: 1, minWidth: 0, fontSize: 11 }}
                 >
                   {item.emitter}
                 </Text>
@@ -107,11 +99,8 @@ export function ExecutionWidget() {
             ))}
             {hiddenCount > 0 ? (
               <Text
-                style={{
-                  fontSize: 10,
-                  color: studioTokens().text.muted,
-                  paddingLeft: 11,
-                }}
+                class="text-m3-on-surface-variant"
+                style={{ fontSize: 10.5, paddingLeft: 12 }}
               >
                 {`+${hiddenCount} more`}
               </Text>
@@ -119,6 +108,6 @@ export function ExecutionWidget() {
           </View>
         );
       }}
-    </Surface>
+    </Card>
   );
 }

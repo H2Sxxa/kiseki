@@ -1,6 +1,8 @@
 import { KisekiStudio } from "kiseki-studio-native";
 import { t } from "nsh/i18n";
 import { gpuView, signal, Text, View, windowSize } from "nsh";
+import { Fab, Icon, Tooltip } from "nsh-m3";
+import { TUNE } from "nsh-m3/icons/outlined";
 import { DmkWorkspacePanel } from "../components/DmkWorkspacePanel";
 import { ExecutionWidget } from "../components/ExecutionWidget";
 import { FileTreePanel } from "../components/FileTreePanel";
@@ -24,6 +26,7 @@ import {
   setFileTreeOpen,
   setFileTreeWidth,
   setPlayerOpen,
+  toggleTimelineDock,
   zoomCamera,
 } from "../store/studioStore";
 import { STUDIO_RADIUS, studioTokens, WorkspaceSplit } from "../ui";
@@ -41,7 +44,6 @@ const MIN_PLAYER_PX = 320;
 function PlayerStagePane() {
   const hasGpu = KisekiStudio.hasGpuApi();
   const stageWidth = signal(720);
-  const isCompactToolbar = () => stageWidth() < 740;
   const isNarrowStage = () => stageWidth() < 540;
   let viewportArmed = false;
   let draggingViewport = false;
@@ -157,49 +159,71 @@ function PlayerStagePane() {
         }
       </View>
 
-      {/* Responsive Top Overlay Row: toolbar on left, floating widgets on right (stacks cleanly when narrow) */}
+      {/* Top-left compact floating viewport toolbar */}
+      <View
+        style={{
+          position: "absolute",
+          top: 12,
+          left: 12,
+          pointerEvents: "box-none",
+        }}
+      >
+        <SandboxToolbar />
+      </View>
+
+      {/* Top-right independent overlay menu & HUD widgets (never pushed off-screen by toolbar) */}
       <View
         style={{
           position: "absolute",
           top: 12,
           left: 12,
           right: 12,
-          flexDirection: isNarrowStage() ? "column" : "row",
-          alignItems: isNarrowStage() ? "stretch" : "flex-start",
-          justifyContent: "space-between",
-          gap: 10,
+          alignItems: "flex-end",
+          gap: 8,
+          pointerEvents: "box-none",
         }}
       >
-        <SandboxToolbar compact={isCompactToolbar} />
-
-        <View
-          style={{
-            alignItems: "flex-end",
-            gap: 8,
-            width: isNarrowStage() ? "100%" : undefined,
-          }}
-        >
-          <PlayerMenuPopover />
-          {() =>
-            isExecWidgetVisible() || isSandboxWidgetVisible() ? (
-              <View
-                style={{
-                  width: isNarrowStage() ? "100%" : isCompactToolbar() ? 220 : 256,
-                  gap: 8,
-                }}
-              >
-                {() => (isExecWidgetVisible() ? <ExecutionWidget /> : null)}
-                {() => (isSandboxWidgetVisible() ? <SandboxWidget /> : null)}
-              </View>
-            ) : null
-          }
-        </View>
+        <PlayerMenuPopover />
+        {() =>
+          isExecWidgetVisible() || isSandboxWidgetVisible() ? (
+            <View
+              style={{
+                width: isNarrowStage() ? 228 : 256,
+                maxWidth: "100%",
+                gap: 8,
+                pointerEvents: "box-none",
+              }}
+            >
+              {() => (isExecWidgetVisible() ? <ExecutionWidget /> : null)}
+              {() => (isSandboxWidgetVisible() ? <SandboxWidget /> : null)}
+            </View>
+          ) : null
+        }
       </View>
 
       {() =>
         isTimelineVisible() ? (
           <TimelineDock compact={isNarrowStage} />
-        ) : null
+        ) : (
+          <View
+            style={{
+              position: "absolute",
+              right: 14,
+              bottom: 14,
+            }}
+          >
+            <Tooltip text={t("playerMenu.timeline")} placement="left">
+              <Fab
+                size="small"
+                variant="surface"
+                accessibilityLabel={t("playerMenu.timeline")}
+                onPress={toggleTimelineDock}
+              >
+                <Icon source={TUNE} size={20} />
+              </Fab>
+            </Tooltip>
+          </View>
+        )
       }
     </View>
   );

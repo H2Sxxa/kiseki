@@ -1,5 +1,22 @@
-import { Box, Crosshair, Layers, Orbit } from "nsh-icon-lucide";
 import { t } from "nsh/i18n";
+import {
+  Button,
+  Divider,
+  Icon,
+  IconButton,
+  Menu,
+  MenuDivider,
+  MenuItem,
+  Toolbar,
+  Tooltip,
+} from "nsh-m3";
+import {
+  CENTER_FOCUS_STRONG,
+  GRID_ON,
+  MY_LOCATION,
+  VIDEOCAM,
+  VIEW_IN_AR,
+} from "nsh-m3/icons/outlined";
 import {
   focusCameraOnEmitter,
   renderStyle,
@@ -12,108 +29,91 @@ import {
   toggleVoxelTerrain,
   toggleWorldGrid,
 } from "../store/studioStore";
-import { IconButton, StudioButton, Surface } from "../ui";
 
-export interface SandboxToolbarProps {
-  /** Compact icon-only mode when the 3D stage is narrow. */
-  compact?: () => boolean;
-}
-
-/** Top-left floating viewport controls & camera view presets over the 3D stage. */
-export function SandboxToolbar(props: SandboxToolbarProps) {
-  const isCompact = () => props.compact?.() ?? false;
-
+/** Compact top-left floating M3E Toolbar for viewport layers, camera menu, and 3D/2D mode. */
+export function SandboxToolbar() {
   return (
-    <Surface
-      variant="float"
+    <Toolbar
+      variant="floating"
+      color="standard"
+      accessibilityLabel="Viewport controls"
       style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 3,
-        padding: 4,
-        borderRadius: 10,
+        minHeight: 42,
+        paddingHorizontal: 6,
+        paddingVertical: 4,
+        gap: 2,
       }}
     >
-      {() =>
-        isCompact() ? (
-          <>
-            <IconButton
-              icon={Crosshair}
-              label={t("toolbar.entities")}
-              selected={showTargetEnabled()}
-              onPress={toggleHomingTarget}
-            />
-            <IconButton
-              icon={Box}
-              label={t("toolbar.voxelWall")}
-              selected={showTerrainEnabled()}
-              onPress={toggleVoxelTerrain}
-            />
-            <IconButton
-              icon={Layers}
-              label={t("toolbar.grid")}
-              selected={showGridEnabled()}
-              onPress={toggleWorldGrid}
-            />
-          </>
-        ) : (
-          <>
-            <StudioButton
-              icon={Crosshair}
-              label={t("toolbar.entities")}
-              selected={showTargetEnabled()}
-              onPress={toggleHomingTarget}
-            />
-            <StudioButton
-              icon={Box}
-              label={t("toolbar.voxelWall")}
-              selected={showTerrainEnabled()}
-              onPress={toggleVoxelTerrain}
-            />
-            <StudioButton
-              icon={Layers}
-              label={t("toolbar.grid")}
-              selected={showGridEnabled()}
-              onPress={toggleWorldGrid}
-            />
-          </>
-        )
-      }
-      <StudioButton
-        label={t("toolbar.camPersp")}
-        variant="chip"
-        size="xs"
-        onPress={() => setCameraPreset("persp")}
-      />
-      <StudioButton
-        label={t("toolbar.camTop")}
-        variant="chip"
-        size="xs"
-        onPress={() => setCameraPreset("top")}
-      />
-      <StudioButton
-        label={t("toolbar.camSide")}
-        variant="chip"
-        size="xs"
-        onPress={() => setCameraPreset("side")}
-      />
-      <StudioButton
+      <Tooltip text={t("toolbar.entities")} placement="bottom">
+        <IconButton
+          accessibilityLabel={t("toolbar.entities")}
+          variant="tonal"
+          size={32}
+          selected={showTargetEnabled()}
+          onPress={toggleHomingTarget}
+        >
+          <Icon source={MY_LOCATION} size={17} />
+        </IconButton>
+      </Tooltip>
+      <Tooltip text={t("toolbar.voxelWall")} placement="bottom">
+        <IconButton
+          accessibilityLabel={t("toolbar.voxelWall")}
+          variant="tonal"
+          size={32}
+          selected={showTerrainEnabled()}
+          onPress={toggleVoxelTerrain}
+        >
+          <Icon source={VIEW_IN_AR} size={17} />
+        </IconButton>
+      </Tooltip>
+      <Tooltip text={t("toolbar.grid")} placement="bottom">
+        <IconButton
+          accessibilityLabel={t("toolbar.grid")}
+          variant="tonal"
+          size={32}
+          selected={showGridEnabled()}
+          onPress={toggleWorldGrid}
+        >
+          <Icon source={GRID_ON} size={17} />
+        </IconButton>
+      </Tooltip>
+
+      <Divider orientation="vertical" style={{ height: 20, marginHorizontal: 4 }} />
+
+      <Menu
+        placement="bottom"
+        align="start"
+        trigger={
+          <IconButton
+            accessibilityLabel={t("toolbar.camera")}
+            variant="text"
+            size={32}
+          >
+            <Icon source={VIDEOCAM} size={17} />
+          </IconButton>
+        }
+      >
+        <MenuItem label={t("toolbar.camPersp")} onSelect={() => setCameraPreset("persp")} />
+        <MenuItem label={t("toolbar.camTop")} onSelect={() => setCameraPreset("top")} />
+        <MenuItem label={t("toolbar.camSide")} onSelect={() => setCameraPreset("side")} />
+        <MenuDivider />
+        <MenuItem
+          leadingIcon={<Icon source={CENTER_FOCUS_STRONG} size={18} />}
+          label={t("toolbar.camFocus")}
+          onSelect={focusCameraOnEmitter}
+        />
+      </Menu>
+
+      <Button
         label={
           renderStyle() === "3d"
             ? t("toolbar.style3d")
             : t("toolbar.style2d")
         }
-        variant="chip"
-        size="xs"
-        selected={renderStyle() === "3d"}
+        variant={renderStyle() === "3d" ? "tonal" : "outlined"}
+        size={28}
         onPress={toggleRenderStyle}
       />
-      <IconButton
-        icon={Orbit}
-        label={t("toolbar.camFocus")}
-        onPress={focusCameraOnEmitter}
-      />
-    </Surface>
+    </Toolbar>
   );
 }

@@ -1,12 +1,11 @@
 import { computed, keymap, Text, untracked, View } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
 import type {
   EditorDecoration,
   EditorDiagnostic,
 } from "nsh/base";
-import { Icon } from "nsh-icon";
-import { FileCode, Globe, Sparkles } from "nsh-icon-lucide";
+import { Button, Card, Icon, Tooltip } from "nsh-m3";
+import { AUTO_AWESOME, CODE, PUBLIC } from "nsh-m3/icons/outlined";
 import {
   activeDiagnostics,
   activeDmkIndex,
@@ -24,8 +23,6 @@ import {
   getLspHoverDoc,
   getLspParamHints,
   getLspSemanticTokens,
-  kirVersion,
-  activeFileSaved,
   editorSyntaxVersion,
   isCompilePending,
   saveActiveDmkFile,
@@ -34,13 +31,7 @@ import {
   worldBindingSource,
   workspaceFiles,
 } from "../store/studioStore";
-import {
-  CodeEditor,
-  iconClass,
-  STUDIO_RADIUS,
-  studioTokens,
-  Surface,
-} from "../ui";
+import { CodeEditor, studioTokens } from "../ui";
 
 /** Focused `.dmk` / `.world` code editor panel powered directly by `kiseki-lsp` (semantic tokens, completions, multi-line diagnostics). */
 export function DmkWorkspacePanel() {
@@ -146,8 +137,11 @@ export function DmkWorkspacePanel() {
   });
 
   return (
-    <Surface
-      variant="panel"
+    <Card
+      variant="filled"
+      containerColor="surfaceContainer"
+      shape="large"
+      elevation={0}
       style={{
         flex: 1,
         overflow: "hidden",
@@ -176,23 +170,21 @@ export function DmkWorkspacePanel() {
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Icon
-              icon={
+              source={
                 workspaceFiles()[activeFileIndex()]?.kind === "world"
-                  ? Globe
+                  ? PUBLIC
                   : workspaceFiles()[activeFileIndex()]?.kind === "wgsl"
-                    ? Sparkles
-                    : FileCode
+                    ? AUTO_AWESOME
+                    : CODE
               }
-              size={14}
-              strokeWidth={1.8}
-              class={iconClass("primary")}
+              size={16}
+              class="text-m3-primary"
             />
             <Text
-              class="truncate"
+              class="truncate text-m3-on-surface"
               style={{
                 fontSize: 12.5,
                 fontWeight: "600",
-                color: studioTokens().text.primary,
               }}
             >
               {() => {
@@ -201,12 +193,6 @@ export function DmkWorkspacePanel() {
               }}
             </Text>
           </View>
-
-          {() => activeFileSaved() ? (
-            <Text style={{ fontSize: 11, color: studioTokens().accent.primary }}>
-              {t("editor.saved")}
-            </Text>
-          ) : null}
 
           {/* Paired active .world / .dmk quick-switch pill */}
           {() => {
@@ -217,75 +203,55 @@ export function DmkWorkspacePanel() {
               ? activeDmkIndex()
               : activeWorldIndex();
             const paired = pairedIdx >= 0 ? files[pairedIdx] : undefined;
-            const bindingTag = !isWorldOpen
+            const bindingTip = !isWorldOpen
               ? t(`world.binding.${worldBindingSource()}`)
-              : null;
+              : undefined;
 
-            return (
-              <BaseButton
+            const btn = (
+              <Button
+                variant="tonal"
+                size={24}
+                leadingIcon={
+                  <Icon
+                    source={isWorldOpen ? CODE : PUBLIC}
+                    size={14}
+                  />
+                }
+                label={paired ? paired.name : t("world.empty")}
+                disabled={!paired}
                 onPress={() => {
                   if (pairedIdx >= 0 && pairedIdx !== activeFileIndex()) {
                     selectDmkFile(pairedIdx);
                   }
                 }}
-                style={{
-                  height: 22,
-                  paddingLeft: 7,
-                  paddingRight: 7,
-                  borderRadius: STUDIO_RADIUS.sm,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 5,
-                  backgroundColor: studioTokens().surface.high,
-                  flexShrink: 1,
-                  minWidth: 0,
-                }}
-              >
-                <Icon
-                  icon={isWorldOpen ? FileCode : Globe}
-                  size={11.5}
-                  strokeWidth={1.8}
-                  class={
-                    paired ? iconClass("secondary") : iconClass("muted")
-                  }
-                />
-                <Text
-                  class="truncate"
-                  style={{
-                    fontSize: 10.5,
-                    color: paired
-                      ? studioTokens().text.secondary
-                      : studioTokens().text.muted,
-                  }}
-                >
-                  {paired
-                    ? bindingTag
-                      ? `${paired.name} · ${bindingTag}`
-                      : paired.name
-                    : t("world.empty")}
-                </Text>
-              </BaseButton>
+              />
+            );
+            return bindingTip ? (
+              <Tooltip text={bindingTip} placement="bottom">
+                {btn}
+              </Tooltip>
+            ) : (
+              btn
             );
           }}
         </View>
 
-        <Text
-          style={{
-            fontSize: 11,
-            color:
-              activeDiagnostics().length > 0
-                ? studioTokens().status.danger
-                : studioTokens().text.muted,
-          }}
-        >
-          {() => {
-            if (isCompilePending()) return t("editor.pending");
-            const diags = activeDiagnostics();
-            return diags.length > 0
-              ? t("editor.errorCount", { count: diags.length })
-              : t("editor.ok", { version: kirVersion() });
-          }}
-        </Text>
+        {() => {
+          if (isCompilePending()) {
+            return (
+              <Text class="text-m3-on-surface-variant" style={{ fontSize: 11 }}>
+                {t("editor.pending")}
+              </Text>
+            );
+          }
+          const diags = activeDiagnostics();
+          if (diags.length === 0) return null;
+          return (
+            <Text style={{ fontSize: 11, color: studioTokens().status.danger }}>
+              {t("editor.errorCount", { count: diags.length })}
+            </Text>
+          );
+        }}
       </View>
 
       {/* Native Ropey Code Editor with Custom Semantic Tokens, Completion & Same-Line Error Lens */}
@@ -303,6 +269,6 @@ export function DmkWorkspacePanel() {
         getHover={(line, col) => getLspHoverDoc(line, col)}
         onChange={updateDmkSource}
       />
-    </Surface>
+    </Card>
   );
 }

@@ -1,5 +1,6 @@
 import { View } from "nsh";
 import { t } from "nsh/i18n";
+import { ButtonGroup, ButtonGroupItem } from "nsh-m3";
 import {
   editorAutoSave,
   editorFontSize,
@@ -16,11 +17,12 @@ import {
   setEditorParamHints,
   setEditorSoftWrap,
 } from "../../store/studioStore";
-import { StudioButton, StudioSwitch, Surface } from "../../ui";
 import {
+  SettingsCard,
   SettingsDivider,
   SettingsRow,
   SettingsSectionHeader,
+  SettingsSwitchRow,
 } from "./SettingsPrimitives";
 
 const FONT_SIZE_OPTIONS = [11, 12, 13, 14, 16];
@@ -34,8 +36,8 @@ export function EditorSettingsSection() {
         desc={() => t("settings.editor.desc")}
       />
 
-      <Surface variant="inset" style={{ padding: 18, gap: 14 }}>
-        <StudioSwitch
+      <SettingsCard>
+        <SettingsSwitchRow
           label={t("settings.editor.autoSave")}
           description={t("settings.editor.autoSaveDesc")}
           checked={editorAutoSave()}
@@ -48,20 +50,20 @@ export function EditorSettingsSection() {
           title={() => t("settings.editor.fontSize")}
           description={() => t("settings.editor.fontSizeDesc")}
         >
-          {FONT_SIZE_OPTIONS.map((sz) => (
-            <StudioButton
-              label={`${sz}px`}
-              variant="chip"
-              size="xs"
-              selected={editorFontSize() === sz}
-              onPress={() => setEditorFontSize(sz)}
-            />
-          ))}
+          <ButtonGroup variant="connected">
+            {FONT_SIZE_OPTIONS.map((sz) => (
+              <ButtonGroupItem
+                label={`${sz}px`}
+                selected={editorFontSize() === sz}
+                onPress={() => setEditorFontSize(sz)}
+              />
+            ))}
+          </ButtonGroup>
         </SettingsRow>
 
         <SettingsDivider />
 
-        <StudioSwitch
+        <SettingsSwitchRow
           label={t("settings.editor.softWrap")}
           description={t("settings.editor.softWrapDesc")}
           checked={editorSoftWrap()}
@@ -70,7 +72,7 @@ export function EditorSettingsSection() {
 
         <SettingsDivider />
 
-        <StudioSwitch
+        <SettingsSwitchRow
           label={t("settings.editor.lineNumbers")}
           description={t("settings.editor.lineNumbersDesc")}
           checked={editorLineNumbers()}
@@ -79,7 +81,7 @@ export function EditorSettingsSection() {
 
         <SettingsDivider />
 
-        <StudioSwitch
+        <SettingsSwitchRow
           label={t("settings.editor.indentGuides")}
           description={t("settings.editor.indentGuidesDesc")}
           checked={editorIndentGuides()}
@@ -88,7 +90,7 @@ export function EditorSettingsSection() {
 
         <SettingsDivider />
 
-        <StudioSwitch
+        <SettingsSwitchRow
           label={t("settings.editor.liveHighlight")}
           description={t("settings.editor.liveHighlightDesc")}
           checked={editorLiveExecHighlight()}
@@ -97,13 +99,13 @@ export function EditorSettingsSection() {
 
         <SettingsDivider />
 
-        <StudioSwitch
+        <SettingsSwitchRow
           label={t("settings.editor.paramHints")}
           description={t("settings.editor.paramHintsDesc")}
           checked={editorParamHints()}
           onChange={setEditorParamHints}
         />
-      </Surface>
+      </SettingsCard>
     </View>
   );
 }

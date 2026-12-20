@@ -9,30 +9,16 @@ import {
   mcpRunning,
   setMcpBridge,
 } from "../../store/studioStore";
-import {
-  STUDIO_RADIUS,
-  StudioButton,
-  StudioSwitch,
-  studioTokens,
-  Surface,
-} from "../../ui";
+import { Button, Card } from "nsh-m3";
+import { STUDIO_RADIUS, studioTokens } from "../../ui";
 import { JsonCodeBlock } from "./JsonCodeBlock";
 import {
+  SettingsCard,
   SettingsDivider,
   SettingsRow,
   SettingsSectionHeader,
+  SettingsSwitchRow,
 } from "./SettingsPrimitives";
-
-const MCP_TOOL_NAMES = [
-  "get_guide",
-  "validate_dmk",
-  "validate_world",
-  "inspect_spell",
-  "list_workspace_assets",
-  "studio_status",
-  "studio_open_scene",
-  "studio_control",
-];
 
 function buildMcpEndpointUrl(port: number): string {
   return `http://127.0.0.1:${port}/mcp`;
@@ -92,11 +78,11 @@ export function McpSettingsSection() {
   };
 
   return (
-    <View style={{ gap: 18 }}>
+    <View style={{ gap: 24 }}>
       <View
         style={{
           flexDirection: "row",
-          alignItems: "flex-start",
+          alignItems: "center",
           justifyContent: "space-between",
           gap: 16,
         }}
@@ -107,16 +93,18 @@ export function McpSettingsSection() {
             desc={() => t("settings.mcp.desc")}
           />
         </View>
-        <View
+        <Card
+          variant="filled"
+          containerColor="surfaceContainerHigh"
+          shape="full"
+          elevation={0}
           style={{
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
-            paddingLeft: 10,
-            paddingRight: 10,
-            height: 26,
-            borderRadius: STUDIO_RADIUS.pill,
-            backgroundColor: studioTokens().surface.high,
+            paddingLeft: 12,
+            paddingRight: 12,
+            height: 28,
             flexShrink: 0,
           }}
         >
@@ -131,13 +119,8 @@ export function McpSettingsSection() {
             }}
           />
           <Text
-            style={{
-              fontSize: 11,
-              fontWeight: "500",
-              color: mcpRunning()
-                ? studioTokens().text.primary
-                : studioTokens().text.muted,
-            }}
+            class={mcpRunning() ? "text-m3-on-surface" : "text-m3-on-surface-variant"}
+            style={{ fontSize: 11.5, fontWeight: "500" }}
           >
             {() =>
               mcpRunning()
@@ -147,11 +130,11 @@ export function McpSettingsSection() {
                 : t("settings.mcp.statusStopped")
             }
           </Text>
-        </View>
+        </Card>
       </View>
 
-      <Surface variant="inset" style={{ padding: 18, gap: 14 }}>
-        <StudioSwitch
+      <SettingsCard>
+        <SettingsSwitchRow
           label={t("settings.mcp.enable")}
           description={t("settings.mcp.enableDesc")}
           checked={mcpEnabled()}
@@ -174,55 +157,51 @@ export function McpSettingsSection() {
               mcpFeedback.set("");
             }}
             onSubmit={applyMcpPort}
+            class="bg-m3-surface-container-high text-m3-on-surface border-m3-outline-variant"
             style={{
-              width: 86,
-              height: 28,
-              paddingLeft: 8,
-              paddingRight: 8,
+              width: 92,
+              height: 36,
+              paddingLeft: 10,
+              paddingRight: 10,
               borderRadius: STUDIO_RADIUS.md,
-              backgroundColor: studioTokens().surface.high,
-              color: studioTokens().text.primary,
-              fontSize: 12,
+              borderWidth: 1,
+              fontSize: 13,
             }}
           />
-          <StudioButton
+          <Button
             label={t("settings.mcp.apply")}
             variant="tonal"
-            size="sm"
+            size="small"
             onPress={applyMcpPort}
           />
         </SettingsRow>
 
         <If when={Boolean(mcpError() || mcpFeedback())}>
-          <Text
-            style={{
-              fontSize: 11.5,
-              color: mcpError() ? studioTokens().status.danger : "#34d399",
-            }}
-          >
-            {() => mcpError() || mcpFeedback()}
-          </Text>
+          <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+            <Text
+              style={{
+                fontSize: 12,
+                color: mcpError() ? studioTokens().status.danger : "#34d399",
+              }}
+            >
+              {() => mcpError() || mcpFeedback()}
+            </Text>
+          </View>
         </If>
-      </Surface>
+      </SettingsCard>
 
-      <Surface variant="inset" style={{ padding: 18, gap: 10 }}>
-        <Text
-          style={{
-            fontSize: 13,
-            fontWeight: "600",
-            color: studioTokens().text.primary,
-          }}
-        >
-          {() => t("settings.mcp.configHeading")}
-        </Text>
-        <Text
-          style={{
-            fontSize: 11.5,
-            color: studioTokens().text.muted,
-          }}
-        >
-          {() => t("settings.mcp.configDesc")}
-        </Text>
+      <SettingsCard style={{ paddingHorizontal: 20, paddingVertical: 18, gap: 12 }}>
+        <View style={{ gap: 3 }}>
+          <Text
+            class="text-m3-on-surface"
+            style={{ fontSize: 14, fontWeight: "600" }}
+          >
+            {() => t("settings.mcp.configHeading")}
+          </Text>
+          <Text class="text-m3-on-surface-variant" style={{ fontSize: 12 }}>
+            {() => t("settings.mcp.configDesc")}
+          </Text>
+        </View>
 
         <JsonCodeBlock
           code={buildMcpClientConfigJson(mcpPort())}
@@ -230,49 +209,7 @@ export function McpSettingsSection() {
           copyState={copyState()}
           onCopy={copyConfig}
         />
-
-        <SettingsDivider />
-
-        <Text
-          style={{
-            fontSize: 12,
-            fontWeight: "500",
-            color: studioTokens().text.secondary,
-          }}
-        >
-          {() => t("settings.mcp.toolsHeading")}
-        </Text>
-        <View
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: 6,
-          }}
-        >
-          {MCP_TOOL_NAMES.map((name) => (
-            <View
-              style={{
-                paddingLeft: 8,
-                paddingRight: 8,
-                height: 22,
-                borderRadius: STUDIO_RADIUS.sm,
-                backgroundColor: studioTokens().surface.high,
-                justifyContent: "center",
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 11,
-                  fontFamily: "monospace",
-                  color: studioTokens().text.secondary,
-                }}
-              >
-                {name}
-              </Text>
-            </View>
-          ))}
-        </View>
-      </Surface>
+      </SettingsCard>
     </View>
   );
 }

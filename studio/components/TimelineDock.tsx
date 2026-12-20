@@ -1,17 +1,16 @@
 import { createMotion, Text, View } from "nsh";
 import { t } from "nsh/i18n";
+import { Button, Card, Icon, IconButton, Slider, Tooltip } from "nsh-m3";
 import {
-  ChevronDown,
-  Pause,
-  Play,
-  StepBack,
-  StepForward,
-} from "nsh-icon-lucide";
+  EXPAND_MORE,
+  PAUSE,
+  PLAY_ARROW,
+  SKIP_NEXT,
+  SKIP_PREVIOUS,
+} from "nsh-m3/icons/outlined";
 import {
   isPlaying,
-  jumpToTime,
   playbackSpeed,
-  replayMarkers,
   scrubToTime,
   setPlaybackSpeed,
   simTime,
@@ -20,16 +19,7 @@ import {
   togglePlaying,
   toggleTimelineDock,
 } from "../store/studioStore";
-import {
-  IconButton,
-  M3_MOTION,
-  M3_SPRING,
-  STUDIO_RADIUS,
-  studioTokens,
-  StudioButton,
-  Surface,
-  TimeSlider,
-} from "../ui";
+import { M3_MOTION, M3_SPRING } from "../ui";
 
 export interface TimelineDockProps {
   /** Compact mode when the 3D stage is narrow. */
@@ -38,7 +28,7 @@ export interface TimelineDockProps {
 
 const SPEED_STEPS = [0.25, 0.5, 1.0, 2.0];
 
-/** Center-bottom floating deterministic `f64` timeline transport & ReplayLog event jumper. */
+/** Clean single-row floating playback transport bar with M3E wavy scrubber. */
 export function TimelineDock(props: TimelineDockProps) {
   const isCompact = () => props.compact?.() ?? false;
   const dockMotion = createMotion({
@@ -53,108 +43,117 @@ export function TimelineDock(props: TimelineDockProps) {
   };
 
   return (
-    <Surface
-      variant="float"
+    <Card
+      variant="elevated"
+      containerColor="surfaceContainerHigh"
+      shape="full"
+      elevation="level3"
       style={{
         position: "absolute",
         left: 14,
         right: 14,
         bottom: 14,
-        borderRadius: STUDIO_RADIUS.xl,
-        paddingTop: 10,
-        paddingBottom: 10,
-        paddingLeft: 12,
-        paddingRight: 12,
-        gap: 8,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        gap: 6,
         ...dockMotion.style,
       }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 6,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      {/* Left: Transport controls */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
+        <Tooltip text={isPlaying() ? t("timeline.pause") : t("timeline.play")} placement="top">
           <IconButton
-            icon={isPlaying() ? Pause : Play}
-            label={isPlaying() ? t("timeline.pause") : t("timeline.play")}
-            variant="primary"
+            accessibilityLabel={isPlaying() ? t("timeline.pause") : t("timeline.play")}
+            variant="filled"
+            size={34}
+            shape={isPlaying() ? "square" : "round"}
             onPress={togglePlaying}
-          />
-          <IconButton
-            icon={StepBack}
-            label={t("timeline.stepBack")}
-            onPress={() => stepSimTime(-0.2)}
-          />
-          <IconButton
-            icon={StepForward}
-            label={t("timeline.stepForward")}
-            onPress={() => stepSimTime(0.2)}
-          />
-          <Text
-            style={{
-              fontSize: 12,
-              color: studioTokens().text.primary,
-              marginLeft: 4,
-            }}
           >
-            {() =>
-              `t = ${simTime().toFixed(3)}s / ${spellDuration().toFixed(1)}s`
-            }
-          </Text>
-          <StudioButton
-            label={`${playbackSpeed()}×`}
-            variant="chip"
-            size="xs"
-            selected={Math.abs(playbackSpeed() - 1.0) > 0.01}
-            onPress={cycleSpeed}
-          />
-        </View>
+            <Icon source={isPlaying() ? PAUSE : PLAY_ARROW} size={18} />
+          </IconButton>
+        </Tooltip>
+        {() =>
+          isCompact() ? null : (
+            <>
+              <Tooltip text={t("timeline.stepBack")} placement="top">
+                <IconButton
+                  accessibilityLabel={t("timeline.stepBack")}
+                  variant="text"
+                  size={30}
+                  onPress={() => stepSimTime(-0.2)}
+                >
+                  <Icon source={SKIP_PREVIOUS} size={18} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip text={t("timeline.stepForward")} placement="top">
+                <IconButton
+                  accessibilityLabel={t("timeline.stepForward")}
+                  variant="text"
+                  size={30}
+                  onPress={() => stepSimTime(0.2)}
+                >
+                  <Icon source={SKIP_NEXT} size={18} />
+                </IconButton>
+              </Tooltip>
+            </>
+          )
+        }
+      </View>
 
-        <View
+      {/* Center: M3E wavy playback scrubber */}
+      <View style={{ flex: 1, minWidth: 80, paddingHorizontal: 4 }}>
+        <Slider
+          value={simTime()}
+          min={0}
+          max={spellDuration()}
+          step={0.02}
+          size="extraSmall"
+          wavy
+          playing={isPlaying()}
+          valueIndicator={false}
+          accessibilityLabel="Simulation timeline scrubber"
+          onChange={({ value }) => {
+            const next = typeof value === "number" ? value : value[0];
+            scrubToTime(next);
+          }}
+        />
+      </View>
+
+      {/* Right: Time readout, speed toggle & hide */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+        <Text
+          class="text-m3-on-surface-variant"
           style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 6,
+            fontSize: 11.5,
+            fontFamily: "monospace",
+            paddingHorizontal: 4,
           }}
         >
           {() =>
-            replayMarkers()
-              .slice(isCompact() ? -1 : -3)
-              .map((m) => (
-                <StudioButton
-                  label={`${m.kind} @ ${m.t.toFixed(1)}s`}
-                  variant="chip"
-                  size="xs"
-                  onPress={() => jumpToTime(m.t)}
-                />
-              ))
+            isCompact()
+              ? `${simTime().toFixed(1)}s`
+              : `${simTime().toFixed(2)}s / ${spellDuration().toFixed(1)}s`
           }
-          {() =>
-            isCompact() ? null : (
-              <Text style={{ fontSize: 11, color: studioTokens().text.muted }}>
-                {() => t("timeline.deterministic")}
-              </Text>
-            )
-          }
+        </Text>
+        <Button
+          label={`${playbackSpeed()}×`}
+          variant={Math.abs(playbackSpeed() - 1.0) > 0.01 ? "tonal" : "text"}
+          size={28}
+          onPress={cycleSpeed}
+        />
+        <Tooltip text={t("timeline.hide")} placement="top">
           <IconButton
-            icon={ChevronDown}
-            label={t("timeline.hide")}
+            accessibilityLabel={t("timeline.hide")}
+            variant="text"
+            size={28}
             onPress={toggleTimelineDock}
-          />
-        </View>
+          >
+            <Icon source={EXPAND_MORE} size={18} />
+          </IconButton>
+        </Tooltip>
       </View>
-
-      <TimeSlider
-        value={simTime()}
-        max={spellDuration()}
-        onChange={scrubToTime}
-      />
-    </Surface>
+    </Card>
   );
 }

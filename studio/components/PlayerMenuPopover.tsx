@@ -1,17 +1,35 @@
 import { createMotion, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Icon } from "nsh-icon";
 import {
-  ChevronLeft,
-  ChevronRight,
-  Globe,
-  History,
-  Menu,
-  Play,
-  X,
-} from "nsh-icon-lucide";
+  Badge,
+  Button,
+  Card,
+  Divider,
+  Icon,
+  IconButton,
+  List,
+  ListItem,
+  Tooltip,
+} from "nsh-m3";
 import {
-  activeWorldName,
+  BOLT,
+  CATEGORY,
+  CHEVRON_LEFT,
+  CHEVRON_RIGHT,
+  CLOSE,
+  HISTORY,
+  MENU,
+  MY_LOCATION,
+  NEAR_ME,
+  PLAY_ARROW,
+  PUBLIC,
+  RADAR,
+  SCHEDULE,
+  SWAP_HORIZ,
+  TURN_SHARP_RIGHT,
+  VIEW_IN_AR,
+} from "nsh-m3/icons/outlined";
+import {
   isExecWidgetVisible,
   isSandboxWidgetVisible,
   isTimelineVisible,
@@ -22,19 +40,55 @@ import {
   toggleSandboxWidget,
   toggleTimelineDock,
 } from "../store/studioStore";
-import {
-  iconClass,
-  M3_MOTION,
-  M3_SPRING,
-  M3_TRANSITION,
-  STUDIO_RADIUS,
-  studioTokens,
-  StudioButton,
-  StudioSwitch,
-  Surface,
-} from "../ui";
+import { M3_MOTION, M3_SPRING, StudioSwitch } from "../ui";
 
 type MenuView = "menu" | "replay";
+
+interface GroupedReplayEntry {
+  t: number;
+  kind: string;
+  count: number;
+}
+
+function replayEventDisplay(kind: string): { label: string; icon: string } {
+  switch (kind) {
+    case "Unit::Kill":
+      return { label: t("replay.kind.unitKill"), icon: CLOSE };
+    case "Unit::TimerTransition":
+      return { label: t("replay.kind.timerTransition"), icon: SCHEDULE };
+    case "Unit::ProximityTransition":
+      return { label: t("replay.kind.proximityTransition"), icon: RADAR };
+    case "Unit::WallReflect":
+      return { label: t("replay.kind.wallReflect"), icon: TURN_SHARP_RIGHT };
+    case "Unit::Homing":
+      return { label: t("replay.kind.homing"), icon: NEAR_ME };
+    case "Unit::ScriptTransition":
+      return { label: t("replay.kind.scriptTransition"), icon: SWAP_HORIZ };
+    case "Unit::HostTransition":
+      return { label: t("replay.kind.hostTransition"), icon: SWAP_HORIZ };
+    case "Env::Voxels":
+      return { label: t("replay.kind.envVoxels"), icon: VIEW_IN_AR };
+    case "Env::Solids":
+      return { label: t("replay.kind.envSolids"), icon: CATEGORY };
+    case "Entity::Snapshot":
+      return { label: t("replay.kind.entitySnapshot"), icon: MY_LOCATION };
+    default:
+      return { label: kind, icon: BOLT };
+  }
+}
+
+function groupReplayMarkers(markers: { t: number; kind: string }[]): GroupedReplayEntry[] {
+  const groups: GroupedReplayEntry[] = [];
+  for (const ev of markers) {
+    const prev = groups[groups.length - 1];
+    if (prev && prev.kind === ev.kind && Math.abs(prev.t - ev.t) < 1e-4) {
+      prev.count += 1;
+    } else {
+      groups.push({ t: ev.t, kind: ev.kind, count: 1 });
+    }
+  }
+  return groups;
+}
 
 /**
  * Top-right player hamburger menu rendered as an in-stage floating card (no OS popup HWND,
@@ -60,42 +114,21 @@ export function PlayerMenuPopover() {
   return (
     <View style={{ alignItems: "flex-end", gap: 8 }}>
       {/* Top-right hamburger trigger button */}
-      <Surface
-        variant="float"
-        style={{
-          width: 32,
-          height: 32,
-          borderRadius: open() ? STUDIO_RADIUS.pill : STUDIO_RADIUS.md,
-          alignItems: "center",
-          justifyContent: "center",
-          ...M3_TRANSITION.button,
-        }}
-      >
-        <View
+      <Tooltip text={t("playerMenu.title")} placement="left">
+        <IconButton
+          accessibilityLabel={t("playerMenu.title")}
+          variant={open() ? "filled" : "elevated"}
+          size={38}
+          shape={open() ? "round" : "square"}
           onPress={toggleMenu}
-          class="active:scale-90"
-          style={{
-            width: 32,
-            height: 32,
-            alignItems: "center",
-            justifyContent: "center",
-            ...M3_TRANSITION.button,
-          }}
         >
-          <Icon
-            icon={open() ? X : Menu}
-            size={16}
-            strokeWidth={1.9}
-            label={t("playerMenu.title")}
-            class={iconClass(open() ? "primary" : "ink")}
-          />
-        </View>
-      </Surface>
+          <Icon source={open() ? CLOSE : MENU} size={19} />
+        </IconButton>
+      </Tooltip>
 
       {/* In-stage floating menu / ReplayLog panel */}
       {() => {
         if (!open()) return null;
-        const tk = studioTokens();
 
         if (view() === "replay") {
           const replayMotion = createMotion({
@@ -103,13 +136,16 @@ export function PlayerMenuPopover() {
             spring: M3_SPRING.fastSpatial,
           });
           return (
-            <Surface
-              variant="panel"
+            <Card
+              variant="elevated"
+              containerColor="surfaceContainer"
+              shape="extraLarge"
+              elevation="level3"
               style={{
-                width: 324,
+                width: 276,
+                maxWidth: "100%",
                 padding: 14,
                 gap: 10,
-                borderRadius: STUDIO_RADIUS.lg,
                 ...replayMotion.style,
               }}
             >
@@ -132,33 +168,28 @@ export function PlayerMenuPopover() {
                   }}
                 >
                   <Icon
-                    icon={ChevronLeft}
-                    size={15}
-                    strokeWidth={2}
-                    class={iconClass("secondary")}
+                    source={CHEVRON_LEFT}
+                    size={18}
+                    class="text-m3-on-surface-variant"
                   />
                   <Icon
-                    icon={History}
-                    size={14}
-                    strokeWidth={1.8}
-                    class={iconClass("primary")}
+                    source={HISTORY}
+                    size={16}
+                    class="text-m3-primary"
                   />
                   <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: "600",
-                      color: tk.text.primary,
-                    }}
+                    class="text-m3-on-surface"
+                    style={{ fontSize: 13, fontWeight: "600" }}
                   >
                     {() => t("replay.title")}
                   </Text>
                 </View>
 
-                <StudioButton
-                  icon={Globe}
+                <Button
+                  leadingIcon={<Icon source={PUBLIC} size={15} />}
                   label={t("replay.editWorld")}
                   variant="tonal"
-                  size="xs"
+                  size={24}
                   onPress={() => {
                     openActiveWorldFile();
                     closeMenu();
@@ -166,110 +197,62 @@ export function PlayerMenuPopover() {
                 />
               </View>
 
-              <Text style={{ fontSize: 11, color: tk.text.muted }}>
-                {() =>
-                  t("replay.compactSubtitle", {
-                    world: activeWorldName() || "empty",
-                    count: replayMarkers().length,
-                  })
-                }
-              </Text>
-
-              <View
-                style={{
-                  height: 1,
-                  backgroundColor: tk.surface.high,
-                }}
-              />
+              <Divider />
 
               {() => {
                 const markers = replayMarkers();
                 if (markers.length === 0) {
                   return (
-                    <View
-                      style={{
-                        padding: 12,
-                        borderRadius: STUDIO_RADIUS.md,
-                        backgroundColor: tk.surface.inset,
-                      }}
+                    <Card
+                      variant="filled"
+                      containerColor="surfaceContainerLow"
+                      shape="medium"
+                      elevation={0}
+                      style={{ padding: 12 }}
                     >
-                      <Text style={{ fontSize: 11.5, color: tk.text.muted }}>
+                      <Text
+                        class="text-m3-on-surface-variant"
+                        style={{ fontSize: 11.5 }}
+                      >
                         {() => t("replay.empty")}
                       </Text>
-                    </View>
+                    </Card>
                   );
                 }
+                const grouped = groupReplayMarkers(markers);
                 return (
                   <Scroll style={{ maxHeight: 300 }}>
-                    <View style={{ gap: 5 }}>
-                      {markers.map((ev, idx) => (
-                        <View
-                          onPress={() => jumpToTime(ev.t)}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 10,
-                            paddingTop: 7,
-                            paddingBottom: 7,
-                            paddingLeft: 10,
-                            paddingRight: 8,
-                            borderRadius: STUDIO_RADIUS.md,
-                            backgroundColor: tk.surface.inset,
-                          }}
-                        >
-                          <View
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 8,
-                            }}
-                          >
-                            <View
-                              style={{
-                                width: 6,
-                                height: 6,
-                                borderRadius: 3,
-                                backgroundColor: tk.accent.primary,
-                                flexShrink: 0,
-                              }}
-                            />
-                            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                              <Text
-                                style={{
-                                  fontSize: 12,
-                                  fontWeight: "500",
-                                  color: tk.text.primary,
-                                }}
-                              >
-                                {`#${idx + 1} · ${ev.kind}`}
-                              </Text>
-                              <Text
-                                style={{
-                                  fontSize: 10.5,
-                                  color: tk.text.muted,
-                                }}
-                              >
-                                {`t = ${ev.t.toFixed(3)}s`}
-                              </Text>
-                            </View>
-                          </View>
-
-                          <Icon
-                            icon={Play}
-                            size={12}
-                            strokeWidth={2}
-                            class={iconClass("primary")}
+                    <List variant="segmented">
+                      {grouped.map((ev) => {
+                        const info = replayEventDisplay(ev.kind);
+                        const title = ev.count > 1 ? `${info.label} ×${ev.count}` : info.label;
+                        return (
+                          <ListItem
+                            leading={
+                              <Icon
+                                source={info.icon}
+                                size={17}
+                                class="text-m3-primary"
+                              />
+                            }
+                            headline={title}
+                            supportingText={`t = ${ev.t.toFixed(2)}s`}
+                            trailing={
+                              <Icon
+                                source={PLAY_ARROW}
+                                size={16}
+                                class="text-m3-on-surface-variant"
+                              />
+                            }
+                            onPress={() => jumpToTime(ev.t)}
                           />
-                        </View>
-                      ))}
-                    </View>
+                        );
+                      })}
+                    </List>
                   </Scroll>
                 );
               }}
-            </Surface>
+            </Card>
           );
         }
 
@@ -278,132 +261,81 @@ export function PlayerMenuPopover() {
           spring: M3_SPRING.fastSpatial,
         });
         return (
-          <Surface
-            variant="panel"
+          <Card
+            variant="elevated"
+            containerColor="surfaceContainer"
+            shape="extraLarge"
+            elevation="level3"
             style={{
-              width: 324,
+              width: 276,
+              maxWidth: "100%",
               padding: 14,
-              gap: 12,
-              borderRadius: STUDIO_RADIUS.lg,
+              gap: 10,
               ...menuMotion.style,
             }}
           >
             <Text
-              style={{
-                fontSize: 11.5,
-                fontWeight: "600",
-                color: tk.text.secondary,
-              }}
+              class="text-m3-on-surface-variant"
+              style={{ fontSize: 11.5, fontWeight: "600" }}
             >
               {() => t("playerMenu.overlays")}
             </Text>
 
-            <View style={{ gap: 12 }}>
+            <View style={{ gap: 10 }}>
               <StudioSwitch
                 label={t("playerMenu.exec")}
-                description={t("playerMenu.execDesc")}
                 checked={isExecWidgetVisible()}
                 onChange={() => toggleExecWidget()}
               />
               <StudioSwitch
                 label={t("playerMenu.sandbox")}
-                description={t("playerMenu.sandboxDesc")}
                 checked={isSandboxWidgetVisible()}
                 onChange={() => toggleSandboxWidget()}
               />
               <StudioSwitch
                 label={t("playerMenu.timeline")}
-                description={t("playerMenu.timelineDesc")}
                 checked={isTimelineVisible()}
                 onChange={() => toggleTimelineDock()}
               />
             </View>
 
-            <View
-              style={{
-                height: 1,
-                backgroundColor: tk.surface.high,
-              }}
-            />
+            <Divider />
 
-            <View
-              onPress={() => view.set("replay")}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-                paddingTop: 8,
-                paddingBottom: 8,
-                paddingLeft: 10,
-                paddingRight: 8,
-                borderRadius: STUDIO_RADIUS.md,
-                backgroundColor: tk.surface.high,
-              }}
-            >
-              <View
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 8,
-                }}
-              >
-                <Icon
-                  icon={History}
-                  size={15}
-                  strokeWidth={1.8}
-                  class={iconClass("primary")}
-                />
-                <Text
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: "500",
-                    color: tk.text.primary,
-                  }}
-                >
-                  {() => t("replay.title")}
-                </Text>
-              </View>
-
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  flexShrink: 0,
-                }}
-              >
-                <View
-                  style={{
-                    paddingLeft: 7,
-                    paddingRight: 7,
-                    height: 19,
-                    borderRadius: STUDIO_RADIUS.pill,
-                    backgroundColor: tk.accent.primaryContainer,
-                    justifyContent: "center",
-                  }}
-                >
-                  <Text
+            <List variant="segmented">
+              <ListItem
+                headline={t("replay.title")}
+                leading={
+                  <Icon
+                    source={HISTORY}
+                    size={18}
+                    class="text-m3-primary"
+                  />
+                }
+                trailing={
+                  <View
                     style={{
-                      fontSize: 10.5,
-                      fontWeight: "600",
-                      color: tk.accent.onPrimaryContainer,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
                     }}
                   >
-                    {() => `${replayMarkers().length}`}
-                  </Text>
-                </View>
-                <Icon
-                  icon={ChevronRight}
-                  size={14}
-                  strokeWidth={2}
-                  class={iconClass("secondary")}
-                />
-              </View>
-            </View>
-          </Surface>
+                    <Badge
+                      count={replayMarkers().length}
+                      containerColor="primaryContainer"
+                      contentColor="onPrimaryContainer"
+                      inline
+                    />
+                    <Icon
+                      source={CHEVRON_RIGHT}
+                      size={17}
+                      class="text-m3-on-surface-variant"
+                    />
+                  </View>
+                }
+                onPress={() => view.set("replay")}
+              />
+            </List>
+          </Card>
         );
       }}
     </View>

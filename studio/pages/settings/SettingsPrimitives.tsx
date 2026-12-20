@@ -1,32 +1,47 @@
 import { Text, View } from "nsh";
-import type { JSX } from "nsh";
-import { studioTokens } from "../../ui";
+import type { JSX, StyleProp, ViewStyle } from "nsh";
+import { Card, Divider, M3, Switch } from "nsh-m3";
 
 /** Section title and subtitle header used across Settings pages. */
 export function SettingsSectionHeader(props: {
   title: () => string;
-  desc: () => string;
+  desc?: () => string;
 }) {
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: 3, paddingHorizontal: 4 }}>
       <Text
-        style={{
-          fontSize: 17,
-          fontWeight: "600",
-          color: studioTokens().text.primary,
-        }}
+        class="text-m3-on-surface"
+        style={{ ...M3.typography("titleMedium"), fontWeight: "600" }}
       >
         {props.title}
       </Text>
-      <Text
-        style={{
-          fontSize: 12,
-          color: studioTokens().text.secondary,
-        }}
-      >
-        {props.desc}
-      </Text>
+      {props.desc ? (
+        <Text
+          class="text-m3-on-surface-variant"
+          style={M3.typography("bodySmall")}
+        >
+          {props.desc}
+        </Text>
+      ) : null}
     </View>
+  );
+}
+
+/** Elevated tonal card grouping related settings rows. */
+export function SettingsCard(props: {
+  children?: JSX.Element;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <Card
+      variant="filled"
+      containerColor="surfaceContainer"
+      shape="large"
+      elevation={0}
+      style={[{ paddingVertical: 4, overflow: "hidden" }, props.style]}
+    >
+      {props.children}
+    </Card>
   );
 }
 
@@ -43,23 +58,21 @@ export function SettingsRow(props: {
         alignItems: "center",
         justifyContent: "space-between",
         gap: 20,
+        paddingHorizontal: 20,
+        paddingVertical: 14,
+        minHeight: 62,
       }}
     >
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text
-          style={{
-            fontSize: 13,
-            fontWeight: "500",
-            color: studioTokens().text.primary,
-          }}
+          class="text-m3-on-surface"
+          style={{ fontSize: 14, fontWeight: "500" }}
         >
           {props.title}
         </Text>
         <Text
-          style={{
-            fontSize: 11.5,
-            color: studioTokens().text.muted,
-          }}
+          class="text-m3-on-surface-variant"
+          style={{ fontSize: 12, lineHeight: 17 }}
         >
           {props.description}
         </Text>
@@ -68,7 +81,7 @@ export function SettingsRow(props: {
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: 6,
+          gap: 8,
           flexShrink: 0,
         }}
       >
@@ -78,14 +91,52 @@ export function SettingsRow(props: {
   );
 }
 
-/** Hairline horizontal separator inside a settings card. */
-export function SettingsDivider() {
+/** Settings row with a built-in M3E Switch matching `SettingsRow` rhythm. */
+export function SettingsSwitchRow(props: {
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
   return (
     <View
       style={{
-        height: 1,
-        backgroundColor: studioTokens().surface.high,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 20,
+        paddingHorizontal: 20,
+        paddingVertical: 14,
+        minHeight: 62,
       }}
-    />
+    >
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text
+          class="text-m3-on-surface"
+          style={{ fontSize: 14, fontWeight: "500" }}
+        >
+          {props.label}
+        </Text>
+        {props.description ? (
+          <Text
+            class="text-m3-on-surface-variant"
+            style={{ fontSize: 12, lineHeight: 17 }}
+          >
+            {props.description}
+          </Text>
+        ) : null}
+      </View>
+      <Switch
+        checked={props.checked}
+        icons
+        accessibilityLabel={props.label}
+        onChange={({ checked }) => props.onChange(checked)}
+      />
+    </View>
   );
+}
+
+/** Inset horizontal separator inside a settings card. */
+export function SettingsDivider() {
+  return <Divider inset="middleInset" />;
 }

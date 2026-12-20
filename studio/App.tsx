@@ -1,34 +1,38 @@
 import { ToastHost } from "./ui/Toast";
-import { mount, View } from "nsh";
+import { mount } from "nsh";
 import { Window } from "nsh/desktop";
+import { ThemeProvider, ThemeReveal } from "nsh-m3";
 import { NavRail } from "./components/NavRail";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StudioPage } from "./pages/StudioPage";
 import { activeRoute, startStudioTicker } from "./store/studioStore";
-import { studioTokens } from "./ui";
 
 function App() {
   return (
-    <View
-      style={{
-        flex: 1,
-        width: "100%",
-        height: "100%",
-        flexDirection: "row",
-        backgroundColor: studioTokens().surface.dim,
-        padding: 10,
-        gap: 10,
-        overflow: "hidden",
-      }}
-    >
-      <NavRail />
-      {() => {
-        const route = activeRoute();
-        if (route === "settings") return <SettingsPage />;
-        return <StudioPage />;
-      }}
-      <ToastHost />
-    </View>
+    <ThemeReveal>
+      <ThemeProvider
+        seed="#2563eb"
+        scheme="tonalSpot"
+        containerColor="surfaceDim"
+        style={{
+          flex: 1,
+          width: "100%",
+          height: "100%",
+          flexDirection: "row",
+          padding: 10,
+          gap: 10,
+          overflow: "hidden",
+        }}
+      >
+        <NavRail />
+        {() => {
+          const route = activeRoute();
+          if (route === "settings") return <SettingsPage />;
+          return <StudioPage />;
+        }}
+        <ToastHost />
+      </ThemeProvider>
+    </ThemeReveal>
   );
 }
 

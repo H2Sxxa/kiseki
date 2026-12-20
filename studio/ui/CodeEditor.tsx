@@ -11,20 +11,18 @@ import type {
   EditorSearchResult,
 } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Icon } from "nsh-icon";
+import { Button, Icon, IconButton } from "nsh-m3";
 import {
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  CircleAlert,
-  Replace,
-  ReplaceAll,
-  X,
-} from "nsh-icon-lucide";
+  CHEVRON_RIGHT,
+  CLOSE,
+  ERROR,
+  EXPAND_LESS,
+  EXPAND_MORE,
+  FIND_REPLACE,
+  SWAP_HORIZ,
+} from "nsh-m3/icons/outlined";
 import type { RichHoverDoc } from "../store/studioStore";
-import { StudioButton } from "./Button";
-import { IconButton } from "./IconButton";
-import { iconClass, studioTokens } from "./theme";
+import { studioTokens } from "./theme";
 
 export interface CodeEditorProps {
   value: string;
@@ -267,10 +265,9 @@ export function CodeEditor(props: CodeEditorProps) {
                 }}
               >
                 <Icon
-                  icon={CircleAlert}
-                  size={11}
-                  strokeWidth={2}
-                  class={iconClass("danger")}
+                  source={ERROR}
+                  size={13}
+                  class="text-m3-error"
                 />
                 <Text
                   class="truncate"
@@ -333,10 +330,16 @@ export function CodeEditor(props: CodeEditorProps) {
               }}
             >
               <IconButton
-                icon={replaceOpen() ? ChevronDown : ChevronRight}
-                label={t("editor.replace")}
+                accessibilityLabel={t("editor.replace")}
+                variant="text"
+                size={26}
                 onPress={() => replaceOpen.set(!replaceOpen())}
-              />
+              >
+                <Icon
+                  source={replaceOpen() ? EXPAND_MORE : CHEVRON_RIGHT}
+                  size={17}
+                />
+              </IconButton>
               <Input
                 value={findQuery()}
                 placeholder={t("editor.findPlaceholder")}
@@ -379,24 +382,36 @@ export function CodeEditor(props: CodeEditorProps) {
                   {matchLabel}
                 </Text>
               ) : null}
-              <StudioButton
+              <Button
                 label="Aa"
-                variant="chip"
-                size="xs"
-                selected={findCase()}
+                variant={findCase() ? "tonal" : "text"}
+                size={24}
                 onPress={() => findCase.set(!findCase())}
               />
               <IconButton
-                icon={ChevronUp}
-                label="Previous match (Shift+Enter / Shift+F3)"
+                accessibilityLabel="Previous match (Shift+Enter / Shift+F3)"
+                variant="text"
+                size={26}
                 onPress={() => editorRef?.run("findPrevious")}
-              />
+              >
+                <Icon source={EXPAND_LESS} size={17} />
+              </IconButton>
               <IconButton
-                icon={ChevronDown}
-                label="Next match (Enter / F3)"
+                accessibilityLabel="Next match (Enter / F3)"
+                variant="text"
+                size={26}
                 onPress={() => editorRef?.run("findNext")}
-              />
-              <IconButton icon={X} label="Close (Esc)" onPress={closeFind} />
+              >
+                <Icon source={EXPAND_MORE} size={17} />
+              </IconButton>
+              <IconButton
+                accessibilityLabel="Close (Esc)"
+                variant="text"
+                size={26}
+                onPress={closeFind}
+              >
+                <Icon source={CLOSE} size={16} />
+              </IconButton>
             </View>
 
             {/* Row 2: Replace (toggled via Ctrl+H or chevron) */}
@@ -438,23 +453,29 @@ export function CodeEditor(props: CodeEditorProps) {
                   }}
                 />
                 <IconButton
-                  icon={Replace}
-                  label={t("editor.replace")}
+                  accessibilityLabel={t("editor.replace")}
+                  variant="text"
+                  size={26}
                   onPress={() => {
                     if (findQuery().length > 0) {
                       editorRef?.replace(replaceText());
                     }
                   }}
-                />
+                >
+                  <Icon source={FIND_REPLACE} size={16} />
+                </IconButton>
                 <IconButton
-                  icon={ReplaceAll}
-                  label={t("editor.replaceAll")}
+                  accessibilityLabel={t("editor.replaceAll")}
+                  variant="text"
+                  size={26}
                   onPress={() => {
                     if (findQuery().length > 0) {
                       void editorRef?.replaceAll(replaceText());
                     }
                   }}
-                />
+                >
+                  <Icon source={SWAP_HORIZ} size={16} />
+                </IconButton>
               </View>
             ) : null}
           </View>

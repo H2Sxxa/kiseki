@@ -1,25 +1,32 @@
 import { platform, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Icon } from "nsh-icon";
 import {
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  Download,
-  Upload,
-  FileCode,
-  FilePlus,
-  Globe,
-  Pencil,
-  Play,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Save,
-  Sparkles,
-  Trash2,
-} from "nsh-icon-lucide";
+  Card,
+  ContextMenu,
+  Icon,
+  IconButton,
+  MenuDivider,
+  MenuItem,
+} from "nsh-m3";
+import {
+  ADD,
+  AUTO_AWESOME,
+  CHEVRON_RIGHT,
+  CODE,
+  CONTENT_COPY,
+  DELETE,
+  DOWNLOAD,
+  EDIT,
+  EXPAND_MORE,
+  NOTE_ADD,
+  PLAY_ARROW,
+  PUBLIC,
+  REFRESH,
+  RESTART_ALT,
+  SAVE,
+  UPLOAD,
+} from "nsh-m3/icons/outlined";
 import {
   activeDmkIndex,
   activeFileIndex,
@@ -42,16 +49,7 @@ import {
   workspaceFiles,
   workspaceName,
 } from "../store/studioStore";
-import {
-  iconClass,
-  IconButton,
-  STUDIO_RADIUS,
-  StudioContextMenu,
-  StudioMenuItem,
-  StudioMenuSeparator,
-  studioTokens,
-  Surface,
-} from "../ui";
+import { STUDIO_RADIUS, studioTokens } from "../ui";
 
 type ResourceKind = FileSummary["kind"];
 
@@ -59,7 +57,7 @@ interface CategorySpec {
   kind: ResourceKind;
   subdir: string;
   labelKey: "fileTree.spells" | "fileTree.worlds" | "fileTree.shaders";
-  icon: typeof FileCode;
+  icon: string;
   activeDotColor: () => string;
   onCreate: () => void;
 }
@@ -69,7 +67,7 @@ const CATEGORIES: CategorySpec[] = [
     kind: "dmk",
     subdir: "spells",
     labelKey: "fileTree.spells",
-    icon: FileCode,
+    icon: CODE,
     activeDotColor: () => studioTokens().accent.primary,
     onCreate: createNewDmkFile,
   },
@@ -77,7 +75,7 @@ const CATEGORIES: CategorySpec[] = [
     kind: "world",
     subdir: "worlds",
     labelKey: "fileTree.worlds",
-    icon: Globe,
+    icon: PUBLIC,
     activeDotColor: () => "#34d399",
     onCreate: createNewWorldFile,
   },
@@ -85,7 +83,7 @@ const CATEGORIES: CategorySpec[] = [
     kind: "wgsl",
     subdir: "shaders",
     labelKey: "fileTree.shaders",
-    icon: Sparkles,
+    icon: AUTO_AWESOME,
     activeDotColor: () => "#fbbf24",
     onCreate: createNewShaderFile,
   },
@@ -140,8 +138,11 @@ export function FileTreePanel() {
   };
 
   return (
-    <Surface
-      variant="panel"
+    <Card
+      variant="filled"
+      containerColor="surfaceContainer"
+      shape="large"
+      elevation={0}
       style={{
         flex: 1,
         overflow: "hidden",
@@ -168,22 +169,14 @@ export function FileTreePanel() {
           }}
         >
           <Text
-            style={{
-              fontSize: 10.5,
-              fontWeight: "600",
-              letterSpacing: 0.7,
-              color: studioTokens().text.muted,
-            }}
+            class="text-m3-on-surface-variant"
+            style={{ fontSize: 12, fontWeight: "600" }}
           >
             {() => t("fileTree.explorer")}
           </Text>
           <Text
-            class="truncate"
-            style={{
-              fontSize: 10.5,
-              color: studioTokens().text.muted,
-              opacity: 0.7,
-            }}
+            class="truncate text-m3-on-surface-variant"
+            style={{ fontSize: 11.5 }}
           >
             {() => workspaceName()}
           </Text>
@@ -192,20 +185,38 @@ export function FileTreePanel() {
         <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
           {platform.os === "web" ? (
             <View style={{ flexDirection: "row", gap: 2 }}>
-              <IconButton icon={Upload} label={t("fileTree.import")} onPress={importWorkspaceFile} />
-              <IconButton icon={Download} label={t("fileTree.download")} onPress={downloadActiveFile} />
+              <IconButton
+                accessibilityLabel={t("fileTree.import")}
+                variant="text"
+                size={26}
+                onPress={importWorkspaceFile}
+              >
+                <Icon source={UPLOAD} size={16} />
+              </IconButton>
+              <IconButton
+                accessibilityLabel={t("fileTree.download")}
+                variant="text"
+                size={26}
+                onPress={downloadActiveFile}
+              >
+                <Icon source={DOWNLOAD} size={16} />
+              </IconButton>
             </View>
           ) : null}
           <IconButton
-            icon={RefreshCw}
-            label={t("fileTree.refresh")}
+            accessibilityLabel={t("fileTree.refresh")}
+            variant="text"
+            size={26}
             onPress={refreshWorkspaceFiles}
-          />
+          >
+            <Icon source={REFRESH} size={16} />
+          </IconButton>
         </View>
       </View>
 
       {/* Categorized Workspace Tree ({workspace}/spells, worlds, shaders) */}
-      <StudioContextMenu
+      <ContextMenu
+        presentation="popover"
         style={{ flex: 1 }}
         trigger={
           <Scroll
@@ -235,7 +246,8 @@ export function FileTreePanel() {
                   return (
                     <View style={{ gap: 2 }}>
                       {/* Category Header with scoped popup context menu */}
-                      <StudioContextMenu
+                      <ContextMenu
+                        presentation="popover"
                         trigger={
                           <View
                             style={{
@@ -261,16 +273,14 @@ export function FileTreePanel() {
                               }}
                             >
                               <Icon
-                                icon={expanded ? ChevronDown : ChevronRight}
-                                size={12}
-                                strokeWidth={2}
-                                class={iconClass("muted")}
+                                source={expanded ? EXPAND_MORE : CHEVRON_RIGHT}
+                                size={15}
+                                class="text-m3-on-surface-variant"
                               />
                               <Icon
-                                icon={cat.icon}
-                                size={12.5}
-                                strokeWidth={1.8}
-                                class={iconClass("secondary")}
+                                source={cat.icon}
+                                size={14}
+                                class="text-m3-on-surface-variant"
                               />
                               <Text
                                 style={{
@@ -294,26 +304,34 @@ export function FileTreePanel() {
                             </BaseButton>
 
                             <IconButton
-                              icon={Plus}
-                              label={
+                              accessibilityLabel={
                                 cat.kind === "dmk"
                                   ? t("editor.newFile")
                                   : cat.kind === "world"
                                     ? t("editor.newWorld")
                                     : t("editor.newShader")
                               }
+                              variant="text"
+                              size={24}
                               onPress={cat.onCreate}
-                            />
+                            >
+                              <Icon source={ADD} size={16} />
+                            </IconButton>
                           </View>
                         }
                       >
-                        <StudioMenuItem
-                          icon={
-                            cat.kind === "dmk"
-                              ? FilePlus
-                              : cat.kind === "world"
-                                ? Globe
-                                : Sparkles
+                        <MenuItem
+                          leadingIcon={
+                            <Icon
+                              source={
+                                cat.kind === "dmk"
+                                  ? NOTE_ADD
+                                  : cat.kind === "world"
+                                    ? PUBLIC
+                                    : AUTO_AWESOME
+                              }
+                              size={18}
+                            />
                           }
                           label={
                             cat.kind === "dmk"
@@ -324,13 +342,13 @@ export function FileTreePanel() {
                           }
                           onSelect={cat.onCreate}
                         />
-                        <StudioMenuSeparator />
-                        <StudioMenuItem
-                          icon={RefreshCw}
+                        <MenuDivider />
+                        <MenuItem
+                          leadingIcon={<Icon source={REFRESH} size={18} />}
                           label={t("fileTree.menu.refresh")}
                           onSelect={refreshWorkspaceFiles}
                         />
-                      </StudioContextMenu>
+                      </ContextMenu>
 
                       {/* Category File Rows */}
                       {expanded ? (
@@ -379,10 +397,9 @@ export function FileTreePanel() {
                                   }}
                                 >
                                   <Icon
-                                    icon={cat.icon}
-                                    size={13}
-                                    strokeWidth={1.8}
-                                    class={iconClass("primary")}
+                                    source={cat.icon}
+                                    size={15}
+                                    class="text-m3-primary"
                                   />
                                   <Input
                                     value={renameDraft()}
@@ -416,182 +433,156 @@ export function FileTreePanel() {
                             }
 
                             return (
-                              <StudioContextMenu
+                              <ContextMenu
+                                presentation="popover"
                                 trigger={
-                                  <View
+                                  <BaseButton
+                                    selected={isFocused}
+                                    onPress={() => selectDmkFile(idx)}
+                                    class={isFocused ? "bg-m3-primary-container" : ""}
                                     style={{
-                                      position: "relative",
+                                      flex: 1,
+                                      height: 28,
+                                      paddingLeft: 16,
+                                      paddingRight: 8,
+                                      borderRadius: STUDIO_RADIUS.md,
                                       flexDirection: "row",
                                       alignItems: "center",
+                                      justifyContent: "space-between",
+                                      gap: 6,
                                     }}
                                   >
-                                    {isFocused ? (
-                                      <View
-                                        style={{
-                                          position: "absolute",
-                                          left: 2,
-                                          top: 6,
-                                          bottom: 6,
-                                          width: 2,
-                                          borderRadius: 1,
-                                          backgroundColor:
-                                            studioTokens().accent.primary,
-                                        }}
-                                      />
-                                    ) : null}
-                                    <BaseButton
-                                      selected={isFocused}
-                                      onPress={() => selectDmkFile(idx)}
+                                    <View
                                       style={{
-                                        flex: 1,
-                                        height: 27,
-                                        paddingLeft: 18,
-                                        paddingRight: 8,
-                                        borderRadius: STUDIO_RADIUS.sm,
                                         flexDirection: "row",
                                         alignItems: "center",
-                                        justifyContent: "space-between",
-                                        gap: 6,
-                                        backgroundColor: isFocused
-                                          ? studioTokens().accent
-                                              .primaryContainer
-                                          : "transparent",
+                                        gap: 7,
+                                        flex: 1,
+                                        minWidth: 0,
+                                        overflow: "hidden",
                                       }}
                                     >
+                                      <Icon
+                                        source={cat.icon}
+                                        size={15}
+                                        class={
+                                          isFocused
+                                            ? "text-m3-on-primary-container"
+                                            : isSimActive
+                                              ? "text-m3-primary"
+                                              : "text-m3-on-surface-variant"
+                                        }
+                                      />
+                                      <Text
+                                        class={
+                                          isFocused
+                                            ? "truncate text-m3-on-primary-container"
+                                            : isSimActive
+                                              ? "truncate text-m3-on-surface"
+                                              : "truncate text-m3-on-surface-variant"
+                                        }
+                                        style={{
+                                          flex: 1,
+                                          fontSize: 12,
+                                          fontWeight: isFocused
+                                            ? "600"
+                                            : isSimActive
+                                              ? "500"
+                                              : "400",
+                                        }}
+                                      >
+                                        {label}
+                                      </Text>
+                                    </View>
+
+                                    {/* Quiet status indicators: dirty dot + active simulation dot */}
+                                    {file.dirty || isSimActive ? (
                                       <View
                                         style={{
                                           flexDirection: "row",
                                           alignItems: "center",
-                                          gap: 7,
-                                          flex: 1,
-                                          minWidth: 0,
-                                          overflow: "hidden",
+                                          gap: 5,
+                                          flexShrink: 0,
                                         }}
                                       >
-                                        <Icon
-                                          icon={cat.icon}
-                                          size={13}
-                                          strokeWidth={1.8}
-                                          class={
-                                            isFocused
-                                              ? iconClass("onPrimaryContainer")
-                                              : isSimActive
-                                                ? iconClass("primary")
-                                                : iconClass("secondary")
-                                          }
-                                        />
-                                        <Text
-                                          class="truncate"
-                                          style={{
-                                            flex: 1,
-                                            fontSize: 12,
-                                            fontWeight: isFocused
-                                              ? "600"
-                                              : isSimActive
-                                                ? "500"
-                                                : "400",
-                                            color: isFocused
-                                              ? studioTokens().accent
-                                                  .onPrimaryContainer
-                                              : isSimActive
-                                                ? studioTokens().text.primary
-                                                : studioTokens().text.secondary,
-                                          }}
-                                        >
-                                          {label}
-                                        </Text>
+                                        {file.dirty ? (
+                                          <View
+                                            class="bg-m3-on-surface-variant"
+                                            style={{
+                                              width: 5,
+                                              height: 5,
+                                              borderRadius: 2.5,
+                                            }}
+                                          />
+                                        ) : null}
+                                        {isSimActive ? (
+                                          <View
+                                            style={{
+                                              width: 6,
+                                              height: 6,
+                                              borderRadius: 3,
+                                              backgroundColor:
+                                                cat.activeDotColor(),
+                                            }}
+                                          />
+                                        ) : null}
                                       </View>
-
-                                      {/* Quiet status indicators: dirty dot + active simulation dot */}
-                                      {file.dirty || isSimActive ? (
-                                        <View
-                                          style={{
-                                            flexDirection: "row",
-                                            alignItems: "center",
-                                            gap: 5,
-                                            flexShrink: 0,
-                                          }}
-                                        >
-                                          {file.dirty ? (
-                                            <View
-                                              style={{
-                                                width: 5,
-                                                height: 5,
-                                                borderRadius: 2.5,
-                                                backgroundColor:
-                                                  studioTokens().text.muted,
-                                              }}
-                                            />
-                                          ) : null}
-                                          {isSimActive ? (
-                                            <View
-                                              style={{
-                                                width: 6,
-                                                height: 6,
-                                                borderRadius: 3,
-                                                backgroundColor:
-                                                  cat.activeDotColor(),
-                                              }}
-                                            />
-                                          ) : null}
-                                        </View>
-                                      ) : null}
-                                    </BaseButton>
-                                  </View>
+                                    ) : null}
+                                  </BaseButton>
                                 }
                               >
-                                <StudioMenuItem
-                                  icon={Play}
+                                <MenuItem
+                                  leadingIcon={<Icon source={PLAY_ARROW} size={18} />}
                                   label={t("fileTree.menu.open")}
                                   onSelect={() => selectDmkFile(idx)}
                                 />
                                 {file.kind === "world" && !isActiveWorld ? (
-                                  <StudioMenuItem
-                                    icon={Globe}
+                                  <MenuItem
+                                    leadingIcon={<Icon source={PUBLIC} size={18} />}
                                     label={t("fileTree.menu.setActiveWorld")}
                                     onSelect={() => setWorldOverride(idx)}
                                   />
                                 ) : null}
                                 {file.kind === "wgsl" && !isActiveShader ? (
-                                  <StudioMenuItem
-                                    icon={Sparkles}
+                                  <MenuItem
+                                    leadingIcon={<Icon source={AUTO_AWESOME} size={18} />}
                                     label={t("fileTree.menu.setActiveShader")}
                                     onSelect={() => setShaderOverride(idx)}
                                   />
                                 ) : null}
                                 {file.kind === "wgsl" && isActiveShader ? (
-                                  <StudioMenuItem
-                                    icon={RotateCcw}
+                                  <MenuItem
+                                    leadingIcon={<Icon source={RESTART_ALT} size={18} />}
                                     label={t("fileTree.menu.useBuiltinShader")}
                                     onSelect={() => setShaderOverride(-1)}
                                   />
                                 ) : null}
-                                <StudioMenuSeparator />
-                                <StudioMenuItem
-                                  icon={Save}
+                                <MenuDivider />
+                                <MenuItem
+                                  leadingIcon={<Icon source={SAVE} size={18} />}
                                   label={t("fileTree.menu.save")}
                                   disabled={!file.dirty}
                                   onSelect={() => saveWorkspaceFile(idx)}
                                 />
-                                <StudioMenuItem
-                                  icon={Pencil}
+                                <MenuItem
+                                  leadingIcon={<Icon source={EDIT} size={18} />}
                                   label={t("fileTree.menu.rename")}
                                   onSelect={() => beginRename(idx, file.name)}
                                 />
-                                <StudioMenuItem
-                                  icon={Copy}
+                                <MenuItem
+                                  leadingIcon={<Icon source={CONTENT_COPY} size={18} />}
                                   label={t("fileTree.menu.duplicate")}
                                   onSelect={() => duplicateWorkspaceFile(idx)}
                                 />
-                                <StudioMenuSeparator />
-                                <StudioMenuItem
-                                  icon={Trash2}
+                                <MenuDivider />
+                                <MenuItem
+                                  leadingIcon={<Icon source={DELETE} size={18} />}
                                   label={t("fileTree.menu.delete")}
                                   destructive
                                   disabled={isLastDmk}
                                   onSelect={() => deleteWorkspaceFile(idx)}
                                 />
-                              </StudioContextMenu>
+                              </ContextMenu>
                             );
                           })
                         )
@@ -604,28 +595,28 @@ export function FileTreePanel() {
           </Scroll>
         }
       >
-        <StudioMenuItem
-          icon={FilePlus}
+        <MenuItem
+          leadingIcon={<Icon source={NOTE_ADD} size={18} />}
           label={t("fileTree.menu.newSpell")}
           onSelect={createNewDmkFile}
         />
-        <StudioMenuItem
-          icon={Globe}
+        <MenuItem
+          leadingIcon={<Icon source={PUBLIC} size={18} />}
           label={t("fileTree.menu.newWorld")}
           onSelect={createNewWorldFile}
         />
-        <StudioMenuItem
-          icon={Sparkles}
+        <MenuItem
+          leadingIcon={<Icon source={AUTO_AWESOME} size={18} />}
           label={t("fileTree.menu.newShader")}
           onSelect={createNewShaderFile}
         />
-        <StudioMenuSeparator />
-        <StudioMenuItem
-          icon={RefreshCw}
+        <MenuDivider />
+        <MenuItem
+          leadingIcon={<Icon source={REFRESH} size={18} />}
           label={t("fileTree.menu.refresh")}
           onSelect={refreshWorkspaceFiles}
         />
-      </StudioContextMenu>
-    </Surface>
+      </ContextMenu>
+    </Card>
   );
 }

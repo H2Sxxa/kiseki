@@ -1,36 +1,35 @@
-import { View } from "nsh";
+import { colorScheme, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Icon } from "nsh-icon";
+import { Card, Icon, IconButton, ThemeToggleButton, Tooltip } from "nsh-m3";
 import {
-  FileCode,
-  FolderTree,
-  Moon,
-  Orbit,
-  Play,
-  Settings,
-  Sun,
-} from "nsh-icon-lucide";
+  ACCOUNT_TREE,
+  CODE,
+  EXPLORE,
+  PLAY_ARROW,
+  SETTINGS,
+} from "nsh-m3/icons/outlined";
 import {
   activeRoute,
-  isDarkTheme,
   isEditorOpen,
   isFileTreeOpen,
   isPlayerOpen,
   navigateTo,
+  setThemePreference,
   toggleEditorPanel,
   toggleFileTreePanel,
-  toggleLightDarkTheme,
   togglePlayerPanel,
 } from "../store/studioStore";
-import { iconClass, IconButton, studioTokens, Surface } from "../ui";
 
-/** Persistent left 46px navigation rail: primary workspace panes, theme toggle, and settings. */
+/** Persistent left navigation rail: primary workspace panes, theme toggle, and settings. */
 export function NavRail() {
   return (
-    <Surface
-      variant="panel"
+    <Card
+      variant="filled"
+      containerColor="surfaceContainer"
+      shape="large"
+      elevation={0}
       style={{
-        width: 46,
+        width: 50,
         paddingTop: 10,
         paddingBottom: 10,
         alignItems: "center",
@@ -38,87 +37,98 @@ export function NavRail() {
       }}
     >
       {/* Brand mark -> return to main Studio page */}
-      <View
-        onPress={() => navigateTo("studio")}
-        style={{
-          width: 32,
-          height: 32,
-          borderRadius: 9,
-          backgroundColor:
-            activeRoute() === "studio"
-              ? studioTokens().accent.primaryContainer
-              : "transparent",
-          alignItems: "center",
-          justifyContent: "center",
-          marginBottom: 4,
-        }}
-      >
-        <Icon
-          icon={Orbit}
-          size={18}
-          strokeWidth={1.9}
-          label="Kiseki Studio"
-          class={iconClass("primary")}
-        />
-      </View>
+      <Tooltip text="Kiseki Studio" placement="right">
+        <IconButton
+          accessibilityLabel="Kiseki Studio"
+          variant={activeRoute() === "studio" ? "tonal" : "text"}
+          size={34}
+          shape="square"
+          onPress={() => navigateTo("studio")}
+        >
+          <Icon source={EXPLORE} size={20} />
+        </IconButton>
+      </Tooltip>
 
       {/* Primary workspace pane toggles */}
-      <IconButton
-        icon={FolderTree}
-        label={t("nav.fileTree")}
-        variant="railToggle"
-        selected={activeRoute() === "studio" && isFileTreeOpen()}
-        onPress={() => {
-          if (activeRoute() !== "studio") {
-            navigateTo("studio");
-          } else {
-            toggleFileTreePanel();
-          }
-        }}
-      />
-      <IconButton
-        icon={FileCode}
-        label={t("nav.editor")}
-        variant="railToggle"
-        selected={activeRoute() === "studio" && isEditorOpen()}
-        onPress={() => {
-          if (activeRoute() !== "studio") {
-            navigateTo("studio");
-          } else {
-            toggleEditorPanel();
-          }
-        }}
-      />
-      <IconButton
-        icon={Play}
-        label={t("nav.player")}
-        variant="railToggle"
-        selected={activeRoute() === "studio" && isPlayerOpen()}
-        onPress={() => {
-          if (activeRoute() !== "studio") {
-            navigateTo("studio");
-          } else {
-            togglePlayerPanel();
-          }
-        }}
-      />
+      <Tooltip text={t("nav.fileTree")} placement="right">
+        <IconButton
+          accessibilityLabel={t("nav.fileTree")}
+          variant="tonal"
+          size={34}
+          selected={activeRoute() === "studio" && isFileTreeOpen()}
+          onPress={() => {
+            if (activeRoute() !== "studio") {
+              navigateTo("studio");
+            } else {
+              toggleFileTreePanel();
+            }
+          }}
+        >
+          <Icon source={ACCOUNT_TREE} size={18} />
+        </IconButton>
+      </Tooltip>
+
+      <Tooltip text={t("nav.editor")} placement="right">
+        <IconButton
+          accessibilityLabel={t("nav.editor")}
+          variant="tonal"
+          size={34}
+          selected={activeRoute() === "studio" && isEditorOpen()}
+          onPress={() => {
+            if (activeRoute() !== "studio") {
+              navigateTo("studio");
+            } else {
+              toggleEditorPanel();
+            }
+          }}
+        >
+          <Icon source={CODE} size={18} />
+        </IconButton>
+      </Tooltip>
+
+      <Tooltip text={t("nav.player")} placement="right">
+        <IconButton
+          accessibilityLabel={t("nav.player")}
+          variant="tonal"
+          size={34}
+          selected={activeRoute() === "studio" && isPlayerOpen()}
+          onPress={() => {
+            if (activeRoute() !== "studio") {
+              navigateTo("studio");
+            } else {
+              togglePlayerPanel();
+            }
+          }}
+        >
+          <Icon source={PLAY_ARROW} size={20} />
+        </IconButton>
+      </Tooltip>
 
       <View style={{ flex: 1 }} />
 
-      <IconButton
-        icon={isDarkTheme() ? Sun : Moon}
-        label={t("nav.theme")}
-        variant="rail"
-        onPress={toggleLightDarkTheme}
-      />
+      <View
+        onPressUp={() => {
+          queueMicrotask(() => {
+            setThemePreference(colorScheme() === "dark" ? "dark" : "light");
+          });
+        }}
+      >
+        <Tooltip text={t("nav.theme")} placement="right">
+          <ThemeToggleButton accessibilityLabel={t("nav.theme")} size={34} />
+        </Tooltip>
+      </View>
 
-      <IconButton
-        icon={Settings}
-        label={t("nav.settings")}
-        variant="rail"
-        selected={activeRoute() === "settings"}
-        onPress={() => navigateTo("settings")}
-      />
-    </Surface>
+      <Tooltip text={t("nav.settings")} placement="right">
+        <IconButton
+          accessibilityLabel={t("nav.settings")}
+          variant="tonal"
+          size={34}
+          selected={activeRoute() === "settings"}
+          onPress={() => navigateTo("settings")}
+        >
+          <Icon source={SETTINGS} size={18} />
+        </IconButton>
+      </Tooltip>
+    </Card>
   );
 }

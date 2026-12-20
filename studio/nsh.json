@@ -4,11 +4,14 @@
   "version": "0.1.0",
   "build": 1,
   "appearance": "dark",
+  "theme": "theme.json",
   "dependencies": {
     "kiseki-studio-native": {
       "path": "ext/kiseki-studio-native"
     },
-    "nsh-icon": "^0.2.4",
-    "nsh-icon-lucide": "^0.2.4"
+    "nsh-m3": {
+      "github": "H2Sxxa/nsh-m3",
+      "rev": "main"
+    }
   }
 }
