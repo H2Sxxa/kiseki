@@ -53,7 +53,11 @@ let _tickerStarted = false;
 const _snap = signal<StudioSnapshot>(_initial);
 
 // Low-frequency workspace & settings signals
+const _hasWorkspace = signal<boolean>(_initial.hasWorkspace);
+const _isDemoWorkspace = signal<boolean>(_initial.isDemoWorkspace);
 const _workspaceName = signal<string>(_initial.workspaceName);
+const _workspacePath = signal<string>(_initial.workspacePath);
+const _recentWorkspaces = signal(_initial.recentWorkspaces);
 const _worldName = signal<string>(_initial.worldName);
 const _files = signal<FileSummary[]>(_initial.files);
 const _activeFile = signal<number>(_initial.activeFile);
@@ -172,7 +176,19 @@ export function refreshStudioState() {
     // Update `_source` BEFORE `_activeFile` inside one reactive batch so `<Editor>`
     // receives the new buffer text and its matching decorations in a single pass.
     if (_source() !== next.source) _source.set(next.source);
+    if (_hasWorkspace() !== next.hasWorkspace) _hasWorkspace.set(next.hasWorkspace);
+    if (_isDemoWorkspace() !== next.isDemoWorkspace) _isDemoWorkspace.set(next.isDemoWorkspace);
     if (_workspaceName() !== next.workspaceName) _workspaceName.set(next.workspaceName);
+    if (_workspacePath() !== next.workspacePath) _workspacePath.set(next.workspacePath);
+    const prevRecent = _recentWorkspaces();
+    const recentChanged =
+      prevRecent.length !== next.recentWorkspaces.length ||
+      prevRecent.some(
+        (r, i) =>
+          r.path !== next.recentWorkspaces[i].path ||
+          r.exists !== next.recentWorkspaces[i].exists,
+      );
+    if (recentChanged) _recentWorkspaces.set(next.recentWorkspaces);
     if (_worldName() !== next.worldName) _worldName.set(next.worldName);
 
     const prevFiles = _files();
@@ -279,7 +295,11 @@ function compileDraft() {
 
 // Tracked read-only accessors
 export const studioSnap = () => _snap();
+export const hasWorkspace = () => _hasWorkspace();
+export const isDemoWorkspace = () => _isDemoWorkspace();
 export const workspaceName = () => _workspaceName();
+export const workspacePath = () => _workspacePath();
+export const recentWorkspaces = () => _recentWorkspaces();
 export const activeWorldName = () => _worldName();
 export const workspaceFiles = () => _files();
 export const activeFileIndex = () => _activeFile();
@@ -320,6 +340,53 @@ export const mcpRunning = () => _mcpRunning();
 export const mcpPort = () => _mcpPort();
 export const mcpAddr = () => _mcpAddr();
 export const mcpError = () => _mcpError();
+
+export function openWorkspaceAt(path: string): boolean {
+  const err = KisekiStudio.openWorkspace(path);
+  if (err) {
+    reportStorageError(err);
+    return false;
+  }
+  refreshStudioState();
+  return true;
+}
+
+export function pickAndOpenWorkspace(): boolean {
+  const dir = KisekiStudio.pickWorkspaceFolder();
+  if (!dir) return false;
+  return openWorkspaceAt(dir);
+}
+
+export function pickAndCreateWorkspace(): boolean {
+  const dir = KisekiStudio.pickWorkspaceFolder();
+  if (!dir) return false;
+  const err = KisekiStudio.createWorkspace(dir);
+  if (err) {
+    reportStorageError(err);
+    return false;
+  }
+  refreshStudioState();
+  return true;
+}
+
+export function openDemoWorkspace() {
+  const err = KisekiStudio.openDemoWorkspace();
+  if (err) {
+    reportStorageError(err);
+    return;
+  }
+  refreshStudioState();
+}
+
+export function closeWorkspace() {
+  KisekiStudio.closeWorkspace();
+  refreshStudioState();
+}
+
+export function removeRecentWorkspace(path: string) {
+  KisekiStudio.removeRecentWorkspace(path);
+  refreshStudioState();
+}
 
 export async function importWorkspaceFile() {
   try {

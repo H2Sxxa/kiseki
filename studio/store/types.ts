@@ -44,9 +44,19 @@ export type RenderStyle = "3d" | "2d";
 export type StudioRoute = "studio" | "settings";
 export type ThemePreference = "dark" | "light" | "system";
 
+export interface RecentWorkspace {
+  name: string;
+  path: string;
+  exists: boolean;
+}
+
 export interface StudioSnapshot {
   revision: number;
+  hasWorkspace: boolean;
+  isDemoWorkspace: boolean;
   workspaceName: string;
+  workspacePath: string;
+  recentWorkspaces: RecentWorkspace[];
   projectRoot: string;
   mcpEnabled: boolean;
   mcpRunning: boolean;
@@ -166,7 +176,11 @@ export interface RichHoverDoc {
 
 export const DEFAULT_SNAPSHOT: StudioSnapshot = {
   revision: 0,
-  workspaceName: "assets",
+  hasWorkspace: false,
+  isDemoWorkspace: true,
+  workspaceName: "Demo",
+  workspacePath: "",
+  recentWorkspaces: [],
   projectRoot: ".",
   mcpEnabled: false,
   mcpRunning: false,

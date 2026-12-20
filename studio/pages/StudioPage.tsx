@@ -71,7 +71,6 @@ function PlayerStagePane() {
       }}
       style={{
         flex: 1,
-        borderRadius: STUDIO_RADIUS.lg,
         overflow: "hidden",
         backgroundColor: studioTokens().surface.stage,
       }}

@@ -51,7 +51,7 @@ export function SettingsPage() {
     <Card
       variant="filled"
       containerColor="surfaceContainerLow"
-      shape="large"
+      shape="none"
       elevation={0}
       style={{
         flex: 1,
@@ -111,18 +111,18 @@ export function SettingsPage() {
         </View>
       </View>
 
-      {/* Right Column: Elevated content sheet with centered editorial rhythm */}
+      <Divider orientation="vertical" />
+
+      {/* Right Column: Flat edge-to-edge content surface */}
       <Card
         variant="filled"
-        containerColor="surfaceContainerLowest"
-        shape="large"
+        containerColor="surface"
+        shape="none"
         elevation={0}
         style={{
           flex: 1,
           minWidth: 0,
           overflow: "hidden",
-          margin: 10,
-          marginLeft: 0,
         }}
       >
         <Scroll

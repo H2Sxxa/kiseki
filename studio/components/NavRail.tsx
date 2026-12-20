@@ -25,8 +25,8 @@ export function NavRail() {
   return (
     <Card
       variant="filled"
-      containerColor="surfaceContainer"
-      shape="large"
+      containerColor="surfaceContainerLow"
+      shape="none"
       elevation={0}
       style={{
         width: 50,

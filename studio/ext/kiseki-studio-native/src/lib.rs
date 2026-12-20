@@ -51,9 +51,10 @@ static STUDIO_SESSION: OnceLock<SharedSession> = OnceLock::new();
 
 pub(crate) fn shared_session() -> SharedSession {
     Arc::clone(STUDIO_SESSION.get_or_init(|| {
-        let mut session = StudioSession::new();
-        let cfg_path = StudioConfig::file_path(&PathBuf::from(session.project_root_path()));
+        let cfg_path = StudioConfig::app_config_path();
         let cfg = StudioConfig::load(&cfg_path);
+        let initial_dir = cfg.workspace.last_workspace.as_ref().map(PathBuf::from);
+        let mut session = StudioSession::new(initial_dir);
         session.render_style = crate::session::RenderStyle::from_str_tag(&cfg.viewport.render_style);
         session.acceleration_mode = cfg.viewport.acceleration_mode;
         session.auto_orbit = cfg.viewport.auto_orbit;
@@ -67,7 +68,7 @@ fn persist_studio_config(ui_patch: Option<UiConfigPatch>) -> Result<(), String> 
     let Ok(guard) = session.lock() else {
         return Err("studio session lock poisoned".to_owned());
     };
-    let path = StudioConfig::file_path(&PathBuf::from(guard.project_root_path()));
+    let path = StudioConfig::app_config_path();
     let mut cfg = StudioConfig::load(&path);
     if let Some(patch) = ui_patch {
         if let Some(general) = patch.general {
@@ -100,11 +101,7 @@ fn native(registry: &mut Registry) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let session = shared_session();
-        let mcp_cfg = session
-            .lock()
-            .ok()
-            .map(|g| StudioConfig::load(&StudioConfig::file_path(&PathBuf::from(g.project_root_path()))).mcp)
-            .unwrap_or_default();
+        let mcp_cfg = StudioConfig::load(&StudioConfig::app_config_path()).mcp;
         bridge::init_from_config(session, &mcp_cfg);
     }
     registry
@@ -225,11 +222,23 @@ struct TelemetryDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct RecentWorkspaceDto {
+    name: String,
+    path: String,
+    exists: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct StudioSnapshotDto {
     acceleration_mode: AccelerationMode,
     renderer_status: Option<RendererStatus>,
     revision: u64,
+    has_workspace: bool,
+    is_demo_workspace: bool,
     workspace_name: String,
+    workspace_path: String,
+    recent_workspaces: Vec<RecentWorkspaceDto>,
     project_root: String,
     mcp_enabled: bool,
     mcp_running: bool,
@@ -321,12 +330,40 @@ impl KisekiStudio {
             .map(|(name, pose)| EntityPoseDto { name, pose })
             .collect();
 
+        let cfg = StudioConfig::load(&StudioConfig::app_config_path());
+        let recent_workspaces = cfg
+            .workspace
+            .recent_workspaces
+            .iter()
+            .map(|p| {
+                let pb = PathBuf::from(p);
+                let name = pb
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(p.as_str())
+                    .to_owned();
+                #[cfg(not(target_arch = "wasm32"))]
+                let exists = pb.is_dir();
+                #[cfg(target_arch = "wasm32")]
+                let exists = true;
+                RecentWorkspaceDto {
+                    name,
+                    path: p.clone(),
+                    exists,
+                }
+            })
+            .collect();
+
         let mcp = bridge::runtime_state();
         let dto = StudioSnapshotDto {
             acceleration_mode: guard.acceleration_mode,
             renderer_status: guard.renderer_status.clone(),
             revision: guard.revision,
+            has_workspace: guard.has_workspace,
+            is_demo_workspace: guard.is_demo_workspace,
             workspace_name: guard.workspace_name(),
+            workspace_path: guard.workspace_path_string(),
+            recent_workspaces,
             project_root: guard.project_root_path(),
             mcp_enabled: mcp.enabled,
             mcp_running: mcp.running,
@@ -545,6 +582,119 @@ impl KisekiStudio {
         guard.refresh_workspace().err().unwrap_or_default()
     }
 
+    /// Opens the OS native folder picker dialog; returns the chosen path or empty string if cancelled.
+    pub fn pick_workspace_folder() -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            rfd::FileDialog::new()
+                .set_title("Open Kiseki Workspace")
+                .pick_folder()
+                .map(|p| {
+                    let s = p.to_string_lossy().replace('\\', "/");
+                    s.strip_prefix("//?/").unwrap_or(&s).to_owned()
+                })
+                .unwrap_or_default()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            String::new()
+        }
+    }
+
+    /// Opens an existing local directory as the active workspace and records it in `kiseki-studio.toml`.
+    pub fn open_workspace(path: String) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return "empty workspace path".to_owned();
+            }
+            let shared = shared_session();
+            let Ok(mut guard) = shared.lock() else {
+                return "studio session lock poisoned".to_owned();
+            };
+            match guard.open_workspace_dir(PathBuf::from(trimmed)) {
+                Ok(canonical) => {
+                    let cfg_path = StudioConfig::app_config_path();
+                    let mut cfg = StudioConfig::load(&cfg_path);
+                    cfg.record_recent_workspace(&canonical);
+                    let _ = cfg.save(&cfg_path);
+                    String::new()
+                }
+                Err(err) => err,
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            "Opening local folders is only supported on desktop".to_owned()
+        }
+    }
+
+    /// Initializes `{path}/{spells,worlds,shaders}` with starter files, opens it, and records it.
+    pub fn create_workspace(path: String) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return "empty workspace path".to_owned();
+            }
+            let shared = shared_session();
+            let Ok(mut guard) = shared.lock() else {
+                return "studio session lock poisoned".to_owned();
+            };
+            match guard.create_workspace_dir(PathBuf::from(trimmed)) {
+                Ok(canonical) => {
+                    let cfg_path = StudioConfig::app_config_path();
+                    let mut cfg = StudioConfig::load(&cfg_path);
+                    cfg.record_recent_workspace(&canonical);
+                    let _ = cfg.save(&cfg_path);
+                    String::new()
+                }
+                Err(err) => err,
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            "Creating local folders is only supported on desktop".to_owned()
+        }
+    }
+
+    /// Opens the built-in demo sandbox workspace without modifying recent folders.
+    pub fn open_demo_workspace() -> String {
+        let shared = shared_session();
+        let Ok(mut guard) = shared.lock() else {
+            return "studio session lock poisoned".to_owned();
+        };
+        guard.open_demo_workspace();
+        String::new()
+    }
+
+    /// Closes the active workspace, returning to the Welcome screen and clearing `last_workspace`.
+    pub fn close_workspace() {
+        let shared = shared_session();
+        if let Ok(mut guard) = shared.lock() {
+            guard.close_workspace();
+        }
+        let cfg_path = StudioConfig::app_config_path();
+        let mut cfg = StudioConfig::load(&cfg_path);
+        cfg.workspace.last_workspace = None;
+        let _ = cfg.save(&cfg_path);
+    }
+
+    /// Removes an entry from `recent_workspaces` in `kiseki-studio.toml`.
+    pub fn remove_recent_workspace(path: String) {
+        let cfg_path = StudioConfig::app_config_path();
+        let mut cfg = StudioConfig::load(&cfg_path);
+        cfg.remove_recent_workspace(&path);
+        let _ = cfg.save(&cfg_path);
+        let shared = shared_session();
+        if let Ok(mut guard) = shared.lock() {
+            guard.revision = guard.revision.saturating_add(1);
+        }
+    }
+
     /// Updates the current draft for saving and completion without compiling.
     pub fn edit_source(source: String) {
         if let Ok(mut guard) = shared_session().lock() {
@@ -602,11 +752,7 @@ impl KisekiStudio {
 
     /// Loads the unified `kiseki-studio.toml` configuration serialized as JSON.
     pub fn load_config_json() -> String {
-        let session = shared_session();
-        let Ok(guard) = session.lock() else {
-            return "{}".to_owned();
-        };
-        let path = StudioConfig::file_path(&PathBuf::from(guard.project_root_path()));
+        let path = StudioConfig::app_config_path();
         let cfg = StudioConfig::load(&path);
         serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".to_owned())
     }

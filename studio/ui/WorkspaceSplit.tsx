@@ -17,12 +17,12 @@ export interface WorkspaceSplitProps {
   panes: WorkspacePaneConfig[];
 }
 
-const DIVIDER_SIZE = 12;
+const DIVIDER_SIZE = 8;
 const DIVIDER_OVERLAP = DIVIDER_SIZE / 2;
 const KEYBOARD_STEP = 10;
 
 const DIVIDER_THUMB_CLASS =
-  "w-[3px] h-9 rounded-full bg-[#292d35] group-hover:w-[4px] group-hover:h-11 group-hover:bg-[#a8c7fa] group-focus-visible:w-[4px] group-focus-visible:h-11 group-focus-visible:bg-[#a8c7fa]";
+  "w-[1px] h-full bg-m3-outline-variant group-hover:w-[3px] group-hover:bg-m3-primary group-focus-visible:w-[3px] group-focus-visible:bg-m3-primary";
 
 function resizePanes(
   panes: WorkspacePaneConfig[],
@@ -236,8 +236,7 @@ export function WorkspaceSplit(props: WorkspaceSplitProps) {
             // FIXME: Maybe workaround here
             // NSH clears the pressed state once a drag passes press slop.
             // Keep the active grip from the responder state while dragging.
-            width: active() === index ? 4 : undefined,
-            height: active() === index ? 44 : undefined,
+            width: active() === index ? 3 : undefined,
             backgroundColor: active() === index ? "#a8c7fa" : undefined,
             pointerEvents: "none",
             flexShrink: 0,
@@ -276,8 +275,6 @@ export function WorkspaceSplit(props: WorkspaceSplitProps) {
             flexShrink: pane.fixed?.() ? 0 : 1,
             minWidth: pane.minSize * scale(),
             maxWidth: pane.maxSize ?? undefined,
-            paddingLeft: hasBefore(i) ? 6 : 0,
-            paddingRight: hasAfter(i) ? 6 : 0,
             overflow: "hidden",
           }}
         >

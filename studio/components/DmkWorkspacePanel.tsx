@@ -4,7 +4,7 @@ import type {
   EditorDecoration,
   EditorDiagnostic,
 } from "nsh/base";
-import { Button, Card, Icon, Tooltip } from "nsh-m3";
+import { Button, Card, Divider, Icon, Tooltip } from "nsh-m3";
 import { AUTO_AWESOME, CODE, PUBLIC } from "nsh-m3/icons/outlined";
 import {
   activeDiagnostics,
@@ -139,8 +139,8 @@ export function DmkWorkspacePanel() {
   return (
     <Card
       variant="filled"
-      containerColor="surfaceContainer"
-      shape="large"
+      containerColor="surface"
+      shape="none"
       elevation={0}
       style={{
         flex: 1,
@@ -253,6 +253,8 @@ export function DmkWorkspacePanel() {
           );
         }}
       </View>
+
+      <Divider />
 
       {/* Native Ropey Code Editor with Custom Semantic Tokens, Completion & Same-Line Error Lens */}
       <CodeEditor

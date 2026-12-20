@@ -189,8 +189,12 @@ struct TerrainSnapshot {
 pub struct StudioSession {
     /// Workspace `.dmk`, `.world`, and `.wgsl` files.
     pub files: Vec<WorkspaceFileEntry>,
-    /// Discovered workspace root directory (`{workspace}/spells`, `worlds`, `shaders`).
+    /// Active workspace root directory (`{workspace}/spells`, `worlds`, `shaders`).
     workspace_dir: PathBuf,
+    /// Whether an explicit workspace (or demo sandbox) is currently open.
+    pub has_workspace: bool,
+    /// Whether the active workspace is the built-in demo sandbox rather than a user folder.
+    pub is_demo_workspace: bool,
     /// Index of the file currently open in the code editor.
     pub active_file: usize,
     /// Index of the active `.dmk` spell card loaded into the kernel.
@@ -264,31 +268,39 @@ pub struct StudioSession {
 }
 
 impl StudioSession {
-    /// Initializes a studio session from `{workspace}/{spells,worlds,shaders}`.
-    pub fn new() -> Self {
+    /// Initializes a studio session from an optional persisted workspace directory.
+    ///
+    /// On desktop, when `initial_dir` is `None` or no longer exists on disk, the session starts
+    /// with `has_workspace = false` so the Welcome/Onboarding screen lets the user choose a folder.
+    pub fn new(initial_dir: Option<PathBuf>) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let (workspace_dir, mut files) = {
-            let mut dir = PathBuf::from("assets");
-            let mut files = discover_workspace_files(&dir);
-            if files.is_empty() {
-                dir = PathBuf::from("../assets");
-                files = discover_workspace_files(&dir);
+        let (workspace_dir, has_workspace, is_demo_workspace, mut files) = match initial_dir {
+            Some(dir) if dir.is_dir() => {
+                let discovered = discover_workspace_files(&dir);
+                (dir, true, false, discovered)
             }
-            (dir, files)
+            _ => (PathBuf::from("demo"), false, true, Vec::new()),
         };
         #[cfg(target_arch = "wasm32")]
-        let workspace_dir = PathBuf::from("assets");
-        #[cfg(target_arch = "wasm32")]
-        let mut files = discover_workspace_files(&workspace_dir).unwrap_or_else(|err| {
-            crate::browser::report_error(err);
-            Vec::new()
-        });
+        let (workspace_dir, has_workspace, is_demo_workspace, mut files) = {
+            let _ = initial_dir;
+            let dir = PathBuf::from("assets");
+            let discovered = discover_workspace_files(&dir).unwrap_or_else(|err| {
+                crate::browser::report_error(err);
+                Vec::new()
+            });
+            (dir, true, false, discovered)
+        };
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             files.push(WorkspaceFileEntry {
                 name: "spell_demo.dmk".to_owned(),
                 rel_path: "spells/spell_demo.dmk".to_owned(),
                 kind: WorkspaceFileKind::Dmk,
-                path: Some(workspace_dir.join("spells").join("spell_demo.dmk")),
+                path: if has_workspace && !is_demo_workspace {
+                    Some(workspace_dir.join("spells").join("spell_demo.dmk"))
+                } else {
+                    None
+                },
                 content: DEFAULT_DMK_SOURCE.to_owned(),
                 dirty: false,
             });
@@ -299,7 +311,11 @@ impl StudioSession {
                 name: "arena_demo.world".to_owned(),
                 rel_path: "worlds/arena_demo.world".to_owned(),
                 kind: WorkspaceFileKind::World,
-                path: Some(workspace_dir.join("worlds").join("arena_demo.world")),
+                path: if has_workspace && !is_demo_workspace {
+                    Some(workspace_dir.join("worlds").join("arena_demo.world"))
+                } else {
+                    None
+                },
                 content: DEFAULT_WORLD_SOURCE.to_owned(),
                 dirty: false,
             });
@@ -313,6 +329,8 @@ impl StudioSession {
         let mut session = Self {
             files,
             workspace_dir,
+            has_workspace,
+            is_demo_workspace,
             active_file: active_dmk,
             active_dmk,
             active_world: None,
@@ -323,7 +341,7 @@ impl StudioSession {
             shader_valid: true,
             sim_time: 2.48,
             last_clock_instant: Instant::now(),
-            playing: true,
+            playing: has_workspace,
             playback_speed: 1.0,
             auto_orbit: true,
             show_grid: true,
@@ -400,11 +418,154 @@ impl StudioSession {
 
     /// Returns the display name of the active workspace root directory.
     pub fn workspace_name(&self) -> String {
+        if self.is_demo_workspace {
+            return "Demo".to_owned();
+        }
         self.workspace_dir
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("workspace")
             .to_owned()
+    }
+
+    /// Returns the normalized path of the active workspace directory.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn workspace_path_string(&self) -> String {
+        if !self.has_workspace {
+            return String::new();
+        }
+        if self.is_demo_workspace {
+            return "demo".to_owned();
+        }
+        let abs = fs::canonicalize(&self.workspace_dir).unwrap_or_else(|_| self.workspace_dir.clone());
+        let s = abs.to_string_lossy().replace('\\', "/");
+        s.strip_prefix("//?/").unwrap_or(&s).to_owned()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn workspace_path_string(&self) -> String {
+        "browser".to_owned()
+    }
+
+    /// Opens an existing local directory as the active workspace.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_workspace_dir(&mut self, dir: PathBuf) -> Result<String, String> {
+        if !dir.is_dir() {
+            return Err(format!("directory not found: {}", dir.display()));
+        }
+        let canonical = fs::canonicalize(&dir).unwrap_or(dir);
+        let mut files = discover_workspace_files(&canonical);
+        if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
+            files.push(WorkspaceFileEntry {
+                name: "spell_demo.dmk".to_owned(),
+                rel_path: "spells/spell_demo.dmk".to_owned(),
+                kind: WorkspaceFileKind::Dmk,
+                path: Some(canonical.join("spells").join("spell_demo.dmk")),
+                content: DEFAULT_DMK_SOURCE.to_owned(),
+                dirty: true,
+            });
+        }
+        self.load_workspace_entries(canonical, files, false);
+        Ok(self.workspace_path_string())
+    }
+
+    /// Creates `{dir}/{spells,worlds,shaders}` with starter files if empty, then opens it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn create_workspace_dir(&mut self, dir: PathBuf) -> Result<String, String> {
+        fs::create_dir_all(dir.join("spells")).map_err(|e| format!("create spells/: {e}"))?;
+        fs::create_dir_all(dir.join("worlds")).map_err(|e| format!("create worlds/: {e}"))?;
+        fs::create_dir_all(dir.join("shaders")).map_err(|e| format!("create shaders/: {e}"))?;
+        let existing = discover_workspace_files(&dir);
+        if !existing.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
+            fs::write(dir.join("spells").join("spell_demo.dmk"), DEFAULT_DMK_SOURCE)
+                .map_err(|e| format!("write starter spell: {e}"))?;
+        }
+        if !existing.iter().any(|f| f.kind == WorkspaceFileKind::World) {
+            fs::write(dir.join("worlds").join("arena_demo.world"), DEFAULT_WORLD_SOURCE)
+                .map_err(|e| format!("write starter world: {e}"))?;
+        }
+        self.open_workspace_dir(dir)
+    }
+
+    /// Opens the built-in demo sandbox (uses bundled `assets/` if present, else in-memory demo).
+    pub fn open_demo_workspace(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let (dir, mut files) = {
+            let mut candidate = PathBuf::from("assets");
+            let mut found = discover_workspace_files(&candidate);
+            if found.is_empty() {
+                candidate = PathBuf::from("../assets");
+                found = discover_workspace_files(&candidate);
+            }
+            (candidate, found)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (dir, mut files) = (
+            PathBuf::from("assets"),
+            discover_workspace_files(Path::new("assets")).unwrap_or_default(),
+        );
+
+        if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
+            files.push(WorkspaceFileEntry {
+                name: "spell_demo.dmk".to_owned(),
+                rel_path: "spells/spell_demo.dmk".to_owned(),
+                kind: WorkspaceFileKind::Dmk,
+                path: None,
+                content: DEFAULT_DMK_SOURCE.to_owned(),
+                dirty: false,
+            });
+        }
+        if !files.iter().any(|f| f.kind == WorkspaceFileKind::World) {
+            files.push(WorkspaceFileEntry {
+                name: "arena_demo.world".to_owned(),
+                rel_path: "worlds/arena_demo.world".to_owned(),
+                kind: WorkspaceFileKind::World,
+                path: None,
+                content: DEFAULT_WORLD_SOURCE.to_owned(),
+                dirty: false,
+            });
+        }
+        self.load_workspace_entries(dir, files, true);
+    }
+
+    /// Leaves the active workspace and returns to the unopened Welcome state.
+    pub fn close_workspace(&mut self) {
+        self.has_workspace = false;
+        self.playing = false;
+        self.revision = self.revision.saturating_add(1);
+    }
+
+    fn load_workspace_entries(
+        &mut self,
+        dir: PathBuf,
+        files: Vec<WorkspaceFileEntry>,
+        is_demo: bool,
+    ) {
+        let active_dmk = files
+            .iter()
+            .position(|f| f.kind == WorkspaceFileKind::Dmk)
+            .unwrap_or(0);
+        self.workspace_dir = dir;
+        self.files = files;
+        self.has_workspace = true;
+        self.is_demo_workspace = is_demo;
+        self.active_file = active_dmk;
+        self.active_dmk = active_dmk;
+        self.active_world = None;
+        self.world_binding = WorldBindingSource::Empty;
+        self.world_override = None;
+        self.active_shader = None;
+        self.shader_revision = self.shader_revision.saturating_add(1);
+        self.shader_valid = true;
+        self.sim_time = 2.48;
+        self.last_clock_instant = Instant::now();
+        self.playing = true;
+        self.draft_pending = false;
+        self.recovery_error = None;
+        let dmk_src = self.files[active_dmk].content.clone();
+        self.compile_dmk_source(&dmk_src, true);
+        self.recover_diagnostics();
+        self.revision = self.revision.saturating_add(1);
     }
 
     /// Returns the absolute project root directory (parent of `assets/` when applicable), POSIX-formatted.
@@ -867,7 +1028,7 @@ impl StudioSession {
 
 impl Default for StudioSession {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
 }
 

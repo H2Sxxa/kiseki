@@ -127,10 +127,6 @@ export function CodeEditor(props: CodeEditorProps) {
       onMouseUp={dismissHover}
       style={{
         flex: 1,
-        marginLeft: 8,
-        marginRight: 8,
-        marginBottom: 8,
-        borderRadius: 9,
         backgroundColor: studioTokens().surface.dim,
         overflow: "hidden",
       }}

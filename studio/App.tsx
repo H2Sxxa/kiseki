@@ -1,11 +1,12 @@
 import { ToastHost } from "./ui/Toast";
 import { mount } from "nsh";
 import { Window } from "nsh/desktop";
-import { ThemeProvider, ThemeReveal } from "nsh-m3";
+import { Divider, ThemeProvider, ThemeReveal } from "nsh-m3";
 import { NavRail } from "./components/NavRail";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StudioPage } from "./pages/StudioPage";
-import { activeRoute, startStudioTicker } from "./store/studioStore";
+import { WelcomePage } from "./pages/WelcomePage";
+import { activeRoute, hasWorkspace, startStudioTicker } from "./store/studioStore";
 
 function App() {
   return (
@@ -13,22 +14,38 @@ function App() {
       <ThemeProvider
         seed="#2563eb"
         scheme="tonalSpot"
-        containerColor="surfaceDim"
+        containerColor="surface"
         style={{
           flex: 1,
           width: "100%",
           height: "100%",
           flexDirection: "row",
-          padding: 10,
-          gap: 10,
           overflow: "hidden",
         }}
       >
-        <NavRail />
         {() => {
           const route = activeRoute();
-          if (route === "settings") return <SettingsPage />;
-          return <StudioPage />;
+          if (route === "settings") {
+            return (
+              <>
+                {hasWorkspace() ? (
+                  <>
+                    <NavRail />
+                    <Divider orientation="vertical" />
+                  </>
+                ) : null}
+                <SettingsPage />
+              </>
+            );
+          }
+          if (!hasWorkspace()) return <WelcomePage />;
+          return (
+            <>
+              <NavRail />
+              <Divider orientation="vertical" />
+              <StudioPage />
+            </>
+          );
         }}
         <ToastHost />
       </ThemeProvider>

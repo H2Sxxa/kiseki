@@ -2,23 +2,30 @@ import { platform, Scroll, signal, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
+  Button,
   Card,
   ContextMenu,
   Icon,
   IconButton,
+  Menu,
   MenuDivider,
   MenuItem,
 } from "nsh-m3";
 import {
   ADD,
   AUTO_AWESOME,
+  CHECK,
   CHEVRON_RIGHT,
   CODE,
   CONTENT_COPY,
+  CREATE_NEW_FOLDER,
   DELETE,
   DOWNLOAD,
   EDIT,
   EXPAND_MORE,
+  FOLDER,
+  FOLDER_OPEN,
+  HOME,
   NOTE_ADD,
   PLAY_ARROW,
   PUBLIC,
@@ -32,6 +39,7 @@ import {
   activeFileIndex,
   activeShaderIndex,
   activeWorldIndex,
+  closeWorkspace,
   createNewDmkFile,
   createNewShaderFile,
   createNewWorldFile,
@@ -40,6 +48,10 @@ import {
   importWorkspaceFile,
   duplicateWorkspaceFile,
   type FileSummary,
+  openWorkspaceAt,
+  pickAndCreateWorkspace,
+  pickAndOpenWorkspace,
+  recentWorkspaces,
   refreshWorkspaceFiles,
   renameWorkspaceFile,
   saveWorkspaceFile,
@@ -48,6 +60,7 @@ import {
   setWorldOverride,
   workspaceFiles,
   workspaceName,
+  workspacePath,
 } from "../store/studioStore";
 import { STUDIO_RADIUS, studioTokens } from "../ui";
 
@@ -140,47 +153,84 @@ export function FileTreePanel() {
   return (
     <Card
       variant="filled"
-      containerColor="surfaceContainer"
-      shape="large"
+      containerColor="surfaceContainerLow"
+      shape="none"
       elevation={0}
       style={{
         flex: 1,
         overflow: "hidden",
       }}
     >
-      {/* Explorer Header */}
+      {/* Explorer Header with Workspace Switcher */}
       <View
         style={{
           height: 36,
-          paddingLeft: 12,
+          paddingLeft: 8,
           paddingRight: 8,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
+          gap: 4,
         }}
       >
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            minWidth: 0,
-            flex: 1,
-          }}
+        <Menu
+          placement="bottom"
+          align="start"
+          trigger={
+            <Button
+              variant="text"
+              size={28}
+              leadingIcon={<Icon source={FOLDER} size={15} />}
+              trailingIcon={<Icon source={EXPAND_MORE} size={15} />}
+              label={workspaceName()}
+            />
+          }
         >
-          <Text
-            class="text-m3-on-surface-variant"
-            style={{ fontSize: 12, fontWeight: "600" }}
-          >
-            {() => t("fileTree.explorer")}
-          </Text>
-          <Text
-            class="truncate text-m3-on-surface-variant"
-            style={{ fontSize: 11.5 }}
-          >
-            {() => workspaceName()}
-          </Text>
-        </View>
+          {platform.os !== "web" ? (
+            <>
+              <MenuItem
+                leadingIcon={<Icon source={FOLDER_OPEN} size={18} />}
+                label={t("welcome.openFolder")}
+                onSelect={pickAndOpenWorkspace}
+              />
+              <MenuItem
+                leadingIcon={<Icon source={CREATE_NEW_FOLDER} size={18} />}
+                label={t("welcome.createFolder")}
+                onSelect={pickAndCreateWorkspace}
+              />
+            </>
+          ) : null}
+          {() => {
+            const list = recentWorkspaces().filter((r) => r.exists).slice(0, 5);
+            if (list.length === 0) return null;
+            const current = workspacePath();
+            return (
+              <>
+                <MenuDivider />
+                {list.map((item) => (
+                  <MenuItem
+                    label={item.name}
+                    role="menuitemradio"
+                    checked={current === item.path}
+                    leadingIcon={<Icon source={FOLDER} size={18} />}
+                    trailingIcon={
+                      current === item.path
+                        ? <Icon source={CHECK} size={16} />
+                        : undefined
+                    }
+                    onSelect={() => openWorkspaceAt(item.path)}
+                  />
+                ))}
+              </>
+            );
+          }}
+          <MenuDivider />
+          <MenuItem
+            leadingIcon={<Icon source={HOME} size={18} />}
+            label={t("welcome.backToWelcome")}
+            onSelect={closeWorkspace}
+          />
+        </Menu>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
           {platform.os === "web" ? (

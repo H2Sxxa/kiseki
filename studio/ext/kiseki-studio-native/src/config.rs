@@ -146,10 +146,22 @@ impl Default for McpConfig {
     }
 }
 
+/// Persisted workspace history (`[workspace]` section).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WorkspaceConfig {
+    /// Last opened workspace directory path (auto-opened on desktop startup when valid).
+    pub last_workspace: Option<String>,
+    /// Recently opened workspace directory paths (most recent first, up to 8).
+    pub recent_workspaces: Vec<String>,
+}
+
 /// Root Kiseki Studio configuration serialized to `kiseki-studio.toml`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct StudioConfig {
+    /// Workspace history and last active directory.
+    pub workspace: WorkspaceConfig,
     /// Appearance and locale preferences.
     pub general: GeneralConfig,
     /// 3D viewport preferences.
@@ -172,9 +184,62 @@ pub struct UiConfigPatch {
 }
 
 impl StudioConfig {
-    /// Returns the canonical `kiseki-studio.toml` path under `project_root`.
-    pub fn file_path(project_root: &Path) -> PathBuf {
-        project_root.join("kiseki-studio.toml")
+    /// Returns the stable application config path (`kiseki-studio.toml`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn app_config_path() -> PathBuf {
+        let local = PathBuf::from("kiseki-studio.toml");
+        if local.exists() {
+            return local;
+        }
+        let parent = PathBuf::from("../kiseki-studio.toml");
+        if parent.exists() {
+            return parent;
+        }
+        if let Some(base) = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+        {
+            let dir = PathBuf::from(base).join("kiseki-studio");
+            let _ = fs::create_dir_all(&dir);
+            return dir.join("kiseki-studio.toml");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let dir = PathBuf::from(home).join(".config").join("kiseki-studio");
+            let _ = fs::create_dir_all(&dir);
+            return dir.join("kiseki-studio.toml");
+        }
+        local
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn app_config_path() -> PathBuf {
+        PathBuf::from("kiseki-studio.toml")
+    }
+
+    /// Records `path` as both `last_workspace` and the top entry of `recent_workspaces` (max 8).
+    pub fn record_recent_workspace(&mut self, path: &str) {
+        let normalized = path.replace('\\', "/");
+        self.workspace
+            .recent_workspaces
+            .retain(|p| !p.eq_ignore_ascii_case(&normalized));
+        self.workspace.recent_workspaces.insert(0, normalized.clone());
+        self.workspace.recent_workspaces.truncate(8);
+        self.workspace.last_workspace = Some(normalized);
+    }
+
+    /// Removes `path` from `recent_workspaces` and clears `last_workspace` if it matched.
+    pub fn remove_recent_workspace(&mut self, path: &str) {
+        let normalized = path.replace('\\', "/");
+        self.workspace
+            .recent_workspaces
+            .retain(|p| !p.eq_ignore_ascii_case(&normalized));
+        if self
+            .workspace
+            .last_workspace
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(&normalized))
+        {
+            self.workspace.last_workspace = None;
+        }
     }
 
     /// Loads `kiseki-studio.toml` from `path`, falling back to defaults if missing or invalid.
