@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use kiseki_core::{
     AdvancementConfig, AnalyticSolid, AnalyticSolidOp, CompositeEnvironmentSnapshot, CoreError,
     EntitySnapshot, HostBindings, HostEvent, ProgramOrigin, ReplayLog, SegmentHeader, SimTime,
-    SimulationWorld, UnitId, Vec3, VoxelDelta, VoxelEnvironmentSnapshot, WallBarrier,
+    SimulationWorld, TransitionReason, UnitId, Vec3, VoxelDelta, VoxelEnvironmentSnapshot,
+    WallBarrier,
 };
 use kiseki_ir::TrajectoryPrimitive;
 
@@ -264,9 +265,15 @@ impl CompiledWorld {
                         origin: pos,
                         velocity: vel,
                     };
-                    let host_ev = HostEvent::split_unit(t, unit, next_traj, next_header);
+                    let host_ev = HostEvent::transition_unit_with_reason(
+                        t,
+                        unit,
+                        TransitionReason::WorldScript,
+                        next_traj,
+                        next_header,
+                    );
                     if replay.record(host_ev).is_ok() {
-                        let _ = sim_clone.split_unit(unit, t, next_traj, next_header);
+                        let _ = sim_clone.transition_unit(unit, t, next_traj, next_header);
                     }
                 }
             }

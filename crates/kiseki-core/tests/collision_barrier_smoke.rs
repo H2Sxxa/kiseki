@@ -63,7 +63,7 @@ fn zero_tunneling_high_speed_voxel_bounce() {
     let reflected = TrajectoryPrimitive::linear(hit.position, Vec3::new(-speed, 0.0, 0.0))
         .expect("valid reflected traj");
     world
-        .split_unit(unit, hit.t_hit, reflected, default_header(radius, 1))
+        .transition_unit(unit, hit.t_hit, reflected, default_header(radius, 1))
         .expect("split bounce");
 
     let post_bounce_pos = world

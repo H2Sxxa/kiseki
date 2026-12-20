@@ -53,7 +53,38 @@ impl EntitySnapshot {
 /// Canonical alias matching `ARCHITECTURE.md` Corollary 7.2 (`ExternalInputEvent` replay log).
 pub type ExternalInputEvent = HostEvent;
 
-/// Discrete unit lifecycle or Copy-on-Time-Split command inside [`HostEventKind::Unit`].
+/// Semantic cause of a [`UnitEvent::Transition`] segment append.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransitionReason {
+    /// Declarative `on time(...)` trajectory or appearance patch inside a `.dmk` spell.
+    Timer,
+    /// Declarative `on enter` / `on exit` proximity sensor trigger.
+    Proximity,
+    /// Declarative `on hit wall` specular reflection.
+    WallReflect,
+    /// Declarative `homing` target re-aiming trigger.
+    Homing,
+    /// Scripted redirect action from a `.world` scenario.
+    WorldScript,
+    /// Direct host game logic intervention (deflection, ability override, etc.).
+    Host,
+}
+
+impl TransitionReason {
+    /// Returns the concise category tag for UI inspection and diagnostics.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Timer => "Unit::TimerTransition",
+            Self::Proximity => "Unit::ProximityTransition",
+            Self::WallReflect => "Unit::WallReflect",
+            Self::Homing => "Unit::Homing",
+            Self::WorldScript => "Unit::ScriptTransition",
+            Self::Host => "Unit::HostTransition",
+        }
+    }
+}
+
+/// Discrete unit lifecycle or trajectory-transition command inside [`HostEventKind::Unit`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum UnitEvent {
     /// Writes a monotonic kill timestamp (`t_kill`) for `unit`.
@@ -61,10 +92,13 @@ pub enum UnitEvent {
         /// Target unit handle.
         unit: UnitId,
     },
-    /// Performs Copy-on-Time-Split on `unit`, appending an immutable trajectory segment.
-    Split {
+    /// Transitions `unit` onto a new immutable trajectory/appearance segment at timestamp `t`
+    /// (implemented internally via Copy-on-Time-Split).
+    Transition {
         /// Target unit handle.
         unit: UnitId,
+        /// Semantic cause of the transition.
+        reason: TransitionReason,
         /// New closed-form trajectory active from the event timestamp.
         next_trajectory: TrajectoryPrimitive,
         /// Event-baked segment metadata and appearance program.
@@ -84,7 +118,7 @@ pub enum EnvironmentPatch {
 /// Orthogonal domain payload of a timestamped [`HostEvent`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostEventKind {
-    /// Unit lifecycle (`Kill`) or trajectory split (`Split`).
+    /// Unit lifecycle (`Kill`) or trajectory/appearance transition (`Transition`).
     Unit(UnitEvent),
     /// Batched SDF terrain or collider patch (`Voxels` / `Solids`).
     Environment(EnvironmentPatch),
@@ -113,17 +147,35 @@ impl HostEvent {
         }
     }
 
-    /// Creates a Copy-on-Time-Split unit event at timestamp `t`.
-    pub fn split_unit(
+    /// Creates a host-initiated unit trajectory/appearance transition event at timestamp `t`.
+    pub fn transition_unit(
         t: SimTime,
         unit: UnitId,
         next_trajectory: TrajectoryPrimitive,
         next_header: SegmentHeader,
     ) -> Self {
+        Self::transition_unit_with_reason(
+            t,
+            unit,
+            TransitionReason::Host,
+            next_trajectory,
+            next_header,
+        )
+    }
+
+    /// Creates a unit trajectory/appearance transition event with an explicit [`TransitionReason`].
+    pub fn transition_unit_with_reason(
+        t: SimTime,
+        unit: UnitId,
+        reason: TransitionReason,
+        next_trajectory: TrajectoryPrimitive,
+        next_header: SegmentHeader,
+    ) -> Self {
         Self {
             t,
-            kind: HostEventKind::Unit(UnitEvent::Split {
+            kind: HostEventKind::Unit(UnitEvent::Transition {
                 unit,
+                reason,
                 next_trajectory,
                 next_header: Box::new(next_header),
             }),
@@ -163,7 +215,7 @@ impl HostEvent {
     pub const fn label(&self) -> &'static str {
         match &self.kind {
             HostEventKind::Unit(UnitEvent::Kill { .. }) => "Unit::Kill",
-            HostEventKind::Unit(UnitEvent::Split { .. }) => "Unit::Split",
+            HostEventKind::Unit(UnitEvent::Transition { reason, .. }) => reason.label(),
             HostEventKind::Environment(EnvironmentPatch::Voxels(_)) => "Env::Voxels",
             HostEventKind::Environment(EnvironmentPatch::Solids(_)) => "Env::Solids",
             HostEventKind::Entity(_) => "Entity::Snapshot",
@@ -315,12 +367,13 @@ fn apply_event<E: ReplayEnvironment>(
     let t = event.t;
     match &event.kind {
         HostEventKind::Unit(UnitEvent::Kill { unit }) => world.kill_unit(*unit, t),
-        HostEventKind::Unit(UnitEvent::Split {
+        HostEventKind::Unit(UnitEvent::Transition {
             unit,
             next_trajectory,
             next_header,
+            ..
         }) => {
-            world.split_unit(*unit, t, *next_trajectory, **next_header)?;
+            world.transition_unit(*unit, t, *next_trajectory, **next_header)?;
             Ok(())
         }
         HostEventKind::Environment(EnvironmentPatch::Voxels(deltas)) => {

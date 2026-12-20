@@ -13,7 +13,7 @@ Follow this loop whenever creating or editing Kiseki spells, worlds, or shaders:
    - Call `inspect_spell` with your `dmk_source` (and optional `world_source`) and check:
      - `total_spawns > 0`
      - `samples` show active units at expected timestamps
-     - `replay_events` / `split_units` confirm triggers (`on enter`, `on exit`, `on time`) actually fired.
+     - `replay_events` / `transitioned_units` confirm triggers (`on enter`, `on exit`, `on time`) actually fired.
 5. **Live preview in Kiseki Studio** (if Studio is running):
    - Call `studio_open_scene(dmk: "...", world: "...", refresh: true)` to load your edits immediately.
    - Call `studio_control(simTime: ..., renderStyle: "3d" | "2d", cameraPreset: "persp" | "top" | "side")` to inspect specific moments.

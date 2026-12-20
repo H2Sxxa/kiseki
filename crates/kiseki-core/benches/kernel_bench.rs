@@ -43,7 +43,7 @@ fn build_split_world(segment_count: usize) -> (SimulationWorld, UnitId) {
         let mut header = base_header;
         header.bounce_count = idx as u32;
         world
-            .split_unit(unit, t_split, traj, header)
+            .transition_unit(unit, t_split, traj, header)
             .expect("split unit");
     }
 

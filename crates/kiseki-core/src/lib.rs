@@ -37,7 +37,7 @@ pub use kiseki_ir::{
 pub use math::SimTime;
 pub use replay::{
     EntitySnapshot, EnvironmentPatch, ExternalInputEvent, HostEvent, HostEventKind,
-    ReplayEnvironment, ReplayLog, UnitEvent,
+    ReplayEnvironment, ReplayLog, TransitionReason, UnitEvent,
 };
 pub use simulation::{
     ActiveUnitSample, HostBindings, ProgramHeader, ProgramOrigin, SequentialCursor,

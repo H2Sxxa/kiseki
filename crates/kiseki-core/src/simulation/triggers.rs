@@ -9,7 +9,7 @@ use crate::collision::{AdvancementConfig, WallBarrier};
 use crate::environment::EnvironmentField;
 use crate::error::CoreError;
 use crate::math::SimTime;
-use crate::replay::{HostEvent, ReplayEnvironment, ReplayLog};
+use crate::replay::{HostEvent, ReplayEnvironment, ReplayLog, TransitionReason};
 use crate::simulation::loader::rotate_yaw;
 use crate::simulation::SimulationWorld;
 use crate::storage::{SegmentHeader, SegmentId, SegmentRecord, UnitId};
@@ -72,7 +72,7 @@ const PROXIMITY_SAMPLE_STEP: f64 = 0.04;
 struct PendingTriggerEvent {
     t: SimTime,
     unit: UnitId,
-    split: Option<(TrajectoryPrimitive, SegmentHeader)>,
+    transition: Option<(TransitionReason, TrajectoryPrimitive, SegmentHeader)>,
     zone_update: Option<bool>,
     fired_rule: Option<usize>,
 }
@@ -266,7 +266,7 @@ impl SimulationWorld {
         Ok(Some(PendingTriggerEvent {
             t: hit.t_hit,
             unit: win.unit,
-            split: Some((next_traj, next_header)),
+            transition: Some((TransitionReason::WallReflect, next_traj, next_header)),
             zone_update: None,
             fired_rule: None,
         }))
@@ -315,7 +315,7 @@ impl SimulationWorld {
         Ok(Some(PendingTriggerEvent {
             t: t_split,
             unit: win.unit,
-            split: Some((next_traj, next_header)),
+            transition: Some((TransitionReason::Homing, next_traj, next_header)),
             zone_update: None,
             fired_rule: Some(rule_idx),
         }))
@@ -335,15 +335,16 @@ impl SimulationWorld {
         if t_split <= win.seg.t_start || t_split >= win.seg_end {
             return Ok(None);
         }
-        let split = if patch.lifecycle == LifecycleAction::Kill {
+        let transition = if patch.lifecycle == LifecycleAction::Kill {
             None
         } else {
-            Some(self.build_patched_segment(win, t_split, patch)?)
+            let (traj, header) = self.build_patched_segment(win, t_split, patch)?;
+            Some((TransitionReason::Timer, traj, header))
         };
         Ok(Some(PendingTriggerEvent {
             t: t_split,
             unit: win.unit,
-            split,
+            transition,
             zone_update: None,
             fired_rule: Some(rule_idx),
         }))
@@ -391,15 +392,16 @@ impl SimulationWorld {
             return Ok(None);
         };
 
-        let split = if patch.lifecycle == LifecycleAction::Kill {
+        let transition = if patch.lifecycle == LifecycleAction::Kill {
             None
         } else {
-            Some(self.build_patched_segment(win, t_split, patch)?)
+            let (traj, header) = self.build_patched_segment(win, t_split, patch)?;
+            Some((TransitionReason::Proximity, traj, header))
         };
         Ok(Some(PendingTriggerEvent {
             t: t_split,
             unit: win.unit,
-            split,
+            transition,
             zone_update: Some(want_enter),
             fired_rule: None,
         }))
@@ -411,9 +413,9 @@ impl SimulationWorld {
         env: &mut E,
         replay: &mut ReplayLog,
     ) -> Result<(), CoreError> {
-        let host_ev = match ev.split {
-            Some((next_traj, next_header)) => {
-                HostEvent::split_unit(ev.t, ev.unit, next_traj, next_header)
+        let host_ev = match ev.transition {
+            Some((reason, next_traj, next_header)) => {
+                HostEvent::transition_unit_with_reason(ev.t, ev.unit, reason, next_traj, next_header)
             }
             None => HostEvent::kill_unit(ev.t, ev.unit),
         };

@@ -69,7 +69,7 @@ fn time_reversibility_is_bit_exact_across_splits_and_anchors() {
     .expect("valid split trajectory");
 
     world
-        .split_unit(
+        .transition_unit(
             unit,
             2.0,
             seg1_traj,

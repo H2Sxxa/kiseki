@@ -265,20 +265,20 @@ impl SimulationWorld {
         Ok(())
     }
 
-    /// Performs Copy-on-Time-Split at `t_split`: truncates the unit's active tail interval
-    /// without mutating existing pool records, appends the new immutable segment starting at
-    /// `t_split`, and updates the unit's `(seg_offset, seg_count)` control metadata.
-    pub fn split_unit(
+    /// Transitions `unit` onto a new immutable trajectory/appearance segment at `t_transition`
+    /// via Copy-on-Time-Split: truncates the unit's active tail interval without mutating existing
+    /// pool records, appends the new segment starting at `t_transition`, and updates `(seg_offset, seg_count)`.
+    pub fn transition_unit(
         &mut self,
         unit: UnitId,
-        t_split: SimTime,
+        t_transition: SimTime,
         next_trajectory: TrajectoryPrimitive,
         next_header: SegmentHeader,
     ) -> Result<SegmentId, CoreError> {
-        if !t_split.is_finite() {
+        if !t_transition.is_finite() {
             return Err(CoreError::NonFiniteTime {
-                time: t_split,
-                context: "SimulationWorld::split_unit",
+                time: t_transition,
+                context: "SimulationWorld::transition_unit",
             });
         }
         let idx = self.units.index(unit)?;
@@ -298,10 +298,10 @@ impl SimulationWorld {
             self.segments.slice(offset, count).to_vec()
         };
         let tail = existing[existing.len() - 1];
-        if t_split <= tail.t_start || t_split >= tail.t_end {
+        if t_transition <= tail.t_start || t_transition >= tail.t_end {
             return Err(CoreError::InvalidSplitTime {
                 unit,
-                t_split,
+                t_split: t_transition,
                 seg_start: tail.t_start,
                 seg_end: tail.t_end,
             });
@@ -312,9 +312,9 @@ impl SimulationWorld {
         let mut updated = existing;
         let last_idx = updated.len() - 1;
         let original_end = updated[last_idx].t_end;
-        updated[last_idx].t_end = t_split;
+        updated[last_idx].t_end = t_transition;
         updated.push(SegmentRecord {
-            t_start: t_split,
+            t_start: t_transition,
             t_end: original_end,
             trajectory: next_trajectory,
             header: next_header,

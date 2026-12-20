@@ -79,7 +79,7 @@ fn replay_log_reproduces_bit_exact_world_and_environment_state() {
 
     // t = 1.5: split unit 0 onto a reflected trajectory.
     log.apply_and_record(
-        HostEvent::split_unit(
+        HostEvent::transition_unit(
             1.5,
             live_units[0],
             TrajectoryPrimitive::linear(

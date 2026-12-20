@@ -102,7 +102,7 @@ fn columnar_evaluation_matches_canonical_eval_across_all_archetypes_splits_kills
     // Kill unit 0 at t = 2.0; split unit 1 at t = 1.5.
     world.kill_unit(units[0], 2.0).expect("kill");
     world
-        .split_unit(
+        .transition_unit(
             units[1],
             1.5,
             TrajectoryPrimitive::linear(Vec3::new(6.0, 0.25, 3.0), Vec3::new(-3.0, 1.0, 0.0))

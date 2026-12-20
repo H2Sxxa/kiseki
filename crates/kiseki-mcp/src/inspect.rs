@@ -88,7 +88,7 @@ pub struct SpellInspectionReport {
     /// Maximum proven Lipschitz bound `L` across all template SDFs.
     pub max_lipschitz: f64,
     /// Number of units that underwent runtime splits (e.g. proximity/timed triggers).
-    pub split_units: usize,
+    pub transitioned_units: usize,
     /// Total replay events executed from the paired `.world` scenario.
     pub replay_events: usize,
     /// Declared host bindings from the `.dmk` manifest.
@@ -241,7 +241,7 @@ pub fn inspect_spell_simulation(
         template_count: program.templates.len(),
         total_spawns: spawned.len(),
         max_lipschitz,
-        split_units: sim.fallback_units().len(),
+        transitioned_units: sim.fallback_units().len(),
         replay_events,
         bindings: bindings_summary,
         required_tags: program.manifest.required_tags.clone(),
