@@ -2,7 +2,10 @@
 //! multi-pattern lowering (`point`, `ring`, `fan`, `spiral`), `arc` and `spline` curves,
 //! and compile-time resource budget enforcement.
 
-use kiseki_dsl::{DslError, MAX_COMPILED_INSTANCES, compile_dmk_to_kir, compile_dmk_to_program};
+use kiseki_dsl::{
+    CompileBudget, DslError, MAX_COMPILED_INSTANCES, compile_dmk_to_kir, compile_dmk_to_program,
+    compile_dmk_to_program_with_budget,
+};
 use kiseki_ir::{CURRENT_SCHEMA_VERSION, KirProgram, TrajectoryPrimitive};
 
 #[test]
@@ -78,11 +81,13 @@ fn spell_emitter_multi_pattern_and_arc_spline_lowering() {
     // single_sniper: 1
     // spiral_stream: 8 instances * 2 spline segments = 16
     // Total = 27 spawns.
-    assert_eq!(program.spawns.len(), 27);
+    assert_eq!(program.total_instance_count().expect("count"), 27);
+    let expanded = program.expand_all_spawns().expect("expand");
+    assert_eq!(expanded.len(), 27);
 
     // Every spline continuation segment must record the shot's original emission time
     // in `t_origin` so moving `BirthSampledAnchor` origins stay continuous across knots.
-    for pair in program.spawns[11..].chunks_exact(2) {
+    for pair in expanded[11..].chunks_exact(2) {
         assert_eq!(pair[0].t_origin, None);
         assert_eq!(pair[1].t_origin, Some(pair[0].t_birth));
         assert!((pair[1].t_birth - pair[0].t_birth - 1.0).abs() < 1e-12);
@@ -175,7 +180,86 @@ fn spell_demo_asset_compiles_cleanly() {
     let source = std::fs::read_to_string(demo_path).expect("read assets/spells/spell_demo.dmk");
     let program = compile_dmk_to_program(&source).expect("compile assets/spells/spell_demo.dmk");
     assert!(!program.templates.is_empty());
-    assert!(!program.spawns.is_empty());
+    assert!(program.total_instance_count().expect("count") > 0);
+}
+
+#[test]
+fn repeat_2048_sphere_and_1m_scale_compile_compactly_with_isomorphic_folding() {
+    let sphere_2048 = r#"
+        shot orb {
+            trajectory: linear(0.0, 0.0, 0.0; 6.0, 0.0, 0.0)
+            sdf: sphere(0.15)
+            lifetime: 5.0
+        }
+
+        repeat 2048 sphere(radius: 2.0) {
+            emit(orb)
+        }
+    "#;
+    let prog_2048 = compile_dmk_to_program(sphere_2048).expect("repeat 2048 sphere compiles");
+    // 3D sphere pitch is preserved per-instance via EmitOp, not cloned into 2048 templates!
+    assert_eq!(prog_2048.templates.len(), 1);
+    assert_eq!(prog_2048.emit_ops.len(), 1);
+    assert_eq!(prog_2048.total_instance_count().expect("count"), 2048);
+    let kir_2048 = prog_2048.encode().expect("encode 2048");
+    assert!(
+        kir_2048.len() < 512,
+        "parametric 2048-sphere .kir should be tiny, got {} bytes",
+        kir_2048.len()
+    );
+
+    // Full 1,000,000-instance spell: 1000 waves * 1000 sphere bullets = 1,000,000 units!
+    let million_spell = r#"
+        shot star {
+            trajectory: linear(0.0, 0.0, 0.0; 5.0, 0.0, 0.0)
+            sdf: sphere(0.1)
+            lifetime: 4.0
+        }
+
+        emitter nova {
+            repeat 1000 sphere(radius: 1.5) {
+                emit(star)
+            }
+        }
+
+        spell million_danmaku {
+            duration: 100.0
+            phase flood {
+                emit nova(at: 0.0, repeat: 1000, every: 0.05, phase_step: 3.0)
+            }
+        }
+    "#;
+    let prog_1m = compile_dmk_to_program(million_spell).expect("1M spell compiles");
+    assert_eq!(prog_1m.templates.len(), 1);
+    assert_eq!(prog_1m.emit_ops.len(), 1);
+    assert_eq!(prog_1m.total_instance_count().expect("count"), 1_000_000);
+    let kir_1m = prog_1m.encode().expect("encode 1M");
+    assert!(
+        kir_1m.len() < 1024,
+        "1M-instance .kir should be < 1 KB, got {} bytes",
+        kir_1m.len()
+    );
+    let decoded = KirProgram::decode(&kir_1m, CURRENT_SCHEMA_VERSION).expect("decode 1M");
+    assert_eq!(decoded, prog_1m);
+
+    // Custom CompileBudget override rejects tighter caps cleanly.
+    let err = compile_dmk_to_program_with_budget(
+        sphere_2048,
+        CompileBudget {
+            max_instances: 1024,
+            ..CompileBudget::default()
+        },
+    )
+    .expect_err("custom tighter budget must reject 2048");
+    assert!(matches!(
+        err,
+        DslError::BudgetExceeded {
+            resource: "instance",
+            actual: 2048,
+            limit: 1024,
+            ..
+        }
+    ));
 }
 
 #[test]

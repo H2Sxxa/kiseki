@@ -1,0 +1,568 @@
+//! Parametric emission operators, closed-form 2D/3D spawn patterns, and deterministic expansion.
+
+use crate::error::IrError;
+use crate::math::Vec3;
+use crate::program::{KirProgram, SpawnInstance};
+use crate::trajectory::TrajectoryPrimitive;
+
+/// Maximum compile-time / load-time recursive `burst(...)` nesting depth.
+pub const MAX_BURST_DEPTH: u8 = 4;
+
+/// Closed-form 2D/3D spawn distribution pattern shared by `kiseki-dsl`, `kiseki-ir`, and `kiseki-core`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SpawnPattern {
+    /// Point emission (`count = 1` produces a single shot; no `SingleBullet` IR node).
+    Point {
+        /// Spawn position offset.
+        origin: Vec3,
+        /// Initial yaw orientation in degrees.
+        yaw_deg: f64,
+        /// Optional elevation pitch angle in degrees (`0.0` = horizontal XZ plane).
+        pitch_deg: f64,
+    },
+    /// Evenly spaced circular ring (optionally tilted in 3D via `tilt_deg`).
+    Ring {
+        /// Spawn ring radius.
+        radius: f64,
+        /// Initial phase angle in degrees.
+        phase_deg: f64,
+        /// 3D ring plane tilt angle in degrees around the local X axis (`0.0` = flat XZ).
+        tilt_deg: f64,
+    },
+    /// Evenly spaced angular arc/fan (optionally pitched in 3D via `pitch_deg`).
+    Fan {
+        /// Total angular spread in degrees.
+        spread_deg: f64,
+        /// Spawn radius from origin.
+        radius: f64,
+        /// Starting phase angle in degrees.
+        phase_deg: f64,
+        /// 3D elevation pitch angle in degrees (`0.0` = flat XZ).
+        pitch_deg: f64,
+    },
+    /// Uniform 3D Fibonacci spherical shell distribution across `count` instances.
+    Sphere {
+        /// Spawn sphere radius.
+        radius: f64,
+        /// Initial azimuthal phase angle in degrees.
+        phase_deg: f64,
+    },
+    /// Time-staggered spiral distribution across `count` instances.
+    Spiral {
+        /// Total rotations across all instances in the spiral.
+        turns: f64,
+        /// Radius of the first instance.
+        radius_start: f64,
+        /// Radius of the last instance.
+        radius_end: f64,
+        /// Time step between consecutive spawns in seconds.
+        dt: f64,
+        /// Initial phase angle in degrees.
+        phase_deg: f64,
+    },
+}
+
+/// Deterministic spatial and temporal sample for one index within a [`SpawnPattern`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PatternSample {
+    /// Local position offset relative to the emitter origin.
+    pub offset: Vec3,
+    /// Local yaw rotation around `+Y` in radians.
+    pub yaw_rad: f64,
+    /// Local pitch elevation angle in radians.
+    pub pitch_rad: f64,
+    /// Additional birth time offset in seconds (non-zero for time-staggered patterns like `Spiral`).
+    pub dt_extra: f64,
+}
+
+/// Evaluates the deterministic local transform and time offset for instance `index` of `count`.
+#[inline]
+pub fn sample_pattern(
+    pattern: &SpawnPattern,
+    index: u32,
+    count: u32,
+    phase_offset_deg: f64,
+) -> PatternSample {
+    let i_f = f64::from(index);
+    let count_f64 = f64::from(count.max(1));
+    match *pattern {
+        SpawnPattern::Point {
+            origin,
+            yaw_deg,
+            pitch_deg,
+        } => PatternSample {
+            offset: origin,
+            yaw_rad: (yaw_deg + phase_offset_deg).to_radians(),
+            pitch_rad: pitch_deg.to_radians(),
+            dt_extra: 0.0,
+        },
+        SpawnPattern::Ring {
+            radius,
+            phase_deg,
+            tilt_deg,
+        } => {
+            let angle = phase_deg.to_radians()
+                + phase_offset_deg.to_radians()
+                + core::f64::consts::TAU * (i_f / count_f64);
+            let (sin_a, cos_a) = angle.sin_cos();
+            let tilt = tilt_deg.to_radians();
+            let (sin_t, cos_t) = tilt.sin_cos();
+            let dx = cos_a;
+            let dy = sin_a * sin_t;
+            let dz = -sin_a * cos_t;
+            PatternSample {
+                offset: Vec3::new(radius * dx, radius * dy, radius * dz),
+                yaw_rad: (-dz).atan2(dx),
+                pitch_rad: dy.clamp(-1.0, 1.0).asin(),
+                dt_extra: 0.0,
+            }
+        }
+        SpawnPattern::Fan {
+            spread_deg,
+            radius,
+            phase_deg,
+            pitch_deg,
+        } => {
+            let frac = if count <= 1 {
+                0.5
+            } else {
+                i_f / f64::from(count - 1)
+            };
+            let angle = (phase_deg + phase_offset_deg + frac * spread_deg).to_radians();
+            let pitch = pitch_deg.to_radians();
+            let (sin_a, cos_a) = angle.sin_cos();
+            let (sin_p, cos_p) = pitch.sin_cos();
+            PatternSample {
+                offset: Vec3::new(
+                    radius * cos_p * cos_a,
+                    radius * sin_p,
+                    -radius * cos_p * sin_a,
+                ),
+                yaw_rad: angle,
+                pitch_rad: pitch,
+                dt_extra: 0.0,
+            }
+        }
+        SpawnPattern::Sphere { radius, phase_deg } => {
+            let golden_angle = core::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+            let dy = 1.0 - (2.0 * (i_f + 0.5)) / count_f64;
+            let r_xz = (1.0 - dy * dy).max(0.0).sqrt();
+            let theta = phase_deg.to_radians()
+                + phase_offset_deg.to_radians()
+                + golden_angle * i_f;
+            let (sin_th, cos_th) = theta.sin_cos();
+            PatternSample {
+                offset: Vec3::new(radius * r_xz * cos_th, radius * dy, -radius * r_xz * sin_th),
+                yaw_rad: theta,
+                pitch_rad: dy.clamp(-1.0, 1.0).asin(),
+                dt_extra: 0.0,
+            }
+        }
+        SpawnPattern::Spiral {
+            turns,
+            radius_start,
+            radius_end,
+            dt,
+            phase_deg,
+        } => {
+            let frac = if count <= 1 {
+                0.0
+            } else {
+                i_f / f64::from(count - 1)
+            };
+            let angle = (phase_deg + phase_offset_deg).to_radians()
+                + core::f64::consts::TAU * turns * frac;
+            let radius = radius_start + (radius_end - radius_start) * frac;
+            let (sin_a, cos_a) = angle.sin_cos();
+            PatternSample {
+                offset: Vec3::new(radius * cos_a, 0.0, -radius * sin_a),
+                yaw_rad: angle,
+                pitch_rad: 0.0,
+                dt_extra: i_f * dt,
+            }
+        }
+    }
+}
+
+/// Rotates a 3D vector around the `+Y` axis by `yaw_rad`.
+#[inline]
+pub fn rotate_yaw_vec3(v: Vec3, yaw_rad: f64) -> Vec3 {
+    if yaw_rad.abs() <= 1e-12 {
+        return v;
+    }
+    let (s, c) = yaw_rad.sin_cos();
+    Vec3::new(v.x * c + v.z * s, v.y, -v.x * s + v.z * c)
+}
+
+/// Rotates a 3D vector around the local `+Z` axis by `pitch_rad`.
+#[inline]
+pub fn rotate_pitch_vec3(v: Vec3, pitch_rad: f64) -> Vec3 {
+    if pitch_rad.abs() <= 1e-12 {
+        return v;
+    }
+    let (s, c) = pitch_rad.sin_cos();
+    Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
+}
+
+/// Applies local elevation pitch to a closed-form [`TrajectoryPrimitive`].
+///
+/// For `ConstantAcceleration`, gravity/acceleration remains unpitched in the local frame
+/// while origin and initial velocity are pitched, matching canonical `.dmk` semantics.
+#[inline]
+pub fn pitch_trajectory(traj: &TrajectoryPrimitive, pitch_rad: f64) -> TrajectoryPrimitive {
+    if pitch_rad.abs() <= 1e-12 {
+        return *traj;
+    }
+    match *traj {
+        TrajectoryPrimitive::Static { origin } => TrajectoryPrimitive::Static {
+            origin: rotate_pitch_vec3(origin, pitch_rad),
+        },
+        TrajectoryPrimitive::Linear { origin, velocity } => TrajectoryPrimitive::Linear {
+            origin: rotate_pitch_vec3(origin, pitch_rad),
+            velocity: rotate_pitch_vec3(velocity, pitch_rad),
+        },
+        TrajectoryPrimitive::ConstantAcceleration {
+            origin,
+            velocity,
+            acceleration,
+        } => TrajectoryPrimitive::ConstantAcceleration {
+            origin: rotate_pitch_vec3(origin, pitch_rad),
+            velocity: rotate_pitch_vec3(velocity, pitch_rad),
+            acceleration,
+        },
+        TrajectoryPrimitive::CircularArc { .. } => *traj,
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => TrajectoryPrimitive::CubicHermite {
+            p0: rotate_pitch_vec3(p0, pitch_rad),
+            v0: rotate_pitch_vec3(v0, pitch_rad),
+            p1: rotate_pitch_vec3(p1, pitch_rad),
+            v1: rotate_pitch_vec3(v1, pitch_rad),
+            duration,
+        },
+    }
+}
+
+/// One time-sliced template segment within an [`EmitBranch`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BranchSegment {
+    /// Local time offset relative to the branch's birth timestamp (`0.0` for single-segment shots).
+    pub t_offset: f64,
+    /// Index into [`KirProgram::templates`].
+    pub template_id: u32,
+}
+
+/// Deterministic 1->N burst invocation attached to an [`EmitBranch`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BurstTrigger {
+    /// Local elapsed time after branch birth at which the burst fires.
+    pub t_burst: f64,
+    /// Unrotated local position evaluated from the parent shot trajectory at `t_burst`.
+    pub local_pos: Vec3,
+    /// Index into [`KirProgram::burst_ops`] for the child emission operator.
+    pub child_op_index: u32,
+}
+
+/// One branch cycled modulo `branches.len()` across instances of an [`EmitOp`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmitBranch {
+    /// Ordered trajectory segments emitted for this branch (1 for standard shots, N for baked splines).
+    pub segments: Vec<BranchSegment>,
+    /// Optional deterministic child burst emitters triggered at fixed local timestamps.
+    pub bursts: Vec<BurstTrigger>,
+}
+
+/// Compact parametric emission operator stored in `.kir` bytecode (Axiom VII Corollary 7.1).
+///
+/// Represents `wave_count * count` spawns in a few dozen bytes without compile-time unrolling.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmitOp {
+    /// Closed-form spatial/temporal spawn distribution pattern.
+    pub pattern: SpawnPattern,
+    /// Number of instances generated per wave (`>= 1`).
+    pub count: u32,
+    /// Number of repeated waves (`>= 1`).
+    pub wave_count: u32,
+    /// Base birth timestamp of wave 0 in global simulation seconds.
+    pub t_start: f64,
+    /// Time interval between consecutive waves in seconds.
+    pub wave_dt: f64,
+    /// Cumulative phase angle increment in degrees per wave.
+    pub phase_step_deg: f64,
+    /// Collision group bitmask.
+    pub collision_group: u32,
+    /// Collision filter bitmask.
+    pub collision_mask: u32,
+    /// Shot branches cycled modulo `branches.len()` across `0..count`.
+    pub branches: Vec<EmitBranch>,
+}
+
+#[derive(Clone, Copy)]
+struct ExpandFrame {
+    time_offset: f64,
+    phase_offset_deg: f64,
+    parent_pos: Vec3,
+    parent_yaw_rad: f64,
+    inherited_origin_t: Option<f64>,
+    burst_depth: u8,
+}
+
+impl KirProgram {
+    /// Computes the exact total number of expanded instances (`spawns` + all `emit_ops`
+    /// including nested `burst_ops`) in `O(ops)` time without materializing instances.
+    pub fn total_instance_count(&self) -> Result<usize, IrError> {
+        let mut total = self.spawns.len();
+        for op in &self.emit_ops {
+            let op_count = count_emit_op_instances(op, &self.burst_ops, 0)?;
+            total = total.checked_add(op_count).ok_or(IrError::InvalidBytecode {
+                reason: "expanded .kir instance count overflow",
+            })?;
+        }
+        Ok(total)
+    }
+
+    /// Estimates the maximum finite natural end time across all direct `spawns` and
+    /// parametric `emit_ops` in `O(spawns + ops)` time.
+    pub fn estimated_max_end_time(&self) -> f64 {
+        let mut max_end = 0.0_f64;
+        for spawn in &self.spawns {
+            let lifetime = self
+                .templates
+                .get(spawn.template_id as usize)
+                .map_or(0.0, |tpl| tpl.lifetime);
+            let end = spawn.t_birth + lifetime.max(0.0);
+            if end.is_finite() {
+                max_end = max_end.max(end);
+            }
+        }
+        for op in &self.emit_ops {
+            let end = estimate_op_max_end(op, &self.burst_ops, &self.templates, 0.0, 0);
+            if end.is_finite() {
+                max_end = max_end.max(end);
+            }
+        }
+        max_end
+    }
+
+    /// Streams every spawn instance (direct `spawns` followed by deterministically expanded
+    /// `emit_ops`) to `visitor` without allocating an intermediate `Vec<SpawnInstance>`.
+    pub fn for_each_expanded_spawn<E, F>(&self, mut visitor: F) -> Result<(), E>
+    where
+        E: From<IrError>,
+        F: FnMut(SpawnInstance) -> Result<(), E>,
+    {
+        for &spawn in &self.spawns {
+            visitor(spawn)?;
+        }
+        for op in &self.emit_ops {
+            expand_emit_op(
+                op,
+                &self.burst_ops,
+                ExpandFrame {
+                    time_offset: 0.0,
+                    phase_offset_deg: 0.0,
+                    parent_pos: Vec3::ZERO,
+                    parent_yaw_rad: 0.0,
+                    inherited_origin_t: None,
+                    burst_depth: 0,
+                },
+                &mut visitor,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Materializes all direct `spawns` and parametric `emit_ops` into a flat `Vec<SpawnInstance>`.
+    pub fn expand_all_spawns(&self) -> Result<Vec<SpawnInstance>, IrError> {
+        let total = self.total_instance_count()?;
+        let mut out = Vec::with_capacity(total);
+        self.for_each_expanded_spawn::<IrError, _>(|spawn| {
+            out.push(spawn);
+            Ok(())
+        })?;
+        Ok(out)
+    }
+}
+
+/// Counts expanded instances for a single [`EmitOp`] in `O(branches + bursts)` time.
+pub fn count_emit_op_instances(
+    op: &EmitOp,
+    burst_ops: &[EmitOp],
+    depth: u8,
+) -> Result<usize, IrError> {
+    if op.branches.is_empty() || op.count == 0 || op.wave_count == 0 {
+        return Ok(0);
+    }
+    let branch_len = op.branches.len();
+    let count_usize = op.count as usize;
+    let base_reps = count_usize / branch_len;
+    let rem = count_usize % branch_len;
+
+    let mut per_wave: usize = 0;
+    for (b_idx, branch) in op.branches.iter().enumerate() {
+        let occurrences = base_reps + usize::from(b_idx < rem);
+        if occurrences == 0 {
+            continue;
+        }
+        let mut per_instance = branch.segments.len();
+        if depth < MAX_BURST_DEPTH {
+            for burst in &branch.bursts {
+                let child = burst_ops
+                    .get(burst.child_op_index as usize)
+                    .ok_or(IrError::InvalidBytecode {
+                        reason: "burst child_op_index out of range",
+                    })?;
+                let child_count = count_emit_op_instances(child, burst_ops, depth + 1)?;
+                per_instance = per_instance
+                    .checked_add(child_count)
+                    .ok_or(IrError::InvalidBytecode {
+                        reason: "expanded .kir instance count overflow",
+                    })?;
+            }
+        }
+        let branch_total = occurrences
+            .checked_mul(per_instance)
+            .ok_or(IrError::InvalidBytecode {
+                reason: "expanded .kir instance count overflow",
+            })?;
+        per_wave = per_wave
+            .checked_add(branch_total)
+            .ok_or(IrError::InvalidBytecode {
+                reason: "expanded .kir instance count overflow",
+            })?;
+    }
+
+    per_wave
+        .checked_mul(op.wave_count as usize)
+        .ok_or(IrError::InvalidBytecode {
+            reason: "expanded .kir instance count overflow",
+        })
+}
+
+fn estimate_op_max_end(
+    op: &EmitOp,
+    burst_ops: &[EmitOp],
+    templates: &[crate::program::CurveTemplate],
+    parent_time_offset: f64,
+    depth: u8,
+) -> f64 {
+    if op.count == 0 || op.wave_count == 0 || op.branches.is_empty() {
+        return 0.0;
+    }
+    let last_wave_t =
+        parent_time_offset + op.t_start + f64::from(op.wave_count.saturating_sub(1)) * op.wave_dt;
+    let max_dt_extra = match op.pattern {
+        SpawnPattern::Spiral { dt, .. } if dt > 0.0 => f64::from(op.count.saturating_sub(1)) * dt,
+        _ => 0.0,
+    };
+    let latest_birth = last_wave_t + max_dt_extra;
+    let mut max_end = 0.0_f64;
+
+    for branch in &op.branches {
+        for seg in &branch.segments {
+            let lifetime = templates
+                .get(seg.template_id as usize)
+                .map_or(0.0, |tpl| tpl.lifetime);
+            let end = latest_birth + seg.t_offset + lifetime.max(0.0);
+            if end.is_finite() {
+                max_end = max_end.max(end);
+            }
+        }
+        if depth < MAX_BURST_DEPTH {
+            for burst in &branch.bursts {
+                if let Some(child) = burst_ops.get(burst.child_op_index as usize) {
+                    let child_end = estimate_op_max_end(
+                        child,
+                        burst_ops,
+                        templates,
+                        latest_birth + burst.t_burst,
+                        depth + 1,
+                    );
+                    if child_end.is_finite() {
+                        max_end = max_end.max(child_end);
+                    }
+                }
+            }
+        }
+    }
+    max_end
+}
+
+fn expand_emit_op<E, F>(
+    op: &EmitOp,
+    burst_ops: &[EmitOp],
+    frame: ExpandFrame,
+    visitor: &mut F,
+) -> Result<(), E>
+where
+    E: From<IrError>,
+    F: FnMut(SpawnInstance) -> Result<(), E>,
+{
+    if op.branches.is_empty() || op.count == 0 || op.wave_count == 0 {
+        return Ok(());
+    }
+    let branch_len = op.branches.len();
+    for wave in 0..op.wave_count {
+        let wave_f = f64::from(wave);
+        let wave_t_offset = frame.time_offset + op.t_start + wave_f * op.wave_dt;
+        let wave_phase_deg = frame.phase_offset_deg + wave_f * op.phase_step_deg;
+
+        for i in 0..op.count {
+            let sample = sample_pattern(&op.pattern, i, op.count, wave_phase_deg);
+            let branch = &op.branches[(i as usize) % branch_len];
+
+            let offset = frame.parent_pos + rotate_yaw_vec3(sample.offset, frame.parent_yaw_rad);
+            let yaw_rad = frame.parent_yaw_rad + sample.yaw_rad;
+            let pitch_rad = sample.pitch_rad;
+            let base_birth = wave_t_offset + sample.dt_extra;
+            let origin_t = frame.inherited_origin_t.or(Some(base_birth));
+
+            for seg in &branch.segments {
+                visitor(SpawnInstance {
+                    template_id: seg.template_id,
+                    t_birth: base_birth + seg.t_offset,
+                    t_origin: if seg.t_offset != 0.0 || frame.inherited_origin_t.is_some() {
+                        origin_t
+                    } else {
+                        None
+                    },
+                    position_offset: offset,
+                    yaw_rad,
+                    pitch_rad,
+                    collision_group: op.collision_group,
+                    collision_mask: op.collision_mask,
+                })?;
+            }
+
+            if !branch.bursts.is_empty() && frame.burst_depth < MAX_BURST_DEPTH {
+                for burst in &branch.bursts {
+                    let child = burst_ops
+                        .get(burst.child_op_index as usize)
+                        .ok_or(IrError::InvalidBytecode {
+                            reason: "burst child_op_index out of range",
+                        })?;
+                    let local_burst_pos = rotate_pitch_vec3(burst.local_pos, pitch_rad);
+                    let world_burst_pos = offset + rotate_yaw_vec3(local_burst_pos, yaw_rad);
+                    expand_emit_op(
+                        child,
+                        burst_ops,
+                        ExpandFrame {
+                            time_offset: base_birth + burst.t_burst,
+                            phase_offset_deg: 0.0,
+                            parent_pos: world_burst_pos,
+                            parent_yaw_rad: yaw_rad,
+                            inherited_origin_t: origin_t,
+                            burst_depth: frame.burst_depth + 1,
+                        },
+                        visitor,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}

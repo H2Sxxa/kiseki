@@ -32,7 +32,9 @@ fn alternating_repeat_ring_folds_into_at_most_two_shared_templates() {
     "#;
 
     let program = compile_dmk_to_program(source).expect("valid .dmk compiles");
-    assert_eq!(program.spawns.len(), 32);
+    assert_eq!(program.total_instance_count().expect("count"), 32);
+    assert_eq!(program.emit_ops.len(), 1);
+    assert!(program.spawns.is_empty());
     assert!(
         program.templates.len() <= 2,
         "alternating repeat ring must fold into <= 2 templates, got {}",

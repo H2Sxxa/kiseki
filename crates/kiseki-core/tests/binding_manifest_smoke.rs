@@ -49,6 +49,7 @@ fn build_program_with_manifest() -> Vec<u8> {
             t_origin: None,
             position_offset: Vec3::ZERO,
             yaw_rad: 0.0,
+            pitch_rad: 0.0,
             collision_group: 1,
             collision_mask: 2,
         }],

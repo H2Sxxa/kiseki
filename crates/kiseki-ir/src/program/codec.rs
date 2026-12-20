@@ -2,6 +2,7 @@
 
 use crate::bytecode::{KIR_MAGIC, validate_magic};
 use crate::error::IrError;
+use crate::program::codec_emit::{decode_emit_ops_section, encode_emit_ops_section};
 use crate::program::codec_primitives::{
     ByteCursor, decode_sdf_node, decode_trajectory, encode_sdf_node, encode_trajectory, write_f32,
     write_f64, write_string, write_u32, write_vec3,
@@ -11,7 +12,7 @@ use crate::program::codec_triggers::{
     encode_trigger_rule,
 };
 use crate::program::{
-    AttachMode, BindingManifest, ColorCycle, CurveTemplate, KIR_HEADER_BYTES, KirProgram,
+    AttachMode, BindingManifest, ColorCycle, CurveTemplate, EmitOp, KIR_HEADER_BYTES, KirProgram,
     SpawnInstance, TriggerRule,
 };
 use crate::version::{ProgramHeader, SchemaVersion};
@@ -21,31 +22,40 @@ const TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS: u8 = 2;
 const TRAILER_TAG_TEMPLATE_ATTACH: u8 = 3;
 const TRAILER_TAG_TEMPLATE_TRIGGERS: u8 = 4;
 const TRAILER_TAG_TEMPLATE_COLOR_CYCLES: u8 = 5;
+const TRAILER_TAG_SPAWN_PITCHES: u8 = 6;
+const TRAILER_TAG_EMIT_OPS: u8 = 7;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
     pub fn encode(&self) -> Result<Vec<u8>, IrError> {
-        let mut payload = Vec::new();
-        encode_templates(&mut payload, &self.templates)?;
-        encode_spawns(&mut payload, &self.spawns, self.templates.len())?;
-        encode_manifest(&mut payload, &self.manifest)?;
-        encode_origin_trailer(&mut payload, &self.spawns)?;
-        encode_asset_trailer(&mut payload, &self.templates)?;
-        encode_attach_trailer(&mut payload, &self.templates)?;
-        encode_trigger_trailer(&mut payload, &self.templates)?;
-        encode_cycle_trailer(&mut payload, &self.templates)?;
-
-        let payload_len = u32::try_from(payload.len()).map_err(|_| IrError::InvalidBytecode {
-            reason: "encoded .kir payload exceeds u32::MAX bytes",
-        })?;
-
-        let mut out = Vec::with_capacity(KIR_HEADER_BYTES + payload.len());
+        // Reserve header + estimated payload size up front to avoid reallocations and double-copy.
+        let est_payload = self.templates.len() * 96
+            + self.spawns.len() * 52
+            + (self.emit_ops.len() + self.burst_ops.len()) * 96
+            + 64;
+        let mut out = Vec::with_capacity(KIR_HEADER_BYTES + est_payload);
         out.extend_from_slice(&KIR_MAGIC);
         out.extend_from_slice(&self.schema.major.to_le_bytes());
         out.extend_from_slice(&self.schema.minor.to_le_bytes());
         out.extend_from_slice(&self.schema.patch.to_le_bytes());
-        out.extend_from_slice(&payload_len.to_le_bytes());
-        out.extend_from_slice(&payload);
+        out.extend_from_slice(&0u32.to_le_bytes());
+
+        encode_templates(&mut out, &self.templates)?;
+        encode_spawns(&mut out, &self.spawns, self.templates.len())?;
+        encode_manifest(&mut out, &self.manifest)?;
+        encode_origin_trailer(&mut out, &self.spawns)?;
+        encode_asset_trailer(&mut out, &self.templates)?;
+        encode_attach_trailer(&mut out, &self.templates)?;
+        encode_trigger_trailer(&mut out, &self.templates)?;
+        encode_cycle_trailer(&mut out, &self.templates)?;
+        encode_pitch_trailer(&mut out, &self.spawns)?;
+        encode_emit_ops_trailer(&mut out, &self.emit_ops, &self.burst_ops, self.templates.len())?;
+
+        let payload_len =
+            u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
+                reason: "encoded .kir payload exceeds u32::MAX bytes",
+            })?;
+        out[10..14].copy_from_slice(&payload_len.to_le_bytes());
         Ok(out)
     }
 
@@ -99,7 +109,15 @@ impl KirProgram {
             decode_manifest(&mut cursor)?
         };
 
-        decode_trailers(&mut cursor, &mut templates, &mut spawns)?;
+        let mut emit_ops = Vec::new();
+        let mut burst_ops = Vec::new();
+        decode_trailers(
+            &mut cursor,
+            &mut templates,
+            &mut spawns,
+            &mut emit_ops,
+            &mut burst_ops,
+        )?;
 
         if cursor.remaining() != 0 {
             return Err(IrError::InvalidBytecode {
@@ -107,12 +125,17 @@ impl KirProgram {
             });
         }
 
-        Ok(Self {
+        let program = Self {
             schema: header.schema,
             templates,
             spawns,
+            emit_ops,
+            burst_ops,
             manifest,
-        })
+        };
+        // Validate expanded instance count does not overflow on untrusted bytecode.
+        let _ = program.total_instance_count()?;
+        Ok(program)
     }
 }
 
@@ -273,6 +296,40 @@ fn encode_cycle_trailer(
     Ok(())
 }
 
+fn encode_pitch_trailer(payload: &mut Vec<u8>, spawns: &[SpawnInstance]) -> Result<(), IrError> {
+    let count = spawns.iter().filter(|s| s.pitch_rad != 0.0).count();
+    if count == 0 {
+        return Ok(());
+    }
+    payload.push(TRAILER_TAG_SPAWN_PITCHES);
+    write_u32(payload, count)?;
+    for (idx, spawn) in spawns.iter().enumerate() {
+        if spawn.pitch_rad != 0.0 {
+            if !spawn.pitch_rad.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "spawn pitch_rad is non-finite",
+                });
+            }
+            payload.extend_from_slice(&(idx as u32).to_le_bytes());
+            write_f64(payload, spawn.pitch_rad);
+        }
+    }
+    Ok(())
+}
+
+fn encode_emit_ops_trailer(
+    payload: &mut Vec<u8>,
+    emit_ops: &[EmitOp],
+    burst_ops: &[EmitOp],
+    template_count: usize,
+) -> Result<(), IrError> {
+    if emit_ops.is_empty() && burst_ops.is_empty() {
+        return Ok(());
+    }
+    payload.push(TRAILER_TAG_EMIT_OPS);
+    encode_emit_ops_section(payload, emit_ops, burst_ops, template_count)
+}
+
 fn decode_templates(cursor: &mut ByteCursor<'_>) -> Result<Vec<CurveTemplate>, IrError> {
     let count = cursor.read_u32()? as usize;
     let mut templates = Vec::with_capacity(count);
@@ -347,6 +404,7 @@ fn decode_spawns(
             t_origin: None,
             position_offset,
             yaw_rad,
+            pitch_rad: 0.0,
             collision_group,
             collision_mask,
         });
@@ -358,8 +416,10 @@ fn decode_trailers(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
     spawns: &mut [SpawnInstance],
+    emit_ops: &mut Vec<EmitOp>,
+    burst_ops: &mut Vec<EmitOp>,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 6];
+    let mut seen = [false; 8];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -380,6 +440,12 @@ fn decode_trailers(
             TRAILER_TAG_TEMPLATE_ATTACH => decode_attach_trailer(cursor, templates)?,
             TRAILER_TAG_TEMPLATE_TRIGGERS => decode_trigger_trailer(cursor, templates)?,
             TRAILER_TAG_TEMPLATE_COLOR_CYCLES => decode_cycle_trailer(cursor, templates)?,
+            TRAILER_TAG_SPAWN_PITCHES => decode_pitch_trailer(cursor, spawns)?,
+            TRAILER_TAG_EMIT_OPS => {
+                let (roots, bursts) = decode_emit_ops_section(cursor, templates.len())?;
+                *emit_ops = roots;
+                *burst_ops = bursts;
+            }
             _ => unreachable!(),
         }
     }
@@ -531,6 +597,37 @@ fn decode_cycle_trailer(
             });
         }
         tpl.color_cycle = Some(cycle);
+    }
+    Ok(())
+}
+
+fn decode_pitch_trailer(
+    cursor: &mut ByteCursor<'_>,
+    spawns: &mut [SpawnInstance],
+) -> Result<(), IrError> {
+    let count = cursor.read_u32()? as usize;
+    if count > spawns.len() {
+        return Err(IrError::InvalidBytecode {
+            reason: "spawn pitch override count exceeds spawn count",
+        });
+    }
+    for _ in 0..count {
+        let idx = cursor.read_u32()? as usize;
+        let pitch_rad = cursor.read_f64()?;
+        let spawn = spawns.get_mut(idx).ok_or(IrError::InvalidBytecode {
+            reason: "decoded spawn pitch override index out of range",
+        })?;
+        if !pitch_rad.is_finite() {
+            return Err(IrError::InvalidBytecode {
+                reason: "decoded spawn pitch_rad is non-finite",
+            });
+        }
+        if spawn.pitch_rad != 0.0 {
+            return Err(IrError::InvalidBytecode {
+                reason: "duplicate pitch override for spawn",
+            });
+        }
+        spawn.pitch_rad = pitch_rad;
     }
     Ok(())
 }

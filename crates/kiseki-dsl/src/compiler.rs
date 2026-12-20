@@ -1,23 +1,43 @@
 //! Static lowering, compile-time Lipschitz validation, isomorphic branch folding,
-//! short-horizon spline baking, resource budget checks, and `.kir` bytecode emission.
+//! short-horizon spline baking, parametric `EmitOp` emission, and `.kir` bytecode generation.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use kiseki_ir::{
-    BindingEntry, BindingManifest, CurveTemplate, KirProgram, MAX_BAKED_SPLINE_SEGMENTS,
-    SpawnInstance, TrajectoryPrimitive, Vec3, bake_hermite_chain,
+    BindingEntry, BindingManifest, BranchSegment, BurstTrigger, CurveTemplate, EmitBranch, EmitOp,
+    KirProgram, MAX_BAKED_SPLINE_SEGMENTS, MAX_BURST_DEPTH, TrajectoryPrimitive, Vec3,
+    bake_hermite_chain, count_emit_op_instances,
 };
 
 /// Versioned header emitted with compiled `.kir` bytecode.
 pub use kiseki_ir::ProgramHeader;
 
-use crate::ast::{DmkModule, EmissionDecl, EmitterDecl, ShotDecl, SpawnPattern, TrajectoryExpr};
+use crate::ast::{DmkModule, EmissionDecl, EmitterDecl, ShotDecl, TrajectoryExpr};
 use crate::error::DslError;
 use crate::parser::parse_dmk;
 use crate::sdf::{conservative_bounding_radius, lower_and_validate_sdf};
 
-/// Compile-time hard cap on emitted instances per `.kir` program to prevent pattern explosion.
-pub const MAX_COMPILED_INSTANCES: usize = 65_536;
+/// Default compile-time hard cap on total expanded instances per `.kir` program (1M scale).
+pub const MAX_COMPILED_INSTANCES: usize = 1_000_000;
+
+/// Configurable compile-time resource budgets enforced during `.dmk` lowering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CompileBudget {
+    /// Maximum total expanded instances across all parametric `emit_ops` and `burst_ops`.
+    pub max_instances: usize,
+    /// Maximum short-horizon baked spline segments per `shot`.
+    pub max_spline_segments: usize,
+}
+
+impl Default for CompileBudget {
+    fn default() -> Self {
+        Self {
+            max_instances: MAX_COMPILED_INSTANCES,
+            max_spline_segments: MAX_BAKED_SPLINE_SEGMENTS,
+        }
+    }
+}
 
 /// One or more time-sliced [`CurveTemplate`] segments lowered from a single `shot` declaration.
 struct LoweredShot {
@@ -25,30 +45,74 @@ struct LoweredShot {
     bursts: Vec<(f64, String)>,
 }
 
-struct EmitFrame {
-    time_offset: f64,
-    phase_offset_deg: f64,
-    parent_pos: Vec3,
-    parent_yaw_rad: f64,
-    inherited_origin_t: Option<f64>,
-    burst_depth: u8,
+/// `O(1)` amortized structural deduplicator for [`CurveTemplate`] values.
+#[derive(Default)]
+struct TemplateInterner {
+    pool: Vec<CurveTemplate>,
+    buckets: HashMap<u64, Vec<u32>>,
+}
+
+impl TemplateInterner {
+    fn intern(&mut self, candidate: &CurveTemplate) -> u32 {
+        let key = hash_curve_template(candidate);
+        if let Some(indices) = self.buckets.get(&key) {
+            for &idx in indices {
+                if self.pool[idx as usize] == *candidate {
+                    return idx;
+                }
+            }
+        }
+        let id = self.pool.len() as u32;
+        self.pool.push(candidate.clone());
+        self.buckets.entry(key).or_default().push(id);
+        id
+    }
+
+    fn into_vec(self) -> Vec<CurveTemplate> {
+        self.pool
+    }
 }
 
 /// Parses, statically validates, folds isomorphic branches, and compiles `.dmk`
-/// source into a [`KirProgram`].
+/// source into a [`KirProgram`] using [`CompileBudget::default()`].
 pub fn compile_dmk_to_program(source: &str) -> Result<KirProgram, DslError> {
+    compile_dmk_to_program_with_budget(source, CompileBudget::default())
+}
+
+/// Parses, validates, and compiles `.dmk` source into a [`KirProgram`] under an explicit [`CompileBudget`].
+pub fn compile_dmk_to_program_with_budget(
+    source: &str,
+    budget: CompileBudget,
+) -> Result<KirProgram, DslError> {
     let module = parse_dmk(source)?;
-    lower_module(&module)
+    lower_module_with_budget(&module, budget)
 }
 
 /// Compiles `.dmk` source directly into deterministic versioned `.kir` binary bytes.
 pub fn compile_dmk_to_kir(source: &str) -> Result<Vec<u8>, DslError> {
-    let program = compile_dmk_to_program(source)?;
+    compile_dmk_to_kir_with_budget(source, CompileBudget::default())
+}
+
+/// Compiles `.dmk` source into versioned `.kir` binary bytes under an explicit [`CompileBudget`].
+pub fn compile_dmk_to_kir_with_budget(
+    source: &str,
+    budget: CompileBudget,
+) -> Result<Vec<u8>, DslError> {
+    let program = compile_dmk_to_program_with_budget(source, budget)?;
     Ok(program.encode()?)
 }
 
-/// Lowers a parsed [`DmkModule`] into a [`KirProgram`] with deduplicated shared curve templates.
+/// Lowers a parsed [`DmkModule`] into a [`KirProgram`] with deduplicated shared curve templates
+/// and compact parametric [`EmitOp`] instructions using [`CompileBudget::default()`].
 pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
+    lower_module_with_budget(module, CompileBudget::default())
+}
+
+/// Lowers a parsed [`DmkModule`] into a [`KirProgram`] under an explicit [`CompileBudget`].
+pub fn lower_module_with_budget(
+    module: &DmkModule,
+    budget: CompileBudget,
+) -> Result<KirProgram, DslError> {
     let declared_assets: HashSet<&str> = module
         .bindings
         .iter()
@@ -63,7 +127,7 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         .collect();
     let declared_tags: HashSet<&str> = module.required_tags.iter().map(String::as_str).collect();
 
-    let mut shot_templates: HashMap<String, LoweredShot> = HashMap::new();
+    let mut shot_templates: HashMap<String, LoweredShot> = HashMap::with_capacity(module.shots.len());
     for shot in &module.shots {
         if shot_templates.contains_key(&shot.name) {
             return Err(DslError::DuplicateShot {
@@ -104,7 +168,8 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
             .bounding_radius
             .unwrap_or_else(|| conservative_bounding_radius(&shot.sdf));
 
-        let mut segments = lower_shot_segments(shot, &sdf, bounding_radius)?;
+        let mut segments =
+            lower_shot_segments(shot, &sdf, bounding_radius, budget.max_spline_segments)?;
         if let Some(min_burst) = shot.bursts.iter().map(|(t, _)| *t).reduce(f64::min)
             && segments.len() == 1
         {
@@ -119,7 +184,8 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         );
     }
 
-    let mut emitter_map: HashMap<String, &EmitterDecl> = HashMap::new();
+    let mut emitter_map: HashMap<String, &EmitterDecl> =
+        HashMap::with_capacity(module.emitters.len());
     for emitter in &module.emitters {
         if emitter_map.contains_key(&emitter.name) {
             return Err(DslError::DuplicateEmitter {
@@ -130,7 +196,7 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         emitter_map.insert(emitter.name.clone(), emitter);
     }
 
-    let mut spell_names: HashSet<&str> = HashSet::new();
+    let mut spell_names: HashSet<&str> = HashSet::with_capacity(module.spells.len());
     for spell in &module.spells {
         if !spell_names.insert(spell.name.as_str()) {
             return Err(DslError::DuplicateSpell {
@@ -140,28 +206,20 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         }
     }
 
-    // Isomorphic branch folding: deduplicate structurally identical CurveTemplates across
-    // all patterns, emitters, and spell phases.
-    let mut folded_templates: Vec<CurveTemplate> = Vec::new();
-    let mut spawns: Vec<SpawnInstance> = Vec::new();
+    let mut ctx = LoweringContext {
+        shot_templates: &shot_templates,
+        emitter_map: &emitter_map,
+        interner: TemplateInterner::default(),
+        emit_ops: Vec::new(),
+        burst_ops: Vec::new(),
+        burst_cache: HashMap::new(),
+        total_instances: 0,
+        max_instances: budget.max_instances,
+    };
 
     // 1. Direct top-level `repeat ...` emissions.
     for emission in &module.emissions {
-        emit_pattern(
-            emission,
-            EmitFrame {
-                time_offset: 0.0,
-                phase_offset_deg: 0.0,
-                parent_pos: Vec3::ZERO,
-                parent_yaw_rad: 0.0,
-                inherited_origin_t: None,
-                burst_depth: 0,
-            },
-            &shot_templates,
-            &emitter_map,
-            &mut folded_templates,
-            &mut spawns,
-        )?;
+        ctx.lower_root_emission(emission, 1, 0.0, 0.0, 0.0)?;
     }
 
     // 2. Hierarchical `spell` -> `phase` -> `emit <emitter>` schedules.
@@ -174,32 +232,20 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
                         name: invoke.emitter.clone(),
                         line: invoke.line,
                     })?;
-                for wave in 0..invoke.repeat_count {
-                    let t_offset = invoke.t_start + f64::from(wave) * invoke.every;
-                    let phase_offset_deg = f64::from(wave) * invoke.phase_step_deg;
-                    for emission in &emitter.emissions {
-                        emit_pattern(
-                            emission,
-                            EmitFrame {
-                                time_offset: t_offset,
-                                phase_offset_deg,
-                                parent_pos: Vec3::ZERO,
-                                parent_yaw_rad: 0.0,
-                                inherited_origin_t: None,
-                                burst_depth: 0,
-                            },
-                            &shot_templates,
-                            &emitter_map,
-                            &mut folded_templates,
-                            &mut spawns,
-                        )?;
-                    }
+                for emission in &emitter.emissions {
+                    ctx.lower_root_emission(
+                        emission,
+                        invoke.repeat_count,
+                        invoke.t_start,
+                        invoke.every,
+                        invoke.phase_step_deg,
+                    )?;
                 }
             }
         }
     }
 
-    let mut seen_bindings = HashSet::new();
+    let mut seen_bindings = HashSet::with_capacity(module.bindings.len());
     let mut manifest_bindings = Vec::with_capacity(module.bindings.len());
     for b in &module.bindings {
         if !seen_bindings.insert((b.kind, b.symbol.as_str())) {
@@ -216,7 +262,7 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         });
     }
 
-    let mut seen_tags = HashSet::new();
+    let mut seen_tags = HashSet::with_capacity(module.required_tags.len());
     let mut required_tags = Vec::with_capacity(module.required_tags.len());
     for tag in &module.required_tags {
         if seen_tags.insert(tag.as_str()) {
@@ -229,165 +275,154 @@ pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {
         required_tags,
     };
 
-    Ok(KirProgram::with_manifest(folded_templates, spawns, manifest))
+    Ok(KirProgram::with_emit_ops(
+        ctx.interner.into_vec(),
+        Vec::new(),
+        ctx.emit_ops,
+        ctx.burst_ops,
+        manifest,
+    ))
 }
 
-fn emit_pattern(
-    emission: &EmissionDecl,
-    frame: EmitFrame,
-    shot_templates: &HashMap<String, LoweredShot>,
-    emitter_map: &HashMap<String, &EmitterDecl>,
-    folded_templates: &mut Vec<CurveTemplate>,
-    spawns: &mut Vec<SpawnInstance>,
-) -> Result<(), DslError> {
-    const MAX_BURST_DEPTH: u8 = 4;
-    let mut branch_segments: Vec<(&LoweredShot, Vec<(f64, u32)>)> =
-        Vec::with_capacity(emission.branches.len());
-    for branch_name in &emission.branches {
-        let lowered = shot_templates
-            .get(branch_name)
-            .ok_or_else(|| DslError::UnknownShot {
-                name: branch_name.clone(),
-                line: emission.line,
-            })?;
-        let mut ids = Vec::with_capacity(lowered.segments.len());
-        for (seg_t_offset, tpl) in &lowered.segments {
-            let tpl_id = intern_template(folded_templates, tpl);
-            ids.push((*seg_t_offset, tpl_id));
+struct LoweringContext<'a> {
+    shot_templates: &'a HashMap<String, LoweredShot>,
+    emitter_map: &'a HashMap<String, &'a EmitterDecl>,
+    interner: TemplateInterner,
+    emit_ops: Vec<EmitOp>,
+    burst_ops: Vec<EmitOp>,
+    burst_cache: HashMap<(String, usize, u8), u32>,
+    total_instances: usize,
+    max_instances: usize,
+}
+
+impl<'a> LoweringContext<'a> {
+    fn lower_root_emission(
+        &mut self,
+        emission: &EmissionDecl,
+        wave_count: u32,
+        t_offset: f64,
+        wave_dt: f64,
+        phase_step_deg: f64,
+    ) -> Result<(), DslError> {
+        if emission.count == 0 || wave_count == 0 {
+            // Still validate branch shot references even when count is 0.
+            for branch_name in &emission.branches {
+                if !self.shot_templates.contains_key(branch_name) {
+                    return Err(DslError::UnknownShot {
+                        name: branch_name.clone(),
+                        line: emission.line,
+                    });
+                }
+            }
+            return Ok(());
         }
-        branch_segments.push((lowered, ids));
-    }
 
-    let count = emission.count;
-    let count_f64 = f64::from(count.max(1));
-
-    for i in 0..count {
-        let (local_offset, local_yaw_rad, pitch_rad, dt_extra) =
-            sample_pattern(&emission.pattern, i, count, count_f64, frame.phase_offset_deg);
-        let (lowered_shot, base_segs) = &branch_segments[(i as usize) % branch_segments.len()];
-
-        let projected = spawns.len() + base_segs.len();
-        if projected > MAX_COMPILED_INSTANCES {
+        let op = self.build_emit_op(emission, wave_count, t_offset, wave_dt, phase_step_deg, 0)?;
+        let added = count_emit_op_instances(&op, &self.burst_ops, 0).map_err(|_| {
+            DslError::BudgetExceeded {
+                resource: "instance",
+                actual: usize::MAX,
+                limit: self.max_instances,
+                line: emission.line,
+            }
+        })?;
+        let projected = self.total_instances.saturating_add(added);
+        if projected > self.max_instances {
             return Err(DslError::BudgetExceeded {
                 resource: "instance",
                 actual: projected,
-                limit: MAX_COMPILED_INSTANCES,
+                limit: self.max_instances,
                 line: emission.line,
             });
         }
+        self.total_instances = projected;
+        self.emit_ops.push(op);
+        Ok(())
+    }
 
-        let offset = frame.parent_pos + rotate_yaw_vec3(local_offset, frame.parent_yaw_rad);
-        let yaw_rad = frame.parent_yaw_rad + local_yaw_rad;
-        let base_birth = emission.t_birth + frame.time_offset + dt_extra;
-        let origin_t = frame.inherited_origin_t.or(Some(base_birth));
-
-        for (seg_idx, &(seg_t_offset, base_tpl_id)) in base_segs.iter().enumerate() {
-            let template_id = if pitch_rad.abs() > 1e-9 {
-                let mut pitched = lowered_shot.segments[seg_idx].1.clone();
-                pitched.trajectory = pitch_trajectory(&pitched.trajectory, pitch_rad);
-                intern_template(folded_templates, &pitched)
-            } else {
-                base_tpl_id
-            };
-            spawns.push(SpawnInstance {
-                template_id,
-                t_birth: base_birth + seg_t_offset,
-                t_origin: if seg_t_offset != 0.0 || frame.inherited_origin_t.is_some() {
-                    origin_t
-                } else {
-                    None
-                },
-                position_offset: offset,
-                yaw_rad,
-                collision_group: emission.collision_group,
-                collision_mask: emission.collision_mask,
-            });
-        }
-
-        // Compile-time 1->N burst expansion (`on time(t): burst(child_emitter)`).
-        if !lowered_shot.bursts.is_empty() && frame.burst_depth < MAX_BURST_DEPTH {
-            for (t_burst, child_name) in &lowered_shot.bursts {
-                let child_emitter = emitter_map.get(child_name).ok_or_else(|| {
-                    DslError::UnknownEmitter {
-                        name: child_name.clone(),
-                        line: emission.line,
-                    }
+    fn build_emit_op(
+        &mut self,
+        emission: &EmissionDecl,
+        wave_count: u32,
+        t_offset: f64,
+        wave_dt: f64,
+        phase_step_deg: f64,
+        burst_depth: u8,
+    ) -> Result<EmitOp, DslError> {
+        let mut branches = Vec::with_capacity(emission.branches.len());
+        for branch_name in &emission.branches {
+            let lowered = self
+                .shot_templates
+                .get(branch_name)
+                .ok_or_else(|| DslError::UnknownShot {
+                    name: branch_name.clone(),
+                    line: emission.line,
                 })?;
-                let local_burst_pos =
-                    rotate_pitch_vec3(eval_lowered_shot_pos(lowered_shot, *t_burst)?, pitch_rad);
-                let world_burst_pos = offset + rotate_yaw_vec3(local_burst_pos, yaw_rad);
-                for child_em in &child_emitter.emissions {
-                    emit_pattern(
-                        child_em,
-                        EmitFrame {
-                            time_offset: base_birth + *t_burst,
-                            phase_offset_deg: 0.0,
-                            parent_pos: world_burst_pos,
-                            parent_yaw_rad: yaw_rad,
-                            inherited_origin_t: origin_t,
-                            burst_depth: frame.burst_depth + 1,
-                        },
-                        shot_templates,
-                        emitter_map,
-                        folded_templates,
-                        spawns,
-                    )?;
+
+            let mut segments = Vec::with_capacity(lowered.segments.len());
+            for (seg_t_offset, tpl) in &lowered.segments {
+                let template_id = self.interner.intern(tpl);
+                segments.push(BranchSegment {
+                    t_offset: *seg_t_offset,
+                    template_id,
+                });
+            }
+
+            let mut bursts = Vec::new();
+            if !lowered.bursts.is_empty() && burst_depth < MAX_BURST_DEPTH {
+                for (t_burst, child_name) in &lowered.bursts {
+                    let child_emitter = self.emitter_map.get(child_name).ok_or_else(|| {
+                        DslError::UnknownEmitter {
+                            name: child_name.clone(),
+                            line: emission.line,
+                        }
+                    })?;
+                    let local_pos = eval_lowered_shot_pos(lowered, *t_burst)?;
+                    for (em_idx, child_em) in child_emitter.emissions.iter().enumerate() {
+                        if child_em.count == 0 {
+                            continue;
+                        }
+                        let cache_key = (child_name.clone(), em_idx, burst_depth + 1);
+                        let child_op_index = if let Some(&cached) = self.burst_cache.get(&cache_key)
+                        {
+                            cached
+                        } else {
+                            let child_op = self.build_emit_op(
+                                child_em,
+                                1,
+                                0.0,
+                                0.0,
+                                0.0,
+                                burst_depth + 1,
+                            )?;
+                            let idx = self.burst_ops.len() as u32;
+                            self.burst_ops.push(child_op);
+                            self.burst_cache.insert(cache_key, idx);
+                            idx
+                        };
+                        bursts.push(BurstTrigger {
+                            t_burst: *t_burst,
+                            local_pos,
+                            child_op_index,
+                        });
+                    }
                 }
             }
+
+            branches.push(EmitBranch { segments, bursts });
         }
-    }
 
-    Ok(())
-}
-
-fn rotate_yaw_vec3(v: Vec3, yaw_rad: f64) -> Vec3 {
-    if yaw_rad.abs() <= 1e-12 {
-        return v;
-    }
-    let (s, c) = yaw_rad.sin_cos();
-    Vec3::new(v.x * c + v.z * s, v.y, -v.x * s + v.z * c)
-}
-
-fn rotate_pitch_vec3(v: Vec3, pitch_rad: f64) -> Vec3 {
-    if pitch_rad.abs() <= 1e-12 {
-        return v;
-    }
-    let (s, c) = pitch_rad.sin_cos();
-    Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
-}
-
-fn pitch_trajectory(traj: &TrajectoryPrimitive, pitch_rad: f64) -> TrajectoryPrimitive {
-    match *traj {
-        TrajectoryPrimitive::Static { origin } => TrajectoryPrimitive::Static {
-            origin: rotate_pitch_vec3(origin, pitch_rad),
-        },
-        TrajectoryPrimitive::Linear { origin, velocity } => TrajectoryPrimitive::Linear {
-            origin: rotate_pitch_vec3(origin, pitch_rad),
-            velocity: rotate_pitch_vec3(velocity, pitch_rad),
-        },
-        TrajectoryPrimitive::ConstantAcceleration {
-            origin,
-            velocity,
-            acceleration,
-        } => TrajectoryPrimitive::ConstantAcceleration {
-            origin: rotate_pitch_vec3(origin, pitch_rad),
-            velocity: rotate_pitch_vec3(velocity, pitch_rad),
-            acceleration,
-        },
-        TrajectoryPrimitive::CircularArc { .. } => *traj,
-        TrajectoryPrimitive::CubicHermite {
-            p0,
-            v0,
-            p1,
-            v1,
-            duration,
-        } => TrajectoryPrimitive::CubicHermite {
-            p0: rotate_pitch_vec3(p0, pitch_rad),
-            v0: rotate_pitch_vec3(v0, pitch_rad),
-            p1: rotate_pitch_vec3(p1, pitch_rad),
-            v1: rotate_pitch_vec3(v1, pitch_rad),
-            duration,
-        },
+        Ok(EmitOp {
+            pattern: emission.pattern,
+            count: emission.count,
+            wave_count,
+            t_start: emission.t_birth + t_offset,
+            wave_dt,
+            phase_step_deg,
+            collision_group: emission.collision_group,
+            collision_mask: emission.collision_mask,
+            branches,
+        })
     }
 }
 
@@ -401,122 +436,27 @@ fn eval_lowered_shot_pos(shot: &LoweredShot, tau: f64) -> Result<Vec3, DslError>
     Ok(chosen.1.trajectory.eval((tau - chosen.0).max(0.0))?)
 }
 
-fn sample_pattern(
-    pattern: &SpawnPattern,
-    index: u32,
-    count: u32,
-    count_f64: f64,
-    phase_offset_deg: f64,
-) -> (Vec3, f64, f64, f64) {
-    let i_f = f64::from(index);
-    match *pattern {
-        SpawnPattern::Point {
-            origin,
-            yaw_deg,
-            pitch_deg,
-        } => {
-            let yaw = (yaw_deg + phase_offset_deg).to_radians();
-            (origin, yaw, pitch_deg.to_radians(), 0.0)
-        }
-        SpawnPattern::Ring {
-            radius,
-            phase_deg,
-            tilt_deg,
-        } => {
-            let angle = phase_deg.to_radians()
-                + phase_offset_deg.to_radians()
-                + core::f64::consts::TAU * (i_f / count_f64);
-            let (sin_a, cos_a) = angle.sin_cos();
-            let tilt = tilt_deg.to_radians();
-            let (sin_t, cos_t) = tilt.sin_cos();
-            let dx = cos_a;
-            let dy = sin_a * sin_t;
-            let dz = -sin_a * cos_t;
-            let offset = Vec3::new(radius * dx, radius * dy, radius * dz);
-            let pitch = dy.clamp(-1.0, 1.0).asin();
-            let yaw = (-dz).atan2(dx);
-            (offset, yaw, pitch, 0.0)
-        }
-        SpawnPattern::Fan {
-            spread_deg,
-            radius,
-            phase_deg,
-            pitch_deg,
-        } => {
-            let frac = if count <= 1 {
-                0.5
-            } else {
-                i_f / f64::from(count - 1)
-            };
-            let angle = (phase_deg + phase_offset_deg + frac * spread_deg).to_radians();
-            let pitch = pitch_deg.to_radians();
-            let (sin_a, cos_a) = angle.sin_cos();
-            let (sin_p, cos_p) = pitch.sin_cos();
-            let offset = Vec3::new(radius * cos_p * cos_a, radius * sin_p, -radius * cos_p * sin_a);
-            (offset, angle, pitch, 0.0)
-        }
-        SpawnPattern::Sphere { radius, phase_deg } => {
-            let golden_angle = core::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
-            let dy = 1.0 - (2.0 * (i_f + 0.5)) / count_f64;
-            let r_xz = (1.0 - dy * dy).max(0.0).sqrt();
-            let theta = phase_deg.to_radians()
-                + phase_offset_deg.to_radians()
-                + golden_angle * i_f;
-            let (sin_th, cos_th) = theta.sin_cos();
-            let offset = Vec3::new(radius * r_xz * cos_th, radius * dy, -radius * r_xz * sin_th);
-            let pitch = dy.clamp(-1.0, 1.0).asin();
-            (offset, theta, pitch, 0.0)
-        }
-        SpawnPattern::Spiral {
-            turns,
-            radius_start,
-            radius_end,
-            dt,
-            phase_deg,
-        } => {
-            let frac = if count <= 1 {
-                0.0
-            } else {
-                i_f / f64::from(count - 1)
-            };
-            let angle = (phase_deg + phase_offset_deg).to_radians()
-                + core::f64::consts::TAU * turns * frac;
-            let radius = radius_start + (radius_end - radius_start) * frac;
-            let (sin_a, cos_a) = angle.sin_cos();
-            let offset = Vec3::new(radius * cos_a, 0.0, -radius * sin_a);
-            (offset, angle, 0.0, i_f * dt)
-        }
-    }
-}
-
-fn intern_template(pool: &mut Vec<CurveTemplate>, candidate: &CurveTemplate) -> u32 {
-    if let Some(pos) = pool.iter().position(|existing| existing == candidate) {
-        return pos as u32;
-    }
-    let id = pool.len() as u32;
-    pool.push(candidate.clone());
-    id
-}
-
 fn lower_shot_segments(
     shot: &ShotDecl,
     sdf: &kiseki_ir::ValidatedSdf,
     bounding_radius: f64,
+    max_spline_segments: usize,
 ) -> Result<Vec<(f64, CurveTemplate)>, DslError> {
     match &shot.trajectory {
         TrajectoryExpr::Spline {
             waypoints,
             duration,
         } => {
-            if waypoints.len().saturating_sub(1) > MAX_BAKED_SPLINE_SEGMENTS {
+            let cap = max_spline_segments.min(MAX_BAKED_SPLINE_SEGMENTS);
+            if waypoints.len().saturating_sub(1) > cap {
                 return Err(DslError::BudgetExceeded {
                     resource: "spline_segment",
                     actual: waypoints.len().saturating_sub(1),
-                    limit: MAX_BAKED_SPLINE_SEGMENTS,
+                    limit: cap,
                     line: shot.line,
                 });
             }
-            let chain = bake_hermite_chain(waypoints, *duration, MAX_BAKED_SPLINE_SEGMENTS)?;
+            let chain = bake_hermite_chain(waypoints, *duration, cap)?;
             let seg_dt = *duration / (chain.len() as f64);
             let mut out = Vec::with_capacity(chain.len());
             for (idx, traj) in chain.into_iter().enumerate() {
@@ -593,4 +533,88 @@ fn lower_single_trajectory(expr: &TrajectoryExpr) -> Result<TrajectoryPrimitive,
         )?),
         TrajectoryExpr::Spline { .. } => unreachable!("handled by lower_shot_segments"),
     }
+}
+
+#[inline]
+fn norm_f64(v: f64) -> u64 {
+    if v == 0.0 { 0.0_f64.to_bits() } else { v.to_bits() }
+}
+
+#[inline]
+fn norm_f32(v: f32) -> u32 {
+    if v == 0.0 { 0.0_f32.to_bits() } else { v.to_bits() }
+}
+
+#[inline]
+fn hash_vec3(v: Vec3, h: &mut DefaultHasher) {
+    norm_f64(v.x).hash(h);
+    norm_f64(v.y).hash(h);
+    norm_f64(v.z).hash(h);
+}
+
+fn hash_curve_template(tpl: &CurveTemplate) -> u64 {
+    let mut h = DefaultHasher::new();
+    match tpl.trajectory {
+        TrajectoryPrimitive::Static { origin } => {
+            0u8.hash(&mut h);
+            hash_vec3(origin, &mut h);
+        }
+        TrajectoryPrimitive::Linear { origin, velocity } => {
+            1u8.hash(&mut h);
+            hash_vec3(origin, &mut h);
+            hash_vec3(velocity, &mut h);
+        }
+        TrajectoryPrimitive::ConstantAcceleration {
+            origin,
+            velocity,
+            acceleration,
+        } => {
+            2u8.hash(&mut h);
+            hash_vec3(origin, &mut h);
+            hash_vec3(velocity, &mut h);
+            hash_vec3(acceleration, &mut h);
+        }
+        TrajectoryPrimitive::CircularArc {
+            center,
+            radius,
+            initial_angle,
+            angular_velocity,
+            axial_velocity,
+        } => {
+            3u8.hash(&mut h);
+            hash_vec3(center, &mut h);
+            norm_f64(radius).hash(&mut h);
+            norm_f64(initial_angle).hash(&mut h);
+            norm_f64(angular_velocity).hash(&mut h);
+            norm_f64(axial_velocity).hash(&mut h);
+        }
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => {
+            4u8.hash(&mut h);
+            hash_vec3(p0, &mut h);
+            hash_vec3(v0, &mut h);
+            hash_vec3(p1, &mut h);
+            hash_vec3(v1, &mut h);
+            norm_f64(duration).hash(&mut h);
+        }
+    }
+    norm_f64(tpl.bounding_radius).hash(&mut h);
+    norm_f64(tpl.lifetime).hash(&mut h);
+    for c in tpl.color_rgba {
+        norm_f32(c).hash(&mut h);
+    }
+    norm_f32(tpl.emissive).hash(&mut h);
+    tpl.atlas_id.hash(&mut h);
+    tpl.asset_symbol.hash(&mut h);
+    tpl.attach_mode.hash(&mut h);
+    tpl.anchor_symbol.hash(&mut h);
+    tpl.triggers.len().hash(&mut h);
+    tpl.color_cycle.is_some().hash(&mut h);
+    norm_f64(tpl.sdf.lipschitz_bound().value()).hash(&mut h);
+    h.finish()
 }

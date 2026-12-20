@@ -73,13 +73,15 @@ pub fn compile_file(input_dmk: &Path, output_kir: &Path) -> Result<String, CliEr
         source,
     })?;
 
+    let total_spawns = program.total_instance_count()?;
     Ok(format!(
-        "compiled '{}' -> '{}' (schema {}, {} templates, {} spawns, {} bytes)",
+        "compiled '{}' -> '{}' (schema {}, {} templates, {} emit_ops, {} spawns, {} bytes)",
         input_dmk.display(),
         output_kir.display(),
         program.schema,
         program.templates.len(),
-        program.spawns.len(),
+        program.emit_ops.len(),
+        total_spawns,
         bytes.len()
     ))
 }
@@ -97,12 +99,14 @@ pub fn check_file(input_dmk: &Path) -> Result<String, CliError> {
         .map(|t| t.sdf.lipschitz_bound().value())
         .fold(0.0_f64, f64::max);
 
+    let total_spawns = program.total_instance_count()?;
     Ok(format!(
-        "ok '{}' (schema {}, {} templates, {} spawns, max L <= {:.4}, {} bindings, {} required tags)",
+        "ok '{}' (schema {}, {} templates, {} emit_ops, {} spawns, max L <= {:.4}, {} bindings, {} required tags)",
         input_dmk.display(),
         program.schema,
         program.templates.len(),
-        program.spawns.len(),
+        program.emit_ops.len(),
+        total_spawns,
         max_l,
         program.manifest.bindings.len(),
         program.manifest.required_tags.len()
@@ -155,7 +159,14 @@ pub fn inspect_file(input_kir: &Path) -> Result<String, CliError> {
         arc_n,
         hermite_n
     );
-    let _ = writeln!(out, "spawns: {}", program.spawns.len());
+    let total_spawns = program.total_instance_count()?;
+    let _ = writeln!(
+        out,
+        "emit_ops: {} (burst_ops={})",
+        program.emit_ops.len(),
+        program.burst_ops.len()
+    );
+    let _ = writeln!(out, "spawns: {total_spawns}");
     let _ = writeln!(out, "max_lipschitz: L <= {max_l:.4}");
     let _ = writeln!(
         out,

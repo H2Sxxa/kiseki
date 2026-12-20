@@ -84,6 +84,7 @@ fn circular_arc_eval_aabb_kir_roundtrip_and_wall_sweep() {
             t_origin: None,
             position_offset: Vec3::new(1.0, 0.0, 0.0),
             yaw_rad: core::f64::consts::FRAC_PI_2,
+            pitch_rad: 0.0,
             collision_group: 1,
             collision_mask: 2,
         }],
@@ -167,6 +168,7 @@ fn cubic_hermite_baking_aabb_kir_roundtrip_and_budget_enforcement() {
             t_origin: None,
             position_offset: Vec3::ZERO,
             yaw_rad: 0.0,
+            pitch_rad: 0.0,
             collision_group: 1,
             collision_mask: 1,
         }],
@@ -217,6 +219,7 @@ fn spline_birth_sampled_anchor_is_continuous_across_segment_knots() {
             t_origin: (idx > 0).then_some(emit_t),
             position_offset: Vec3::ZERO,
             yaw_rad: 0.0,
+            pitch_rad: 0.0,
             collision_group: 1,
             collision_mask: 1,
         })

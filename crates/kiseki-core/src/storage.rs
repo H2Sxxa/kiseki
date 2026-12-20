@@ -351,6 +351,11 @@ impl ColdSideTable {
         self.payloads.push(payload);
     }
 
+    /// Reserves capacity for at least `additional` more cold payloads.
+    pub fn reserve(&mut self, additional: usize) {
+        self.payloads.reserve(additional);
+    }
+
     /// Returns the cold payload for `unit`.
     pub fn get(&self, unit: UnitId) -> Option<&ColdPayload> {
         self.payloads.get(unit.0 as usize)
@@ -395,6 +400,18 @@ impl UnitTable {
     /// Returns `true` if no units are registered.
     pub fn is_empty(&self) -> bool {
         self.t_birth.is_empty()
+    }
+
+    /// Reserves capacity across all SoA unit control columns for `additional` new units.
+    pub fn reserve(&mut self, additional: usize) {
+        self.t_birth.reserve(additional);
+        self.t_raw_death.reserve(additional);
+        self.t_kill.reserve(additional);
+        self.seg_offset.reserve(additional);
+        self.seg_count.reserve(additional);
+        self.anchor.reserve(additional);
+        self.collision_group.reserve(additional);
+        self.collision_mask.reserve(additional);
     }
 
     /// Validates that `unit` exists and returns its dense array index.

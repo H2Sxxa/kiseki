@@ -1,16 +1,19 @@
-//! Atomic `.kir` bytecode loading, symbolic host binding resolution, and trajectory transforms.
+//! Atomic `.kir` bytecode loading, symbolic host binding resolution, and direct batch SoA ingestion.
 
 use std::collections::{HashMap, HashSet};
 
 use kiseki_ir::{
     AttachMode, BindingKind, BindingManifest, CURRENT_SCHEMA_VERSION, CurveTemplate, KirProgram,
-    SdfNode, SdfPrimitive, SpawnInstance, TrajectoryPrimitive, Vec3,
+    SdfNode, SdfPrimitive, SpawnInstance, TrajectoryPrimitive, Vec3, pitch_trajectory,
+    rotate_pitch_vec3,
 };
 
 use crate::appearance::AppearanceProgram;
 use crate::error::CoreError;
-use crate::simulation::{ProgramOrigin, SimulationWorld, SpawnUnitSpec, eval_trajectory_velocity};
-use crate::storage::{AnchorId, ColdPayload, SegmentHeader, UnitId};
+use crate::simulation::{ProgramOrigin, SimulationWorld, eval_trajectory_velocity};
+use crate::storage::{
+    AnchorId, AppearanceId, ColdPayload, SegmentHeader, SegmentRecord, UnitId,
+};
 
 /// Host-supplied static bindings and supported entity tag capabilities validated atomically
 /// when loading a `.kir` program into [`SimulationWorld`].
@@ -62,6 +65,17 @@ impl HostBindings {
     }
 }
 
+/// Per-template load-time state precomputed once before streaming instances into SoA columns.
+struct PreparedTemplate {
+    effective_anchor: Option<AnchorId>,
+    base_appearance: AppearanceProgram,
+    /// Pre-interned [`AppearanceId`] for non-capsule templates (avoids per-unit hash lookups).
+    pre_interned_appearance: Option<AppearanceId>,
+    /// Optional local capsule geometry `(mid, half_vec, radius)` extracted once per template.
+    capsule: Option<(Vec3, Vec3, f64)>,
+    has_triggers: bool,
+}
+
 impl SimulationWorld {
     /// Atomically validates and loads a compiled `.kir` binary program into this world
     /// using an empty [`HostBindings`] set.
@@ -80,7 +94,8 @@ impl SimulationWorld {
     }
 
     /// Atomically validates schema version, [`kiseki_ir::BindingManifest`], `origin` anchor
-    /// validity, and payloads before loading a compiled `.kir` binary program into this world.
+    /// validity, and payloads before streaming all direct `spawns` and parametric `emit_ops`
+    /// directly into SoA columnar storage without intermediate `SpawnUnitSpec` staging.
     pub fn load_kir_program_with_origin(
         &mut self,
         bytes: &[u8],
@@ -103,23 +118,154 @@ impl SimulationWorld {
             ProgramOrigin::WorldOrigin | ProgramOrigin::FixedOffset(_) => None,
         };
 
-        // Prepare all spawn specs up front so any validation error leaves `self` untouched.
-        let mut specs = Vec::with_capacity(program.spawns.len());
-        for spawn in &program.spawns {
-            let tpl_idx = spawn.template_id as usize;
-            let tpl = &program.templates[tpl_idx];
-            let effective_anchor = resolved_anchors[tpl_idx].or(origin_anchor);
-            let spec = self.build_spawn_spec(
-                spawn,
-                tpl,
-                resolved_atlas_ids[tpl_idx],
-                effective_anchor,
-                origin,
-            )?;
-            specs.push(spec);
+        let total_instances = program.total_instance_count()?;
+        if total_instances == 0 {
+            return Ok(Vec::new());
         }
 
-        self.commit_spawn_specs(specs, &program)
+        // All validation has now succeeded; prepare per-template caches once before streaming.
+        let mut prepared = Vec::with_capacity(program.templates.len());
+        for (tpl_idx, tpl) in program.templates.iter().enumerate() {
+            let mut base_appearance =
+                AppearanceProgram::solid(tpl.color_rgba, tpl.emissive, resolved_atlas_ids[tpl_idx]);
+            if let Some(cycle) = tpl.color_cycle {
+                base_appearance = base_appearance.with_color_cycle(cycle);
+            }
+            let capsule = extract_capsule_geometry(tpl.sdf.node());
+            let pre_interned_appearance = if capsule.is_none() {
+                Some(self.appearances.intern(base_appearance))
+            } else {
+                None
+            };
+            prepared.push(PreparedTemplate {
+                effective_anchor: resolved_anchors[tpl_idx].or(origin_anchor),
+                base_appearance,
+                pre_interned_appearance,
+                capsule,
+                has_triggers: !tpl.triggers.is_empty(),
+            });
+        }
+
+        self.units.reserve(total_instances);
+        self.cold.reserve(total_instances);
+        let mut spawned = Vec::with_capacity(total_instances);
+
+        program.for_each_expanded_spawn::<CoreError, _>(|spawn| {
+            let tpl_idx = spawn.template_id as usize;
+            let tpl = &program.templates[tpl_idx];
+            let prep = &prepared[tpl_idx];
+
+            let (world_offset, unit_anchor) = self.resolve_spawn_attachment(
+                &spawn,
+                tpl.attach_mode,
+                prep.effective_anchor,
+                origin,
+            )?;
+
+            let (final_offset, bounding_radius, appearance, appearance_id) =
+                if let Some((local_mid, local_half, tube_radius)) = prep.capsule {
+                    let pitched_mid = rotate_pitch_vec3(local_mid, spawn.pitch_rad);
+                    let pitched_half = rotate_pitch_vec3(local_half, spawn.pitch_rad);
+                    let rot_mid = rotate_yaw(pitched_mid, spawn.yaw_rad);
+                    let rot_half = rotate_yaw(pitched_half, spawn.yaw_rad);
+                    let half_len = (rot_half.x * rot_half.x
+                        + rot_half.y * rot_half.y
+                        + rot_half.z * rot_half.z)
+                        .sqrt();
+                    let app = prep.base_appearance.with_capsule_extent(
+                        [rot_half.x as f32, rot_half.y as f32, rot_half.z as f32],
+                        tube_radius as f32,
+                    );
+                    let app_id = self.appearances.intern(app);
+                    (world_offset + rot_mid, half_len + tube_radius, app, app_id)
+                } else {
+                    let app_id = prep
+                        .pre_interned_appearance
+                        .unwrap_or_else(|| self.appearances.intern(prep.base_appearance));
+                    (world_offset, tpl.bounding_radius, prep.base_appearance, app_id)
+                };
+
+            let trajectory = transform_trajectory(
+                &tpl.trajectory,
+                final_offset,
+                spawn.yaw_rad,
+                spawn.pitch_rad,
+            )?;
+            let t_raw_death = if tpl.lifetime.is_infinite() {
+                f64::INFINITY
+            } else {
+                spawn.t_birth + tpl.lifetime
+            };
+            let header = SegmentHeader {
+                bounce_count: 0,
+                trigger_generation: 0,
+                bounding_radius,
+                appearance,
+            };
+
+            let unit_id = UnitId(self.units.len() as u32);
+            let seg_id = if unit_anchor.is_none() {
+                self.columns.push_unanchored(
+                    unit_id,
+                    spawn.t_birth,
+                    t_raw_death,
+                    trajectory,
+                    &header,
+                    appearance_id,
+                )
+            } else {
+                let id = self.segments.push(SegmentRecord {
+                    t_start: spawn.t_birth,
+                    t_end: t_raw_death,
+                    trajectory,
+                    header,
+                });
+                self.fallback_units.push(unit_id);
+                id
+            };
+
+            self.units.t_birth.push(spawn.t_birth);
+            self.units.t_raw_death.push(t_raw_death);
+            self.units.t_kill.push(f64::INFINITY);
+            self.units.seg_offset.push(seg_id.0);
+            self.units.seg_count.push(1);
+            self.units.anchor.push(unit_anchor);
+            self.units.collision_group.push(spawn.collision_group);
+            self.units.collision_mask.push(spawn.collision_mask);
+            self.cold.push(ColdPayload::default());
+
+            if prep.has_triggers {
+                let base_vel = eval_trajectory_velocity(&trajectory, 0.0);
+                let base_speed = (base_vel.x * base_vel.x
+                    + base_vel.y * base_vel.y
+                    + base_vel.z * base_vel.z)
+                    .sqrt();
+                let base_dir = if base_speed > 1e-9 {
+                    Vec3::new(
+                        base_vel.x / base_speed,
+                        base_vel.y / base_speed,
+                        base_vel.z / base_speed,
+                    )
+                } else {
+                    Vec3::new(1.0, 0.0, 0.0)
+                };
+                self.unit_triggers.insert(unit_id, tpl.triggers.clone());
+                self.unit_base_appearance.insert(unit_id, appearance);
+                self.unit_base_speed.insert(unit_id, base_speed);
+                self.unit_base_dir.insert(unit_id, base_dir);
+                if let TrajectoryPrimitive::CircularArc {
+                    angular_velocity, ..
+                } = trajectory
+                {
+                    self.unit_base_omega.insert(unit_id, angular_velocity);
+                }
+            }
+
+            spawned.push(unit_id);
+            Ok(())
+        })?;
+
+        Ok(spawned)
     }
 
     fn resolve_template_bindings(
@@ -155,41 +301,6 @@ impl SimulationWorld {
         let anchor_id = AnchorId(val.max(0.0).round() as u32);
         let _depth = self.anchors.depth(anchor_id)?;
         Ok(Some(anchor_id))
-    }
-
-    fn build_spawn_spec(
-        &self,
-        spawn: &SpawnInstance,
-        tpl: &CurveTemplate,
-        resolved_atlas_id: u32,
-        effective_anchor: Option<AnchorId>,
-        origin: ProgramOrigin,
-    ) -> Result<SpawnUnitSpec, CoreError> {
-        let (world_offset, unit_anchor) =
-            self.resolve_spawn_attachment(spawn, tpl.attach_mode, effective_anchor, origin)?;
-        let (final_offset, bounding_radius, appearance) =
-            build_template_geometry_and_appearance(tpl, resolved_atlas_id, world_offset, spawn.yaw_rad);
-        let trajectory = transform_trajectory(&tpl.trajectory, final_offset, spawn.yaw_rad)?;
-        let t_raw_death = if tpl.lifetime.is_infinite() {
-            f64::INFINITY
-        } else {
-            spawn.t_birth + tpl.lifetime
-        };
-        Ok(SpawnUnitSpec {
-            t_birth: spawn.t_birth,
-            t_raw_death,
-            trajectory,
-            header: SegmentHeader {
-                bounce_count: 0,
-                trigger_generation: 0,
-                bounding_radius,
-                appearance,
-            },
-            anchor: unit_anchor,
-            collision_group: spawn.collision_group,
-            collision_mask: spawn.collision_mask,
-            cold_payload: ColdPayload::default(),
-        })
     }
 
     fn resolve_spawn_attachment(
@@ -235,48 +346,6 @@ impl SimulationWorld {
             }
         }
     }
-
-    fn commit_spawn_specs(
-        &mut self,
-        specs: Vec<SpawnUnitSpec>,
-        program: &KirProgram,
-    ) -> Result<Vec<UnitId>, CoreError> {
-        let mut spawned = Vec::with_capacity(specs.len());
-        for (spec, spawn) in specs.into_iter().zip(program.spawns.iter()) {
-            let base_app = spec.header.appearance;
-            let base_vel = eval_trajectory_velocity(&spec.trajectory, 0.0);
-            let base_speed =
-                (base_vel.x * base_vel.x + base_vel.y * base_vel.y + base_vel.z * base_vel.z).sqrt();
-            let base_dir = if base_speed > 1e-9 {
-                Vec3::new(
-                    base_vel.x / base_speed,
-                    base_vel.y / base_speed,
-                    base_vel.z / base_speed,
-                )
-            } else {
-                Vec3::new(1.0, 0.0, 0.0)
-            };
-            let base_omega = match spec.trajectory {
-                TrajectoryPrimitive::CircularArc {
-                    angular_velocity, ..
-                } => Some(angular_velocity),
-                _ => None,
-            };
-            let unit_id = self.spawn_unit(spec)?;
-            let triggers = &program.templates[spawn.template_id as usize].triggers;
-            if !triggers.is_empty() {
-                self.unit_triggers.insert(unit_id, triggers.clone());
-                self.unit_base_appearance.insert(unit_id, base_app);
-                self.unit_base_speed.insert(unit_id, base_speed);
-                self.unit_base_dir.insert(unit_id, base_dir);
-                if let Some(omega) = base_omega {
-                    self.unit_base_omega.insert(unit_id, omega);
-                }
-            }
-            spawned.push(unit_id);
-        }
-        Ok(spawned)
-    }
 }
 
 fn resolve_template_atlas(
@@ -303,29 +372,6 @@ fn resolve_template_atlas(
         kind: BindingKind::Asset,
         symbol: symbol.clone(),
     })
-}
-
-fn build_template_geometry_and_appearance(
-    tpl: &CurveTemplate,
-    resolved_atlas_id: u32,
-    world_offset: Vec3,
-    yaw_rad: f64,
-) -> (Vec3, f64, AppearanceProgram) {
-    let mut app = AppearanceProgram::solid(tpl.color_rgba, tpl.emissive, resolved_atlas_id);
-    if let Some(cycle) = tpl.color_cycle {
-        app = app.with_color_cycle(cycle);
-    }
-    let Some((local_mid, local_half, tube_radius)) = extract_capsule_geometry(tpl.sdf.node()) else {
-        return (world_offset, tpl.bounding_radius, app);
-    };
-    let rot_mid = rotate_yaw(local_mid, yaw_rad);
-    let rot_half = rotate_yaw(local_half, yaw_rad);
-    let half_len = (rot_half.x * rot_half.x + rot_half.y * rot_half.y + rot_half.z * rot_half.z).sqrt();
-    let app = app.with_capsule_extent(
-        [rot_half.x as f32, rot_half.y as f32, rot_half.z as f32],
-        tube_radius as f32,
-    );
-    (world_offset + rot_mid, half_len + tube_radius, app)
 }
 
 fn extract_capsule_geometry(node: &SdfNode) -> Option<(Vec3, Vec3, f64)> {
@@ -355,8 +401,14 @@ fn transform_trajectory(
     base: &TrajectoryPrimitive,
     offset: Vec3,
     yaw_rad: f64,
+    pitch_rad: f64,
 ) -> Result<TrajectoryPrimitive, CoreError> {
-    match *base {
+    let pitched = if pitch_rad.abs() > 1e-12 {
+        pitch_trajectory(base, pitch_rad)
+    } else {
+        *base
+    };
+    match pitched {
         TrajectoryPrimitive::Static { origin } => {
             Ok(TrajectoryPrimitive::static_at(rotate_yaw(origin, yaw_rad) + offset)?)
         }

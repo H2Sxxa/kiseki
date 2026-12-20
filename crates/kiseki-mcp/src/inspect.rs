@@ -323,18 +323,7 @@ fn build_inspection_bindings(program: &KirProgram) -> HostBindings {
 }
 
 fn estimate_spell_duration(program: &KirProgram) -> f64 {
-    let mut max_end = 0.0_f64;
-    for spawn in &program.spawns {
-        let lifetime = program
-            .templates
-            .get(spawn.template_id as usize)
-            .map_or(0.0, |tpl| tpl.lifetime);
-        let end = spawn.t_birth + lifetime.max(0.0);
-        if end.is_finite() {
-            max_end = max_end.max(end);
-        }
-    }
-    max_end.clamp(2.0, 30.0)
+    program.estimated_max_end_time().clamp(2.0, 30.0)
 }
 
 fn default_sample_times(duration: f64) -> Vec<f64> {

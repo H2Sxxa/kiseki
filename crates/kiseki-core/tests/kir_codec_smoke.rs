@@ -37,6 +37,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
                 t_origin: None,
                 position_offset: Vec3::new(1.0, 2.0, 3.0),
                 yaw_rad: 0.0,
+                pitch_rad: 0.0,
                 collision_group: 1,
                 collision_mask: 2,
             },
@@ -46,10 +47,13 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
                 t_origin: None,
                 position_offset: Vec3::new(0.0, 0.0, 0.0),
                 yaw_rad: core::f64::consts::FRAC_PI_2,
+                pitch_rad: 0.0,
                 collision_group: 1,
                 collision_mask: 2,
             },
         ],
+        emit_ops: Vec::new(),
+        burst_ops: Vec::new(),
         manifest: BindingManifest::default(),
     }
 }
@@ -116,4 +120,120 @@ fn incompatible_major_schema_version_is_rejected_atomically() {
     // Atomic rejection: zero mutation to world state.
     assert_eq!(world.units().len(), before_units);
     assert_eq!(world.segments().len(), before_segments);
+}
+
+#[test]
+fn parametric_emit_op_3d_pitch_and_burst_stream_load_into_world() {
+    use kiseki_ir::{BranchSegment, BurstTrigger, EmitBranch, EmitOp, SpawnPattern};
+
+    let sphere_sdf = SdfNode::Primitive(SdfPrimitive::sphere(Vec3::ZERO, 0.2).expect("sphere"))
+        .validate()
+        .expect("validated");
+    let parent_tpl = CurveTemplate {
+        trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0))
+            .expect("linear"),
+        sdf: sphere_sdf.clone(),
+        bounding_radius: 0.2,
+        lifetime: 1.0,
+        color_rgba: [1.0, 0.5, 0.2, 1.0],
+        emissive: 1.0,
+        atlas_id: 1,
+        asset_symbol: None,
+        attach_mode: kiseki_ir::AttachMode::Default,
+        anchor_symbol: None,
+        triggers: Vec::new(),
+        color_cycle: None,
+    };
+    let child_tpl = CurveTemplate {
+        trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0))
+            .expect("linear"),
+        sdf: sphere_sdf,
+        bounding_radius: 0.15,
+        lifetime: 2.0,
+        color_rgba: [0.2, 0.8, 1.0, 1.0],
+        emissive: 1.2,
+        atlas_id: 2,
+        asset_symbol: None,
+        attach_mode: kiseki_ir::AttachMode::Default,
+        anchor_symbol: None,
+        triggers: Vec::new(),
+        color_cycle: None,
+    };
+
+    let child_op = EmitOp {
+        pattern: SpawnPattern::Ring {
+            radius: 0.5,
+            phase_deg: 0.0,
+            tilt_deg: 0.0,
+        },
+        count: 4,
+        wave_count: 1,
+        t_start: 0.0,
+        wave_dt: 0.0,
+        phase_step_deg: 0.0,
+        collision_group: 1,
+        collision_mask: 2,
+        branches: vec![EmitBranch {
+            segments: vec![BranchSegment {
+                t_offset: 0.0,
+                template_id: 1,
+            }],
+            bursts: Vec::new(),
+        }],
+    };
+    let root_op = EmitOp {
+        pattern: SpawnPattern::Sphere {
+            radius: 1.0,
+            phase_deg: 0.0,
+        },
+        count: 8,
+        wave_count: 2,
+        t_start: 0.0,
+        wave_dt: 0.5,
+        phase_step_deg: 10.0,
+        collision_group: 1,
+        collision_mask: 2,
+        branches: vec![EmitBranch {
+            segments: vec![BranchSegment {
+                t_offset: 0.0,
+                template_id: 0,
+            }],
+            bursts: vec![BurstTrigger {
+                t_burst: 1.0,
+                local_pos: Vec3::new(10.0, 0.0, 0.0),
+                child_op_index: 0,
+            }],
+        }],
+    };
+
+    let program = KirProgram::with_emit_ops(
+        vec![parent_tpl, child_tpl],
+        Vec::new(),
+        vec![root_op],
+        vec![child_op],
+        BindingManifest::default(),
+    );
+    // 2 waves * 8 parents * (1 parent + 4 burst children) = 80 units.
+    assert_eq!(program.total_instance_count().expect("count"), 80);
+
+    let bytes = program.encode().expect("encode emit_ops");
+    let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode emit_ops");
+    assert_eq!(decoded, program);
+
+    let mut world = SimulationWorld::new();
+    let units = world.load_kir_program(&bytes).expect("load emit_ops");
+    assert_eq!(units.len(), 80);
+    // Only 2 deduplicated appearances across all 80 units!
+    assert_eq!(world.appearances().len(), 2);
+
+    // First sphere bullet has positive Y elevation (pitch > 0) so its velocity must move in +Y.
+    let p_birth = world
+        .eval_position_at(units[0], 0.0)
+        .expect("eval")
+        .expect("alive");
+    let p_mid = world
+        .eval_position_at(units[0], 0.5)
+        .expect("eval")
+        .expect("alive");
+    assert!(p_mid.y > p_birth.y + 1.0, "3D sphere pitch must elevate trajectory");
 }

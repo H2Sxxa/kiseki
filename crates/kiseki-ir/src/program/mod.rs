@@ -1,8 +1,15 @@
 //! Deterministic binary `.kir` program model and little-endian codec.
 
 mod codec;
+mod codec_emit;
 mod codec_primitives;
 mod codec_triggers;
+mod emit;
+
+pub use emit::{
+    BranchSegment, BurstTrigger, EmitBranch, EmitOp, MAX_BURST_DEPTH, PatternSample, SpawnPattern,
+    count_emit_op_instances, pitch_trajectory, rotate_pitch_vec3, rotate_yaw_vec3, sample_pattern,
+};
 
 use crate::error::IrError;
 use crate::math::Vec3;
@@ -254,6 +261,8 @@ pub struct SpawnInstance {
     pub position_offset: Vec3,
     /// Yaw rotation in radians around the +Y axis applied to trajectory velocity/acceleration.
     pub yaw_rad: f64,
+    /// Local pitch elevation angle in radians applied before yaw rotation.
+    pub pitch_rad: f64,
     /// Collision group bitmask.
     pub collision_group: u32,
     /// Collision filter bitmask.
@@ -313,6 +322,10 @@ pub struct KirProgram {
     pub templates: Vec<CurveTemplate>,
     /// Lightweight spawn instances referencing `templates`.
     pub spawns: Vec<SpawnInstance>,
+    /// Compact parametric emission operators expanded deterministically at load time.
+    pub emit_ops: Vec<EmitOp>,
+    /// Child emission operators referenced by [`BurstTrigger::child_op_index`].
+    pub burst_ops: Vec<EmitOp>,
     /// Static resource bindings and required entity tags validated at load time.
     pub manifest: BindingManifest,
 }
@@ -329,10 +342,23 @@ impl KirProgram {
         spawns: Vec<SpawnInstance>,
         manifest: BindingManifest,
     ) -> Self {
+        Self::with_emit_ops(templates, spawns, Vec::new(), Vec::new(), manifest)
+    }
+
+    /// Creates a new program with both optional direct `spawns` and parametric `emit_ops`/`burst_ops`.
+    pub fn with_emit_ops(
+        templates: Vec<CurveTemplate>,
+        spawns: Vec<SpawnInstance>,
+        emit_ops: Vec<EmitOp>,
+        burst_ops: Vec<EmitOp>,
+        manifest: BindingManifest,
+    ) -> Self {
         Self {
             schema: CURRENT_SCHEMA_VERSION,
             templates,
             spawns,
+            emit_ops,
+            burst_ops,
             manifest,
         }
     }

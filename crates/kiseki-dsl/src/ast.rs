@@ -1,6 +1,7 @@
 //! Syntax tree for declarative `.dmk` spells, emitters, shots, patterns, and SDF expressions.
 
 use kiseki_ir::{AttachMode, BindingKind, ColorCycle, TriggerRule, Vec3};
+pub use kiseki_ir::SpawnPattern;
 
 /// Static resource or parameter binding declaration inside a `bindings { ... }` block.
 #[derive(Clone, Debug, PartialEq)]
@@ -169,60 +170,6 @@ pub struct ShotDecl {
     pub color_cycle: Option<ColorCycle>,
     /// Compile-time 1->N burst splits (`on time(t): burst(child_emitter)`).
     pub bursts: Vec<(f64, String)>,
-}
-
-/// Compile-time spawn distribution pattern for a `repeat` block.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SpawnPattern {
-    /// Point emission (`count = 1` produces a single shot; no `SingleBullet` IR node).
-    Point {
-        /// Spawn position offset.
-        origin: Vec3,
-        /// Initial yaw orientation in degrees.
-        yaw_deg: f64,
-        /// Optional elevation pitch angle in degrees (`0.0` = horizontal XZ plane).
-        pitch_deg: f64,
-    },
-    /// Evenly spaced circular ring (optionally tilted in 3D via `tilt_deg`).
-    Ring {
-        /// Spawn ring radius.
-        radius: f64,
-        /// Initial phase angle in degrees.
-        phase_deg: f64,
-        /// 3D ring plane tilt angle in degrees around the local X axis (`0.0` = flat XZ).
-        tilt_deg: f64,
-    },
-    /// Evenly spaced angular arc/fan (optionally pitched in 3D via `pitch_deg`).
-    Fan {
-        /// Total angular spread in degrees.
-        spread_deg: f64,
-        /// Spawn radius from origin.
-        radius: f64,
-        /// Starting phase angle in degrees.
-        phase_deg: f64,
-        /// 3D elevation pitch angle in degrees (`0.0` = flat XZ).
-        pitch_deg: f64,
-    },
-    /// Uniform 3D Fibonacci spherical shell distribution across `count` instances.
-    Sphere {
-        /// Spawn sphere radius.
-        radius: f64,
-        /// Initial azimuthal phase angle in degrees.
-        phase_deg: f64,
-    },
-    /// Time-staggered spiral distribution across `count` instances.
-    Spiral {
-        /// Total rotations across all instances in the spiral.
-        turns: f64,
-        /// Radius of the first instance.
-        radius_start: f64,
-        /// Radius of the last instance.
-        radius_end: f64,
-        /// Time step between consecutive spawns in seconds.
-        dt: f64,
-        /// Initial phase angle in degrees.
-        phase_deg: f64,
-    },
 }
 
 /// `repeat <count> <pattern>(...) { alt(...) | emit(...) }` declaration.

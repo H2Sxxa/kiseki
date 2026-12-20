@@ -10,7 +10,9 @@ pub mod parser;
 pub mod sdf;
 
 pub use compiler::{
-    MAX_COMPILED_INSTANCES, ProgramHeader, compile_dmk_to_kir, compile_dmk_to_program, lower_module,
+    CompileBudget, MAX_COMPILED_INSTANCES, ProgramHeader, compile_dmk_to_kir,
+    compile_dmk_to_kir_with_budget, compile_dmk_to_program, compile_dmk_to_program_with_budget,
+    lower_module, lower_module_with_budget,
 };
 pub use error::DslError;
 pub use parser::parse_dmk;
