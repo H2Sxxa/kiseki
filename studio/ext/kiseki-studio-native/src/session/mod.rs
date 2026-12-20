@@ -36,7 +36,6 @@ pub use workspace::{WorkspaceFileEntry, WorkspaceFileKind};
 pub const DEFAULT_DMK_SOURCE: &str = include_str!("../../../../../assets/spells/spell_demo.dmk");
 
 /// Default bundled `.world` scenario used when `assets/worlds/arena_demo.world` is absent.
-#[cfg(not(target_arch = "wasm32"))]
 pub const DEFAULT_WORLD_SOURCE: &str = include_str!("../../../../../assets/worlds/arena_demo.world");
 
 /// Default built-in WGSL billboard shader with procedural 2D SDF `atlas` shapes.
@@ -500,10 +499,11 @@ impl StudioSession {
             (candidate, found)
         };
         #[cfg(target_arch = "wasm32")]
-        let (dir, mut files) = (
-            PathBuf::from("assets"),
-            discover_workspace_files(Path::new("assets")).unwrap_or_default(),
-        );
+        let (dir, mut files) = {
+            let dir = PathBuf::from("assets");
+            let files = discover_workspace_files(&dir).unwrap_or_default();
+            (dir, files)
+        };
 
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             files.push(WorkspaceFileEntry {

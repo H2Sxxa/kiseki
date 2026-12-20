@@ -216,6 +216,7 @@ impl StudioConfig {
     }
 
     /// Records `path` as both `last_workspace` and the top entry of `recent_workspaces` (max 8).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn record_recent_workspace(&mut self, path: &str) {
         let normalized = path.replace('\\', "/");
         self.workspace
