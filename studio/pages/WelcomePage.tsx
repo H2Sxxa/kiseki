@@ -99,26 +99,14 @@ export function WelcomePage() {
           }}
         >
           {/* Large Centered Brand Logo */}
-          <View style={{ alignItems: "center", gap: 8 }}>
-            <Image
-              src={kisekiLogo}
-              accessibilityLabel="Kiseki Studio"
-              style={{
-                width: 280,
-                height: 141,
-              }}
-            />
-
-            <Text
-              class="text-m3-on-surface-variant"
-              style={{
-                ...M3.typography("titleSmall"),
-                letterSpacing: 1.4,
-              }}
-            >
-              STUDIO
-            </Text>
-          </View>
+          <Image
+            src={kisekiLogo}
+            accessibilityLabel="Kiseki Studio"
+            style={{
+              width: 280,
+              height: 141,
+            }}
+          />
 
           {/* Single Primary Action + Quiet Secondary Links */}
           <View style={{ alignItems: "center", gap: 10 }}>
