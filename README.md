@@ -1,8 +1,14 @@
-# Kiseki
+<p align="center">
+  <img src="docs/art/kiseki.png" alt="Kiseki" width="420" />
+</p>
 
-**English** | [简体中文](README.zh-CN.md)
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-**A pure-Rust, deterministic, analytical 3D danmaku & spatial-field simulation kernel.**
+<p align="center">
+  <strong>A pure-Rust, deterministic, analytical 3D danmaku &amp; spatial-field simulation kernel.</strong>
+</p>
 
 Kiseki replaces traditional per-tick kinematic integration (`pos += vel * dt`) with immutable, closed-form piecewise trajectories evaluated directly at any continuous `f64` timestamp $t$. Built for massive-scale 3D bullet-hell patterns, laser beams, and spatial fields, the kernel stays strictly decoupled from game engines, host runtimes, and graphics APIs.
 

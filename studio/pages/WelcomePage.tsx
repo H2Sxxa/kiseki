@@ -1,4 +1,4 @@
-import { colorScheme, platform, Scroll, Text, View } from "nsh";
+import { colorScheme, Image, platform, Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import {
   Button,
@@ -7,19 +7,18 @@ import {
   List,
   ListItem,
   M3,
-  Shape,
   ThemeToggleButton,
   Tooltip,
 } from "nsh-m3";
 import {
   CLOSE,
-  EXPLORE,
   FOLDER,
   FOLDER_OPEN,
   MENU_BOOK,
   PLAY_ARROW,
   SETTINGS,
 } from "nsh-m3/icons/outlined";
+import kisekiLogo from "../assets/kiseki.png";
 import {
   navigateTo,
   openDemoWorkspace,
@@ -99,22 +98,25 @@ export function WelcomePage() {
             gap: 24,
           }}
         >
-          {/* Large Centered Brand Emblem */}
-          <View style={{ alignItems: "center", gap: 16 }}>
-            <Shape
-              shape="softBurst"
-              size={96}
-              containerColor="surfaceContainerHigh"
-              contentColor="primary"
-            >
-              <Icon source={EXPLORE} size={44} />
-            </Shape>
+          {/* Large Centered Brand Logo */}
+          <View style={{ alignItems: "center", gap: 8 }}>
+            <Image
+              src={kisekiLogo}
+              accessibilityLabel="Kiseki Studio"
+              style={{
+                width: 280,
+                height: 141,
+              }}
+            />
 
             <Text
-              class="text-m3-on-surface"
-              style={{ ...M3.typography("headlineMedium"), fontWeight: "600" }}
+              class="text-m3-on-surface-variant"
+              style={{
+                ...M3.typography("titleSmall"),
+                letterSpacing: 1.4,
+              }}
             >
-              Kiseki Studio
+              STUDIO
             </Text>
           </View>
 
