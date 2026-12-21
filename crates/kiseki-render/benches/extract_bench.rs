@@ -24,6 +24,8 @@ fn build_10k_danmaku_world() -> SimulationWorld {
         base_params: [0.0, 0.0, 0.5, 1.0],
         shape_extent: [0.0; 4],
         color_cycle: None,
+        envelope: None,
+        envelope_lifetime: f64::INFINITY,
     };
 
     for i in 0..10_000usize {

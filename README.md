@@ -11,7 +11,7 @@ Kiseki replaces traditional per-tick kinematic integration (`pos += vel * dt`) w
 ## Core Design Principles
 
 - **Zero Per-Tick Integration (Time-Reversible)**: Every projectile, beam, and anchor follows immutable closed-form segments (`static`, `linear`, `accel`, `arc`, short-horizon baked `spline`). Scrub forward or backward to any continuous timestamp `t` with identical bit-for-bit results.
-- **1M-Scale Archetype SoA Kernel**: Unanchored single-segment units live exclusively in 4096-lane archetype columnar chunks with deduplicated `AppearanceId` tables and `rayon` parallel evaluation — zero duplicate `SegmentPool` allocation.
+- **1M-Scale Archetype SoA Kernel**: Unanchored single-segment units live exclusively in 32,768-lane archetype columnar chunks with chunk-level time culling, deduplicated `AppearanceId` tables, and `rayon` parallel evaluation — zero duplicate `SegmentPool` allocation.
 - **Lipschitz-Bounded Continuous 3D SDF Collision**: Conservative Advancement sweeps against voxel grids and analytical 3D solids (`box`, `sphere`, `capsule`, `plane`) with statically verified Lipschitz bounds (`L`) and localized `RegionVersion` cache invalidation.
 - **Declarative `.dmk` DSL & Versioned `.kir` Bytecode**: Author spell cards with symbolic `import asset` / `import anchor` contracts, per-shot attachment modes (`follow` / `spawn` / `world`), compile-time pattern folding (`ring`, `fan`, `spiral`, `point`), and deterministic triggers (`on wall_hit: reflect`, `on time(t): homing`).
 - **Two-Tier Render-Agnostic Extraction**: World-space `f64` simulation converts to camera-relative `f32` only at the render boundary — yielding either Tier-1 `repr(Rust)` `SemanticRenderFrame` or Tier-2 `#[repr(C)] + bytemuck::Pod` `ExportBatch` for zero-copy GPU upload.
@@ -25,9 +25,10 @@ Measured in `--release` on 1,000,000 live units (`crates/kiseki-core` + `crates/
 
 | Pipeline Stage (1M Units) | Latency | Throughput |
 | :--- | ---: | ---: |
-| Parallel columnar position evaluation | **786.8 µs** | 1.27 Gelem/s |
-| Full extraction + frustum cull + sqrt-free LOD + post-cull appearance (chunked zero-copy) | **8.02 ms** | 124.8 Melem/s |
-| Full extraction + parallel 64 MB flat scatter (reused scratch) | **14.78 ms** | 67.7 Melem/s |
+| Parallel columnar position evaluation (100% live) | **584.1 µs** | 1.71 Gelem/s |
+| Multi-phase 1M columnar eval (10% live, chunk time-culled) | **72.0 µs** | 1.39 Gelem/s (live) |
+| Full extraction + frustum cull + sqrt-free LOD + post-cull appearance (chunked zero-copy) | **8.50 ms** | 117.7 Melem/s |
+| Full extraction + parallel 64 MB flat scatter (reused scratch) | **16.71 ms** | 59.9 Melem/s |
 
 ---
 
@@ -57,16 +58,17 @@ Data flows unidirectionally from declarative `.dmk` source to any host renderer:
 ```dmk
 import asset {
     beam_rainbow,
-    star_5,
+    star_5
 }
 
-// Attached volumetric laser beam that follows the moving caster
+// Attached volumetric laser beam with non-colliding telegraph line & smooth expand/collapse
 shot spark_beam {
     attach: follow
-    trajectory: static(0.0, 0.0, 0.0)
-    sdf: capsule(0.0, 0.0, 0.6; 0.0, 0.0, 14.0; 0.65)
-    lifetime: 3.5
-    color: 1.0, 1.0, 1.0, 1.0
+    trajectory: static()
+    sdf: capsule((0.0, 0.0, 0.6), (0.0, 0.0, 14.0), radius: 0.65)
+    lifetime: 4.0
+    envelope: (telegraph: 0.85, expand: 0.16, collapse: 0.25)
+    color: rgb(255, 255, 255)
     emissive: 2.6
     asset: beam_rainbow
 }
@@ -74,32 +76,28 @@ shot spark_beam {
 // Detached star projectiles that bounce off SDF walls
 shot spark_star {
     attach: spawn
-    trajectory: linear(0.0, 0.0, 0.5; 0.0, 0.0, 12.0)
+    trajectory: linear(origin: (0.0, 0.0, 0.5), vel: (0.0, 0.0, 12.0))
     sdf: sphere(0.24)
     lifetime: 4.5
-    color: 1.0, 0.92, 0.35, 1.0
+    color: rgb(255, 235, 90)
     emissive: 2.0
     asset: star_5
     on wall_hit: reflect(restitution: 0.9, max_bounces: 2)
 }
 
 emitter star_spray {
-    repeat 16 fan(spread: 42.0, radius: 0.4) {
-        emit(spark_star)
-    }
+    repeat 16 fan(spread: 42.0, radius: 0.4, phase: -21.0): spark_star
 }
 
 emitter core_beam {
-    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
-        emit(spark_beam)
-    }
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0): spark_beam
 }
 
 spell master_spark_demo {
     duration: 8.0
     phase ignition {
         emit core_beam(at: 0.5)
-        emit star_spray(at: 0.5, repeat: 8, every: 0.35, phase_step: 6.0)
+        emit star_spray(at: 1.4, repeat: 8, every: 0.35, phase_step: 6.0)
     }
 }
 ```

@@ -11,7 +11,7 @@ Kiseki 摒弃传统的逐帧运动学积分（`pos += vel * dt`），改用不�
 ## 核心设计原则
 
 - **零逐帧积分与时间可逆**：每颗弹幕、激光与锚点均由不可变的闭式轨迹段定义（`static`、`linear`、`accel`、`arc`、短视界烘焙 `spline`）。无论正向播放还是任意倒带拖拽时间轴，同一时间戳 `t` 始终给出逐位一致的结果。
-- **百万级原型 SoA 列存内核**：无锚点单段弹幕直接存放在 4096-lane 按轨迹原型分桶的列存块中，配合 `AppearanceId` 去重表与 `rayon` 并行求值，零 `SegmentPool` 重复拷贝。
+- **百万级原型 SoA 列存内核**：无锚点单段弹幕直接存放在 32,768-lane 按轨迹原型分桶的列存块中，配合 Chunk 级时间粗剔除、`AppearanceId` 去重表与 `rayon` 并行求值，零 `SegmentPool` 重复拷贝。
 - **Lipschitz 有界连续 3D SDF 碰撞**：基于 Conservative Advancement 对体素网格与解析 3D 刚体（`box`、`sphere`、`capsule`、`plane`）执行连续扫掠，静态验证 Lipschitz 上界 `L`，并按 `RegionVersion` 局部失效缓存。
 - **声明式 `.dmk` DSL 与版本化 `.kir` 字节码**：支持符号化契约 `import asset` / `import anchor`、单 `shot` 粒度挂载策略（`follow` / `spawn` / `world`）、编译期分布折叠（`ring`、`fan`、`spiral`、`point`）以及确定性触发器（`on wall_hit: reflect`、`on time(t): homing`）。
 - **双层渲染无关提取管道**：内核全程采用世界空间 `f64` 精度，仅在渲染边界转换为相机相对 `f32`——提供 Tier-1 `repr(Rust)` 语义帧 `SemanticRenderFrame` 与 Tier-2 `#[repr(C)] + bytemuck::Pod` 零拷贝导出批 `ExportBatch`。
@@ -25,9 +25,10 @@ Kiseki 摒弃传统的逐帧运动学积分（`pos += vel * dt`），改用不�
 
 | 流水线阶段（1M 单位） | 耗时 | 吞吐量 |
 | :--- | ---: | ---: |
-| 并行列存纯位置求值 | **786.8 µs** | 1.27 Gelem/s |
-| 完整提取 + 视锥剔除 + 无开方 LOD + 剔除后外观求值（分块零拷贝） | **8.02 ms** | 124.8 Melem/s |
-| 完整提取 + 并行 64 MB 扁平回填（复用 scratch） | **14.78 ms** | 67.7 Melem/s |
+| 并行列存纯位置求值（100% 同时存活） | **584.1 µs** | 1.71 Gelem/s |
+| 多阶段 1M 列存求值（10% 活跃，Chunk 时间粗剔除） | **72.0 µs** | 1.39 Gelem/s（活跃） |
+| 完整提取 + 视锥剔除 + 无开方 LOD + 剔除后外观求值（分块零拷贝） | **8.50 ms** | 117.7 Melem/s |
+| 完整提取 + 并行 64 MB 扁平回填（复用 scratch） | **16.71 ms** | 59.9 Melem/s |
 
 ---
 
@@ -57,16 +58,17 @@ Kiseki 摒弃传统的逐帧运动学积分（`pos += vel * dt`），改用不�
 ```dmk
 import asset {
     beam_rainbow,
-    star_5,
+    star_5
 }
 
-// 持续跟随发射者移动的体积激光束
+// 持续跟随发射者移动的体积激光束（带无碰撞预警细线与平滑展开/收束）
 shot spark_beam {
     attach: follow
-    trajectory: static(0.0, 0.0, 0.0)
-    sdf: capsule(0.0, 0.0, 0.6; 0.0, 0.0, 14.0; 0.65)
-    lifetime: 3.5
-    color: 1.0, 1.0, 1.0, 1.0
+    trajectory: static()
+    sdf: capsule((0.0, 0.0, 0.6), (0.0, 0.0, 14.0), radius: 0.65)
+    lifetime: 4.0
+    envelope: (telegraph: 0.85, expand: 0.16, collapse: 0.25)
+    color: rgb(255, 255, 255)
     emissive: 2.6
     asset: beam_rainbow
 }
@@ -74,32 +76,28 @@ shot spark_beam {
 // 出生后脱手飞行，并在撞击 SDF 墙体时弹射的星形弹幕
 shot spark_star {
     attach: spawn
-    trajectory: linear(0.0, 0.0, 0.5; 0.0, 0.0, 12.0)
+    trajectory: linear(origin: (0.0, 0.0, 0.5), vel: (0.0, 0.0, 12.0))
     sdf: sphere(0.24)
     lifetime: 4.5
-    color: 1.0, 0.92, 0.35, 1.0
+    color: rgb(255, 235, 90)
     emissive: 2.0
     asset: star_5
     on wall_hit: reflect(restitution: 0.9, max_bounces: 2)
 }
 
 emitter star_spray {
-    repeat 16 fan(spread: 42.0, radius: 0.4) {
-        emit(spark_star)
-    }
+    repeat 16 fan(spread: 42.0, radius: 0.4, phase: -21.0): spark_star
 }
 
 emitter core_beam {
-    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
-        emit(spark_beam)
-    }
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0): spark_beam
 }
 
 spell master_spark_demo {
     duration: 8.0
     phase ignition {
         emit core_beam(at: 0.5)
-        emit star_spray(at: 0.5, repeat: 8, every: 0.35, phase_step: 6.0)
+        emit star_spray(at: 1.4, repeat: 8, every: 0.35, phase_step: 6.0)
     }
 }
 ```
