@@ -246,6 +246,135 @@ pub struct CurveTemplate {
     pub triggers: Vec<TriggerRule>,
     /// Optional closed-form periodic multi-color / flash palette evaluated in `O(1)` time.
     pub color_cycle: Option<ColorCycle>,
+    /// Optional closed-form lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
+    pub envelope: Option<LifecycleEnvelope>,
+}
+
+/// Closed-form 4-stage lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
+///
+/// Evaluated in `O(1)` time from local elapsed time `tau = t - t_birth` and `lifetime`:
+/// - `[0, telegraph)`: non-colliding thin warning/telegraph phase.
+/// - `[telegraph, telegraph + expand)`: smooth expansion (collision activates at 50% width).
+/// - `[telegraph + expand, lifetime - collapse)`: full-width active hold phase.
+/// - `[lifetime - collapse, lifetime]`: smooth collapse & fade (collision disables below 50% width).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LifecycleEnvelope {
+    /// Non-colliding warning/telegraph duration in seconds (`>= 0.0`).
+    pub telegraph: f32,
+    /// Smooth expansion duration in seconds (`>= 0.0`).
+    pub expand: f32,
+    /// Smooth collapse/fade-out duration in seconds (`>= 0.0`).
+    pub collapse: f32,
+}
+
+impl LifecycleEnvelope {
+    /// Identity envelope (instant full width and immediate collision).
+    pub const NONE: Self = Self {
+        telegraph: 0.0,
+        expand: 0.0,
+        collapse: 0.0,
+    };
+
+    /// Returns `true` when all envelope durations are zero (no gating or ramp).
+    #[inline]
+    pub fn is_none(&self) -> bool {
+        self.telegraph <= 0.0 && self.expand <= 0.0 && self.collapse <= 0.0
+    }
+
+    /// Returns the `[active_start, active_end]` global simulation time window during which
+    /// this unit's SDF hitbox is collidable.
+    #[inline]
+    pub fn collidable_window(&self, t_start: f64, lifetime: f64) -> (f64, f64) {
+        if self.is_none() {
+            let end = if lifetime.is_finite() {
+                t_start + lifetime.max(0.0)
+            } else {
+                f64::INFINITY
+            };
+            return (t_start, end);
+        }
+        let t_tele = f64::from(self.telegraph.max(0.0));
+        let t_exp = f64::from(self.expand.max(0.0));
+        let t_col = f64::from(self.collapse.max(0.0));
+        let active_start = t_start + t_tele + 0.5 * t_exp;
+        let active_end = if lifetime.is_finite() {
+            t_start + (lifetime - 0.5 * t_col).max(0.0)
+        } else {
+            f64::INFINITY
+        };
+        (active_start, active_end)
+    }
+
+    /// Evaluates `[width_scale, reach, telegraph_mix, fade]` in `O(1)` time for GPU shaders.
+    #[inline]
+    pub fn eval(&self, tau: f64, lifetime: f64) -> [f32; 4] {
+        if self.is_none() {
+            return [1.0, 1.0, 0.0, 1.0];
+        }
+        let tau = tau.max(0.0);
+        let t_tele = f64::from(self.telegraph.max(0.0));
+        let t_exp = f64::from(self.expand.max(0.0));
+        let t_col = f64::from(self.collapse.max(0.0));
+
+        let reach = if t_tele > 0.0 {
+            smoothstep_f64(0.0, t_tele.min(0.10).max(0.02), tau)
+        } else if t_exp > 0.0 {
+            smoothstep_f64(0.0, (t_exp * 0.85).max(0.04), tau)
+        } else {
+            1.0
+        };
+
+        let telegraph_mix = if t_tele > 0.0 {
+            if tau < t_tele {
+                1.0
+            } else if t_exp > 0.0 {
+                1.0 - smoothstep_f64(t_tele, t_tele + (t_exp * 0.65).max(0.01), tau)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+
+        let expand_w = if tau < t_tele {
+            0.0
+        } else if t_exp > 0.0 {
+            smoothstep_f64(t_tele, t_tele + t_exp, tau)
+        } else {
+            1.0
+        };
+
+        let collapse_w = if t_col > 0.0 && lifetime.is_finite() {
+            smoothstep_f64(0.0, t_col, (lifetime - tau).max(0.0))
+        } else {
+            1.0
+        };
+
+        let fade_in = if t_tele > 0.0 {
+            smoothstep_f64(0.0, t_tele.min(0.06).max(0.01), tau)
+        } else if t_exp > 0.0 {
+            smoothstep_f64(0.0, (t_exp * 0.5).max(0.02), tau)
+        } else {
+            1.0
+        };
+
+        [
+            (expand_w * collapse_w) as f32,
+            reach as f32,
+            telegraph_mix as f32,
+            (fade_in * collapse_w) as f32,
+        ]
+    }
+}
+
+#[inline]
+fn smoothstep_f64(edge0: f64, edge1: f64, x: f64) -> f64 {
+    let span = edge1 - edge0;
+    if span <= 1e-9 {
+        return if x >= edge1 { 1.0 } else { 0.0 };
+    }
+    let t = ((x - edge0) / span).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Lightweight per-instance spawn referencing a shared [`CurveTemplate`].

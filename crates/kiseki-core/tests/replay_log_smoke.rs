@@ -26,6 +26,7 @@ fn sample_kir_bytes() -> Vec<u8> {
             anchor_symbol: None,
             triggers: Vec::new(),
             color_cycle: None,
+            envelope: None,
         }],
         vec![
             SpawnInstance {
@@ -195,6 +196,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                     max_bounces: 2,
                 }],
                 color_cycle: None,
+            envelope: None,
             },
             CurveTemplate {
                 trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(0.0, 0.0, 4.0))
@@ -214,6 +216,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                     speed: 10.0,
                 }],
                 color_cycle: None,
+            envelope: None,
             },
         ],
         vec![

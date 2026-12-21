@@ -34,17 +34,19 @@ pub enum BulletMeshKind {
     Butterfly = 5,
     Heart = 6,
     Crescent = 7,
+    Torus = 8,
 }
 
 impl BulletMeshKind {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
 
-    /// Maps an `atlas_id` to its procedural 3D mesh (returns `None` for capsules/rings).
+    /// Maps an `atlas_id` to its procedural 3D mesh (returns `None` for volumetric beams).
     pub const fn from_atlas(atlas_id: u32) -> Option<Self> {
         match atlas_id {
             0 | 1 => Some(Self::Sphere),
             2 => Some(Self::Star5),
             3 | 5 => Some(Self::Diamond),
+            4 => Some(Self::Torus),
             9 => Some(Self::Rice),
             10 => Some(Self::Amulet),
             11 => Some(Self::Butterfly),
@@ -64,6 +66,7 @@ impl BulletMeshKind {
             Self::Butterfly,
             Self::Heart,
             Self::Crescent,
+            Self::Torus,
         ]
     }
 }
@@ -85,7 +88,7 @@ pub fn build_mesh_library() -> MeshLibraryData {
     }; BulletMeshKind::COUNT];
 
     ranges[BulletMeshKind::Sphere as usize] = record_mesh(&mut indices, |idx| {
-        push_uv_sphere(&mut vertices, idx, 14, 10);
+        push_uv_sphere(&mut vertices, idx, 24, 16);
     });
     ranges[BulletMeshKind::Star5 as usize] = record_mesh(&mut indices, |idx| {
         push_star5_3d(&mut vertices, idx);
@@ -107,6 +110,9 @@ pub fn build_mesh_library() -> MeshLibraryData {
     });
     ranges[BulletMeshKind::Crescent as usize] = record_mesh(&mut indices, |idx| {
         push_crescent_3d(&mut vertices, idx);
+    });
+    ranges[BulletMeshKind::Torus as usize] = record_mesh(&mut indices, |idx| {
+        push_torus_3d(&mut vertices, idx, 32, 12, 1.0, 0.055);
     });
 
     MeshLibraryData {
@@ -324,5 +330,39 @@ fn push_crescent_3d(verts: &mut Vec<MeshVertex>, indices: &mut Vec<u32>) {
         // Bottom beveled blade
         push_flat_quad(verts, indices, o1, o0, under0, under1);
         push_flat_quad(verts, indices, under1, under0, i0, i1);
+    }
+}
+
+/// Smooth 3D torus ring lying in the XY plane (normal along `+Z`) for `energy_ring` (`atlas 4`).
+fn push_torus_3d(
+    verts: &mut Vec<MeshVertex>,
+    indices: &mut Vec<u32>,
+    major_segs: u32,
+    minor_segs: u32,
+    major_r: f32,
+    minor_r: f32,
+) {
+    let base = verts.len() as u32;
+    let stride = minor_segs + 1;
+    for i in 0..=major_segs {
+        let u = std::f32::consts::TAU * (i as f32) / (major_segs as f32);
+        let (su, cu) = u.sin_cos();
+        for j in 0..=minor_segs {
+            let v = std::f32::consts::TAU * (j as f32) / (minor_segs as f32);
+            let (sv, cv) = v.sin_cos();
+            let radial = major_r + minor_r * cv;
+            let pos = [radial * cu, radial * su, minor_r * sv];
+            let normal = [cv * cu, cv * su, sv];
+            verts.push(MeshVertex { pos, normal });
+        }
+    }
+    for i in 0..major_segs {
+        for j in 0..minor_segs {
+            let i0 = base + i * stride + j;
+            let i1 = i0 + 1;
+            let i2 = i0 + stride;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
     }
 }

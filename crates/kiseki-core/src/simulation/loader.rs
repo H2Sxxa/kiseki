@@ -131,6 +131,11 @@ impl SimulationWorld {
             if let Some(cycle) = tpl.color_cycle {
                 base_appearance = base_appearance.with_color_cycle(cycle);
             }
+            if let Some(env) = tpl.envelope
+                && !env.is_none()
+            {
+                base_appearance = base_appearance.with_envelope(env, tpl.lifetime);
+            }
             let capsule = extract_capsule_geometry(tpl.sdf.node());
             let pre_interned_appearance = if capsule.is_none() {
                 Some(self.appearances.intern(base_appearance))

@@ -1,0 +1,174 @@
+// Laser & Beam Diagnostic Showcase (v1 .dmk)
+// Covers all built-in beam/laser styles:
+//   1. Warning sightline (`orb_glow` + thin capsule + strobe color_cycle)
+//   2. Traditional STG loose lasers (`beam_laser`, horizontal + 3D tilted + pitched fan)
+//   3. Monochrome solid cannon beams (`beam_solid`, horizontal + vertical pillars)
+//   4. Volumetric rainbow cannon (`beam_rainbow`, full-spectrum + warm gold tint)
+//   5. 3D oriented shockwave hoops (`energy_ring` + capsule normal)
+//   6. Orbiting helical loose lasers (`arc` + `beam_laser`)
+
+import asset {
+    orb_glow,
+    beam_laser,
+    beam_solid,
+    beam_rainbow,
+    energy_ring
+}
+
+let BEAM_LEN = 14.0
+
+// 1. Standalone warning sightline (generic capsule beam with high-freq strobe + smooth reach)
+shot sightline_warn {
+    trajectory: static((0.0, 1.4, 0.0))
+    sdf: capsule((0.0, 0.0, 0.0), (BEAM_LEN, 0.0, 0.0), radius: 0.06)
+    lifetime: 1.2
+    envelope: (expand: 0.08, collapse: 0.12)
+    color: rgb(255, 80, 90)
+    color_cycle: [hex("#FF3B4D"), hex("#FFF066")], freq: 10.0, mode: step
+    emissive: 1.8
+    asset: orb_glow
+}
+
+// 2. Traditional STG loose laser (smooth expand & collapse, zero hard pop-in)
+shot loose_laser_cyan {
+    trajectory: linear(11.0)
+    sdf: capsule((-1.1, 0.0, 0.0), (1.1, 0.0, 0.0), radius: 0.13)
+    lifetime: 3.2
+    envelope: (expand: 0.10, collapse: 0.16)
+    color: rgb(56, 224, 255)
+    emissive: 2.0
+    asset: beam_laser
+}
+
+shot loose_laser_magenta : loose_laser_cyan {
+    trajectory: linear(9.5)
+    color: rgb(255, 72, 196)
+}
+
+shot loose_laser_gold : loose_laser_cyan {
+    trajectory: linear(10.5)
+    color: rgb(255, 214, 64)
+}
+
+// 3. Monochrome solid volumetric cannon beam (single-shot Touhou telegraph -> expand -> collapse!)
+shot solid_cannon_blue {
+    trajectory: static((0.0, 1.4, 0.0))
+    sdf: capsule((0.0, 0.0, 0.0), (BEAM_LEN, 0.0, 0.0), radius: 0.48)
+    lifetime: 3.6
+    envelope: (telegraph: 0.9, expand: 0.16, collapse: 0.24)
+    color: rgb(64, 156, 255)
+    emissive: 2.2
+    asset: beam_solid
+}
+
+shot solid_pillar_violet {
+    trajectory: static((0.0, 0.0, 0.0))
+    sdf: capsule((0.0, -0.5, 0.0), (0.0, 7.5, 0.0), radius: 0.24)
+    lifetime: 3.8
+    envelope: (telegraph: 0.85, expand: 0.14, collapse: 0.22)
+    color: rgb(186, 92, 255)
+    emissive: 2.0
+    asset: beam_solid
+}
+
+// 4. Master Spark volumetric rainbow beam (single-shot telegraph -> smooth blast -> collapse)
+shot rainbow_spark {
+    trajectory: static((0.0, 1.4, 0.0))
+    sdf: capsule((0.0, 0.0, 0.0), (16.0, 0.0, 0.0), radius: 0.82)
+    lifetime: 4.2
+    envelope: (telegraph: 0.95, expand: 0.18, collapse: 0.28)
+    color: rgb(255, 255, 255)
+    emissive: 2.4
+    asset: beam_rainbow
+}
+
+shot rainbow_spark_warm : rainbow_spark {
+    sdf: capsule((0.0, 0.0, 0.0), (13.0, 0.0, 0.0), radius: 0.42)
+    lifetime: 3.6
+    envelope: (telegraph: 0.85, expand: 0.16, collapse: 0.25)
+    color: rgb(255, 190, 120)
+}
+
+// 5. 3D oriented energy ring traveling along the cannon axis
+shot beam_hoop {
+    trajectory: linear(7.5)
+    sdf: capsule((0.0, 0.0, 0.0), (0.01, 0.0, 0.0), radius: 1.35)
+    lifetime: 2.0
+    color: rgb(110, 235, 255)
+    emissive: 2.2
+    asset: energy_ring
+}
+
+// 6. Orbiting helical loose laser
+shot helical_laser {
+    trajectory: arc(center: (0.0, 0.8, 0.0), radius: 3.4, angle: 0.0, omega: 115.0, vy: 0.45)
+    sdf: capsule((-0.75, 0.0, 0.0), (0.75, 0.0, 0.0), radius: 0.11)
+    lifetime: 3.6
+    color: rgb(88, 255, 176)
+    emissive: 1.9
+    asset: beam_laser
+}
+
+// ── Emitters ────────────────────────────────────────────────────────────────
+
+emitter warn_cross {
+    repeat 4 ring(radius: 0.4, phase: 0.0): sightline_warn
+}
+
+emitter solid_cross {
+    repeat 4 ring(radius: 0.4, phase: 0.0): solid_cannon_blue
+}
+
+emitter pillar_ring {
+    repeat 6 ring(radius: 4.5, phase: 30.0): solid_pillar_violet
+}
+
+emitter loose_ring_flat {
+    repeat 16 ring(radius: 1.0, phase: 0.0): alt(loose_laser_cyan, loose_laser_magenta)
+}
+
+emitter loose_ring_tilted {
+    repeat 14 ring(radius: 1.2, phase: 12.0, tilt: 28.0): loose_laser_gold
+    repeat 14 ring(radius: 1.2, phase: 25.0, tilt: -28.0): loose_laser_cyan
+}
+
+emitter loose_fan_3d {
+    repeat 7 fan(spread: 72.0, radius: 0.8, phase: -36.0, pitch: 22.0): loose_laser_magenta
+    repeat 7 fan(spread: 72.0, radius: 0.8, phase: -36.0, pitch: -18.0): loose_laser_cyan
+}
+
+emitter main_spark_burst {
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0, yaw: 0.0): rainbow_spark
+    repeat 2 fan(spread: 36.0, radius: 0.3, phase: -18.0): rainbow_spark_warm
+}
+
+emitter spark_hoops {
+    repeat 1 point(x: 0.5, y: 1.4, z: 0.0, yaw: 0.0): beam_hoop
+}
+
+emitter helical_stream {
+    repeat 12 spiral(turns: 1.0, radius_start: 0.0, radius_end: 0.0, dt: 0.08, phase: 0.0): helical_laser
+}
+
+// ── Spell Timeline ──────────────────────────────────────────────────────────
+
+spell laser_showcase {
+    duration: 12.0
+
+    phase warning_and_cannons {
+        emit solid_cross(at: 0.0, repeat: 1)
+        emit pillar_ring(at: 0.2, repeat: 1)
+    }
+
+    phase loose_lasers_3d {
+        emit loose_ring_flat(at: 2.0, repeat: 4, every: 0.75, phase_step: 11.25)
+        emit loose_ring_tilted(at: 3.2, repeat: 3, every: 1.0, phase_step: 18.0)
+        emit loose_fan_3d(at: 4.5, repeat: 3, every: 0.9, phase_step: 45.0)
+    }
+
+    phase rainbow_spark_and_helix {
+        emit main_spark_burst(at: 6.2, repeat: 1)
+        emit spark_hoops(at: 6.3, repeat: 8, every: 0.25)
+        emit helical_stream(at: 7.0, repeat: 2, every: 1.6, phase_step: 90.0)
+    }
+}

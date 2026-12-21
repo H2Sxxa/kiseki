@@ -1,8 +1,8 @@
 //! Parser for `.dmk` `shot` declarations, `color_cycle`, tag filters, and triggers.
 
 use kiseki_ir::{
-    AppearancePatch, AttachMode, ColorCycle, ColorCycleMode, LifecycleAction, ProximityKind,
-    TagFilter, TriggerPatch, TriggerRule,
+    AppearancePatch, AttachMode, ColorCycle, ColorCycleMode, LifecycleAction, LifecycleEnvelope,
+    ProximityKind, TagFilter, TriggerPatch, TriggerRule,
 };
 
 use crate::ast::{SdfExpr, ShotDecl, TrajectoryExpr};
@@ -47,6 +47,7 @@ pub(crate) fn parse_shot_block(
     let mut anchor_symbol: Option<String> = inherited.and_then(|b| b.anchor_symbol.clone());
     let mut triggers: Vec<TriggerRule> = inherited.map_or_else(Vec::new, |b| b.triggers.clone());
     let mut color_cycle: Option<ColorCycle> = inherited.and_then(|b| b.color_cycle);
+    let mut envelope: Option<LifecycleEnvelope> = inherited.and_then(|b| b.envelope);
     let mut bursts: Vec<(f64, String)> = inherited.map_or_else(Vec::new, |b| b.bursts.clone());
 
     let mut idx = start_idx + 1;
@@ -82,6 +83,7 @@ pub(crate) fn parse_shot_block(
             "lifetime" => lifetime = parse_f64(value, line_no, consts)?,
             "color" => color_rgba = parse_color(value, line_no, consts)?,
             "color_cycle" => color_cycle = Some(parse_color_cycle(value, line_no, consts)?),
+            "envelope" => envelope = Some(parse_envelope(value, line_no, consts)?),
             "emissive" => emissive = parse_f32(value, line_no, consts)?,
             "aim" => triggers.push(parse_aim_field(value, line_no, consts)?),
             "asset" => asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
@@ -167,6 +169,7 @@ pub(crate) fn parse_shot_block(
             anchor_symbol,
             triggers,
             color_cycle,
+            envelope,
             bursts,
         },
         idx,
@@ -357,6 +360,54 @@ fn parse_color_cycle(
         freq_hz,
         mode,
     })
+}
+
+fn parse_envelope(
+    value: &str,
+    line_no: usize,
+    consts: &ConstEnv,
+) -> Result<LifecycleEnvelope, DslError> {
+    let trimmed = value.trim();
+    let inner = trimmed
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .ok_or_else(|| DslError::Parse {
+            line: line_no,
+            message: "envelope expects '(telegraph: <s?>, expand: <s?>, collapse: <s?>)'"
+                .to_owned(),
+        })?;
+    let mut env = LifecycleEnvelope::NONE;
+    for raw in split_top_level(inner, ',') {
+        let part = raw.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (k, v) = part.split_once(':').ok_or_else(|| DslError::Parse {
+            line: line_no,
+            message: format!("expected 'key: value' inside envelope(...), found '{part}'"),
+        })?;
+        let secs = parse_f64(v.trim(), line_no, consts)?;
+        if !secs.is_finite() || secs < 0.0 {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("envelope '{}' duration must be finite and >= 0", k.trim()),
+            });
+        }
+        match k.trim() {
+            "telegraph" => env.telegraph = secs as f32,
+            "expand" => env.expand = secs as f32,
+            "collapse" => env.collapse = secs as f32,
+            other => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!(
+                        "unknown envelope argument '{other}' (expected 'telegraph', 'expand', or 'collapse')"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(env)
 }
 
 fn parse_tag_filter(expr: &str, line_no: usize) -> Result<TagFilter, DslError> {

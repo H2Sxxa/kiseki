@@ -44,6 +44,7 @@ shot base_orb {
     lifetime: 5.5
     color: rgb(64, 217, 255)
     color_cycle: [rgb(51, 224, 255), hex("#FA52D1")], freq: 1.5, mode: smooth
+    // envelope: (telegraph: 0.8, expand: 0.15, collapse: 0.22) // non-colliding telegraph + smooth expand/collapse
     emissive: 2.0
     asset: orb_glow
     attach: spawn               // spawn | follow | world (optional)

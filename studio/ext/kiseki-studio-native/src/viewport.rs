@@ -660,7 +660,11 @@ impl KisekiViewportRenderer {
         // Preserve input order within each mesh kind, then sprites, beams and rings.
         for (index, inst) in src.iter().enumerate() {
             let bucket = if is_oriented_ring(inst) {
-                BulletMeshKind::COUNT + 2
+                if use_mesh3d {
+                    BulletMeshKind::Torus as usize
+                } else {
+                    BulletMeshKind::COUNT + 2
+                }
             } else if is_volumetric_beam(inst) {
                 BulletMeshKind::COUNT + 1
             } else if use_mesh3d {

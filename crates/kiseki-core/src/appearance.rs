@@ -3,7 +3,7 @@
 //! `kiseki-core` owns material semantics without referencing any graphics API,
 //! GPU resource handle, or host engine type.
 
-use kiseki_ir::{ColorCycle, ColorCycleMode};
+use kiseki_ir::{ColorCycle, ColorCycleMode, LifecycleEnvelope};
 
 use crate::math::SimTime;
 use crate::storage::SegmentRecord;
@@ -54,6 +54,10 @@ pub struct AppearanceProgram {
     pub shape_extent: [f32; 4],
     /// Optional closed-form periodic multi-color / flash palette evaluated in `O(1)` time.
     pub color_cycle: Option<ColorCycle>,
+    /// Optional closed-form lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
+    pub envelope: Option<LifecycleEnvelope>,
+    /// Segment lifetime in seconds used to evaluate the `collapse` tail of `envelope`.
+    pub envelope_lifetime: f64,
 }
 
 impl AppearanceProgram {
@@ -70,6 +74,8 @@ impl AppearanceProgram {
             base_params: [0.0, 0.0, 0.0, 0.0],
             shape_extent: [0.0, 0.0, 0.0, 0.0],
             color_cycle: None,
+            envelope: None,
+            envelope_lifetime: f64::INFINITY,
         }
     }
 
@@ -82,6 +88,13 @@ impl AppearanceProgram {
     /// Attaches a closed-form periodic multi-color / warning-flash palette.
     pub const fn with_color_cycle(mut self, cycle: ColorCycle) -> Self {
         self.color_cycle = Some(cycle);
+        self
+    }
+
+    /// Attaches a closed-form lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
+    pub const fn with_envelope(mut self, envelope: LifecycleEnvelope, lifetime: f64) -> Self {
+        self.envelope = Some(envelope);
+        self.envelope_lifetime = lifetime;
         self
     }
 }
@@ -131,7 +144,7 @@ pub fn eval_appearance_program(
     let bounces = bounce_count as f32;
     let emissive = (prog.base_emissive + prog.emissive_per_bounce * bounces).max(0.0);
 
-    let dissolve = if prog.dissolve_duration > 0.0 && clamped_dt > prog.dissolve_start {
+    let mut dissolve = if prog.dissolve_duration > 0.0 && clamped_dt > prog.dissolve_start {
         (((clamped_dt - prog.dissolve_start) / prog.dissolve_duration).clamp(0.0, 1.0)) as f32
     } else {
         0.0
@@ -140,6 +153,20 @@ pub fn eval_appearance_program(
     let mut params = prog.base_params;
     params[0] = bounce_count as f32;
     params[1] = trigger_generation as f32;
+
+    if let Some(env) = prog.envelope
+        && !env.is_none()
+    {
+        let [width_scale, reach, telegraph_mix, env_fade] =
+            env.eval(clamped_dt, prog.envelope_lifetime);
+        params[2] = reach.max(0.001);
+        params[3] = if telegraph_mix > 0.001 {
+            -telegraph_mix
+        } else {
+            width_scale.max(0.001)
+        };
+        dissolve = 1.0 - (1.0 - dissolve) * env_fade;
+    }
 
     AppearanceState {
         color_rgba,

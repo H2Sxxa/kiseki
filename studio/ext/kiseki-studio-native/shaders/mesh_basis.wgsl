@@ -19,7 +19,7 @@ fn prepare_mesh_basis(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var instance = source[draw_order[i + 1u]];
     if (i < u32(u_camera.cam_up.w)) {
-        let basis = instance_basis(instance.pos_radius, instance.material_meta, instance.shape_extent);
+        let basis = instance_basis(instance.material_meta, instance.shape_extent);
         // Reuse mesh vertex attributes after consuming the flight tangent.
         instance.params = vec4<f32>(basis[0], basis[2].x);
         instance.shape_extent = vec4<f32>(basis[1], basis[2].y);

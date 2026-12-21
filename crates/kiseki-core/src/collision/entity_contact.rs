@@ -130,10 +130,17 @@ fn sweep_unit_against_entity(
     let Some(seg) = world.segment_record(entry.segment) else {
         return Ok(None);
     };
-    let shared_start = window.start().max(seg.t_start);
+    let (active_start, active_end) = match seg.header.appearance.envelope {
+        Some(env) if !env.is_none() => {
+            env.collidable_window(seg.t_start, seg.header.appearance.envelope_lifetime)
+        }
+        _ => (seg.t_start, f64::INFINITY),
+    };
+    let shared_start = window.start().max(seg.t_start).max(active_start);
     let shared_end = window
         .end()
         .min(seg.t_end)
+        .min(active_end)
         .min(world.units().t_raw_death[idx])
         .min(world.units().t_kill[idx]);
     if shared_start > shared_end {

@@ -564,6 +564,7 @@ fn lower_shot_segments(
                         anchor_symbol: shot.anchor_symbol.clone(),
                         triggers: shot.triggers.clone(),
                         color_cycle: shot.color_cycle,
+                        envelope: shot.envelope,
                     },
                 ));
             }
@@ -586,6 +587,7 @@ fn lower_shot_segments(
                     anchor_symbol: shot.anchor_symbol.clone(),
                     triggers: shot.triggers.clone(),
                     color_cycle: shot.color_cycle,
+                    envelope: shot.envelope,
                 },
             )])
         }
@@ -704,6 +706,14 @@ fn hash_curve_template(tpl: &CurveTemplate) -> u64 {
     tpl.anchor_symbol.hash(&mut h);
     tpl.triggers.len().hash(&mut h);
     tpl.color_cycle.is_some().hash(&mut h);
+    if let Some(env) = tpl.envelope {
+        1u8.hash(&mut h);
+        env.telegraph.to_bits().hash(&mut h);
+        env.expand.to_bits().hash(&mut h);
+        env.collapse.to_bits().hash(&mut h);
+    } else {
+        0u8.hash(&mut h);
+    }
     norm_f64(tpl.sdf.lipschitz_bound().value()).hash(&mut h);
     h.finish()
 }

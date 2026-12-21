@@ -23,6 +23,8 @@ fn columnar_evaluation_matches_canonical_eval_across_all_archetypes_splits_kills
         base_params: [0.0, 0.0, 0.5, 1.0],
         shape_extent: [0.0; 4],
         color_cycle: None,
+        envelope: None,
+        envelope_lifetime: f64::INFINITY,
     };
 
     let root_anchor = world

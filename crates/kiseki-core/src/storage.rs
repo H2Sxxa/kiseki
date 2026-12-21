@@ -73,6 +73,8 @@ struct AppearanceKey {
     shape_extent: [u32; 4],
     cycle_meta: u64,
     cycle_colors: [[u32; 4]; 4],
+    envelope_bits: [u32; 3],
+    envelope_lifetime: u64,
 }
 
 impl From<&AppearanceProgram> for AppearanceKey {
@@ -86,6 +88,17 @@ impl From<&AppearanceProgram> for AppearanceKey {
             ),
             None => (0, [[0; 4]; 4]),
         };
+        let (envelope_bits, envelope_lifetime) = match p.envelope {
+            Some(e) if !e.is_none() => (
+                [
+                    e.telegraph.to_bits(),
+                    e.expand.to_bits(),
+                    e.collapse.to_bits(),
+                ],
+                p.envelope_lifetime.to_bits(),
+            ),
+            _ => ([0; 3], 0),
+        };
         Self {
             base_color: p.base_color.map(f32::to_bits),
             color_rate: p.color_rate.map(f32::to_bits),
@@ -98,6 +111,8 @@ impl From<&AppearanceProgram> for AppearanceKey {
             shape_extent: p.shape_extent.map(f32::to_bits),
             cycle_meta,
             cycle_colors,
+            envelope_bits,
+            envelope_lifetime,
         }
     }
 }

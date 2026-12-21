@@ -1,6 +1,6 @@
 //! Syntax tree for declarative `.dmk` spells, emitters, shots, patterns, and SDF expressions.
 
-use kiseki_ir::{AttachMode, BindingKind, ColorCycle, TriggerRule, Vec3};
+use kiseki_ir::{AttachMode, BindingKind, ColorCycle, LifecycleEnvelope, TriggerRule, Vec3};
 pub use kiseki_ir::SpawnPattern;
 
 /// Static resource or parameter binding declaration from `import <kind> ...`.
@@ -166,6 +166,8 @@ pub struct ShotDecl {
     pub triggers: Vec<TriggerRule>,
     /// Optional closed-form periodic multi-color / flash palette.
     pub color_cycle: Option<ColorCycle>,
+    /// Optional closed-form lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
+    pub envelope: Option<LifecycleEnvelope>,
     /// Compile-time 1->N burst splits (`on time(t): burst(child_emitter)`).
     pub bursts: Vec<(f64, String)>,
 }

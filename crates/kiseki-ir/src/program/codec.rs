@@ -13,7 +13,7 @@ use crate::program::codec_triggers::{
 };
 use crate::program::{
     AttachMode, BindingManifest, ColorCycle, CurveTemplate, EmitOp, KIR_HEADER_BYTES, KirProgram,
-    SpawnInstance, TriggerRule,
+    LifecycleEnvelope, SpawnInstance, TriggerRule,
 };
 use crate::version::{ProgramHeader, SchemaVersion};
 
@@ -24,6 +24,7 @@ const TRAILER_TAG_TEMPLATE_TRIGGERS: u8 = 4;
 const TRAILER_TAG_TEMPLATE_COLOR_CYCLES: u8 = 5;
 const TRAILER_TAG_SPAWN_PITCHES: u8 = 6;
 const TRAILER_TAG_EMIT_OPS: u8 = 7;
+const TRAILER_TAG_TEMPLATE_ENVELOPES: u8 = 8;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
@@ -50,6 +51,7 @@ impl KirProgram {
         encode_cycle_trailer(&mut out, &self.templates)?;
         encode_pitch_trailer(&mut out, &self.spawns)?;
         encode_emit_ops_trailer(&mut out, &self.emit_ops, &self.burst_ops, self.templates.len())?;
+        encode_envelope_trailer(&mut out, &self.templates)?;
 
         let payload_len =
             u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
@@ -296,6 +298,40 @@ fn encode_cycle_trailer(
     Ok(())
 }
 
+fn encode_envelope_trailer(
+    payload: &mut Vec<u8>,
+    templates: &[CurveTemplate],
+) -> Result<(), IrError> {
+    let overrides: Vec<(u32, LifecycleEnvelope)> = templates
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, tpl)| tpl.envelope.filter(|e| !e.is_none()).map(|e| (idx as u32, e)))
+        .collect();
+    if overrides.is_empty() {
+        return Ok(());
+    }
+    payload.push(TRAILER_TAG_TEMPLATE_ENVELOPES);
+    write_u32(payload, overrides.len())?;
+    for (idx, env) in overrides {
+        if !env.telegraph.is_finite()
+            || !env.expand.is_finite()
+            || !env.collapse.is_finite()
+            || env.telegraph < 0.0
+            || env.expand < 0.0
+            || env.collapse < 0.0
+        {
+            return Err(IrError::InvalidBytecode {
+                reason: "template lifecycle envelope contains negative or non-finite duration",
+            });
+        }
+        payload.extend_from_slice(&idx.to_le_bytes());
+        write_f32(payload, env.telegraph);
+        write_f32(payload, env.expand);
+        write_f32(payload, env.collapse);
+    }
+    Ok(())
+}
+
 fn encode_pitch_trailer(payload: &mut Vec<u8>, spawns: &[SpawnInstance]) -> Result<(), IrError> {
     let count = spawns.iter().filter(|s| s.pitch_rad != 0.0).count();
     if count == 0 {
@@ -370,6 +406,7 @@ fn decode_templates(cursor: &mut ByteCursor<'_>) -> Result<Vec<CurveTemplate>, I
             anchor_symbol: None,
             triggers: Vec::new(),
             color_cycle: None,
+            envelope: None,
         });
     }
     Ok(templates)
@@ -419,7 +456,7 @@ fn decode_trailers(
     emit_ops: &mut Vec<EmitOp>,
     burst_ops: &mut Vec<EmitOp>,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 8];
+    let mut seen = [false; 9];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -446,6 +483,7 @@ fn decode_trailers(
                 *emit_ops = roots;
                 *burst_ops = bursts;
             }
+            TRAILER_TAG_TEMPLATE_ENVELOPES => decode_envelope_trailer(cursor, templates)?,
             _ => unreachable!(),
         }
     }
@@ -597,6 +635,49 @@ fn decode_cycle_trailer(
             });
         }
         tpl.color_cycle = Some(cycle);
+    }
+    Ok(())
+}
+
+fn decode_envelope_trailer(
+    cursor: &mut ByteCursor<'_>,
+    templates: &mut [CurveTemplate],
+) -> Result<(), IrError> {
+    let count = cursor.read_u32()? as usize;
+    if count > templates.len() {
+        return Err(IrError::InvalidBytecode {
+            reason: "template envelope count exceeds template count",
+        });
+    }
+    for _ in 0..count {
+        let idx = cursor.read_u32()? as usize;
+        let telegraph = cursor.read_f32()?;
+        let expand = cursor.read_f32()?;
+        let collapse = cursor.read_f32()?;
+        if !telegraph.is_finite()
+            || !expand.is_finite()
+            || !collapse.is_finite()
+            || telegraph < 0.0
+            || expand < 0.0
+            || collapse < 0.0
+        {
+            return Err(IrError::InvalidBytecode {
+                reason: "decoded template lifecycle envelope has invalid duration",
+            });
+        }
+        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
+            reason: "decoded template envelope index out of range",
+        })?;
+        if tpl.envelope.is_some() {
+            return Err(IrError::InvalidBytecode {
+                reason: "duplicate template lifecycle envelope override",
+            });
+        }
+        tpl.envelope = Some(LifecycleEnvelope {
+            telegraph,
+            expand,
+            collapse,
+        });
     }
     Ok(())
 }

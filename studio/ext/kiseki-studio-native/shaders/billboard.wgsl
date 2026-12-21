@@ -45,6 +45,7 @@ struct VsOut {
     @location(3) atlas_id: f32,
     @location(4) dissolve: f32,
     @location(5) capsule_meta: vec2<f32>,
+    @location(6) env_params: vec2<f32>,
 };
 
 @vertex
@@ -53,7 +54,7 @@ fn vs_main(
     @location(0) pos_radius: vec4<f32>,
     @location(1) color_rgba: vec4<f32>,
     @location(2) material_meta: vec4<f32>,
-    @location(3) _params: vec4<f32>,
+    @location(3) params: vec4<f32>,
     @location(4) shape_extent: vec4<f32>,
 ) -> VsOut {
     var quad = array<vec2<f32>, 6>(
@@ -102,7 +103,10 @@ fn vs_main(
         out_uv = vec2<f32>(uv.x * span_x, uv.y * pad_r);
         capsule_meta = vec2<f32>(half_len, max(tube_r, 0.08));
     } else {
-        let radius = max(pos_radius.w, 0.14) * 1.85;
+        // Touhou condensation effect: when `envelope: (expand: ...)` is active (`0 < params.w < 1`),
+        // bullets spawn slightly enlarged and softly condense into their crisp final silhouette.
+        let env_scale = select(1.0, mix(1.45, 1.0, clamp(params.w, 0.0, 1.0)), params.w > 0.0 && params.w < 0.999);
+        let radius = max(pos_radius.w, 0.14) * 1.85 * env_scale;
         // For directional Touhou bullets (`rice`, `amulet`, `butterfly`, `heart`, `crescent`),
         // `shape_extent.xyz` carries the normalized 3D flight tangent (`tube_r == 0.0`).
         var fwd = vec2<f32>(0.0, 1.0);
@@ -132,6 +136,7 @@ fn vs_main(
     out.dissolve = material_meta.y;
     out.atlas_id = material_meta.z;
     out.capsule_meta = capsule_meta;
+    out.env_params = params.zw;
     return out;
 }
 
@@ -247,22 +252,61 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let cx = clamp(in.local_uv.x, -half_len, half_len);
         let dist = length(in.local_uv - vec2<f32>(cx, 0.0));
 
+        // Decode closed-form LifecycleEnvelope packed in `env_params = [reach, signed_width]`:
+        //   - `env_params.x <= 0.0` => no envelope (full reach `1.0`)
+        //   - `env_params.y <  0.0` => non-colliding telegraph phase (`tele_mix = -env_params.y`)
+        //   - `env_params.y >  0.0` => active/expand/collapse phase (`width_env = env_params.y`)
+        let reach = select(1.0, clamp(in.env_params.x, 0.0, 1.0), in.env_params.x > 0.0);
+        let tele_mix = select(0.0, clamp(-in.env_params.y, 0.0, 1.0), in.env_params.y < 0.0);
+        let width_env = select(
+            select(1.0, clamp(in.env_params.y, 0.0, 1.0), in.env_params.y > 0.0),
+            0.0,
+            in.env_params.y < 0.0,
+        );
+
+        if (reach < 0.999 && along > reach + 0.015) {
+            discard;
+        }
+        let reach_fade = select(1.0, 1.0 - smoothstep(max(reach - 0.04, 0.0), reach + 0.002, along), reach < 0.999);
+
+        // Non-colliding Touhou telegraph thin warning line + muzzle charge glow
+        if (tele_mix > 0.98) {
+            let tele_r = max(tube_r * 0.09, 0.032);
+            let norm_t = dist / tele_r;
+            let muzzle_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / max(tube_r * 0.85, 0.18);
+            let charge = exp(-muzzle_d * muzzle_d * 2.4) * (0.75 + 0.25 * sin(sim_time * 28.0));
+            if (norm_t > 2.4 && charge < 0.01) {
+                discard;
+            }
+            let pulse = 0.78 + 0.22 * sin(sim_time * 24.0);
+            let line_core = exp(-norm_t * norm_t * 5.2) * reach_fade;
+            let line_halo = exp(-norm_t * norm_t * 1.2) * 0.45 * pulse * reach_fade;
+            let rgb = in.color.rgb * (line_halo + charge * 0.9) + vec3<f32>(line_core * 0.95 + charge * 0.75);
+            let alpha = clamp((line_core * 0.85 + line_halo * 0.55 + charge * 0.6) * in.color.a * fade, 0.0, 1.0);
+            if (alpha <= 0.002) {
+                discard;
+            }
+            return vec4<f32>(rgb * alpha, alpha);
+        }
+
+        let beam_width_scale = max(width_env, 0.09);
+
         if (atlas == 6u || atlas == 8u) {
             // Volumetric long cannon beam (`beam_rainbow` = 7-color plasma, `beam_solid` = shot `color:` monochrome):
             //   - Focused muzzle flare + trumpet expansion near `along = 0.0`
             //   - Unidirectional forward plasma surge waves
-            //   - Smooth far-end fade so the beam extends cleanly into the horizon
+            //   - Smooth far-end fade + closed-form expand/collapse width envelope
             let trumpet = mix(0.42, 1.0, smoothstep(0.0, 0.09, along)) * (1.0 + 0.18 * along);
-            let eff_r = tube_r * trumpet;
+            let eff_r = tube_r * trumpet * beam_width_scale;
             let norm_d = dist / eff_r;
             if (norm_d > 1.95) {
                 discard;
             }
             let wave = 0.84 + 0.24 * sin(in.local_uv.x * 1.05 - sim_time * 26.0);
             let streak = 0.90 + 0.14 * sin(in.local_uv.y * 4.5 / max(eff_r, 0.08) + in.local_uv.x * 0.55 - sim_time * 18.0);
-            let end_fade = 1.0 - smoothstep(0.84, 1.0, along);
+            let end_fade = (1.0 - smoothstep(0.84, 1.0, along)) * reach_fade;
 
-            let muzzle_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * 1.15);
+            let muzzle_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * max(beam_width_scale, 0.35) * 1.15);
             let muzzle_flare = exp(-muzzle_d * muzzle_d * 2.2) * 1.55;
 
             let core = exp(-norm_d * norm_d * 6.2) * end_fade;
@@ -272,8 +316,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             var sheath_rgb = in.color.rgb;
             if (atlas == 6u) {
                 let band = in.local_uv.y / (eff_r * 1.55) + in.local_uv.x * 0.035 - sim_time * 1.15;
-                // Multiplicative tint: `color: 1, 1, 1, 1` gives full-spectrum rainbow,
-                // while tinted colors shift the rainbow into warm gold, aurora cyan, crimson prism, etc.
                 sheath_rgb = in.color.rgb * rainbow_palette(band);
             }
             let rgb = sheath_rgb * (halo + body * glow_boost)
@@ -290,14 +332,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             //   - Sharp spearhead tip + leading spark at `along = 1.0`
             let tail_taper = mix(0.18, 1.0, smoothstep(0.0, 0.32, along));
             let head_taper = mix(1.0, 0.25, smoothstep(0.86, 1.0, along));
-            let eff_r = tube_r * tail_taper * head_taper;
+            let eff_r = tube_r * tail_taper * head_taper * beam_width_scale;
             let norm_d = dist / max(eff_r, 0.02);
             if (norm_d > 1.95) {
                 discard;
             }
-            let tail_alpha = smoothstep(0.0, 0.28, along);
+            let tail_alpha = smoothstep(0.0, 0.28, along) * reach_fade;
             let head_d = length(in.local_uv - vec2<f32>(half_len * 0.90, 0.0)) / (tube_r * 1.35);
-            let head_spark = exp(-head_d * head_d * 3.0) * 1.35;
+            let head_spark = exp(-head_d * head_d * 3.0) * 1.35 * reach_fade;
 
             let core = exp(-norm_d * norm_d * 7.0) * tail_alpha;
             let body = exp(-norm_d * norm_d * 2.1) * tail_alpha;
@@ -311,12 +353,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             return vec4<f32>(rgb * alpha, alpha);
         } else {
             // Sightline / generic continuous beam with muzzle highlight and directional pulse
-            let norm_d = dist / tube_r;
+            let norm_d = dist / (tube_r * beam_width_scale);
             if (norm_d > 1.95) {
                 discard;
             }
             let pulse = 0.76 + 0.24 * sin(in.local_uv.x * 2.4 - sim_time * 24.0);
-            let end_fade = 1.0 - smoothstep(0.86, 1.0, along);
+            let end_fade = (1.0 - smoothstep(0.86, 1.0, along)) * reach_fade;
             let muzzle_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * 2.2);
             let muzzle_dot = exp(-muzzle_d * muzzle_d * 2.5) * 1.1;
 
@@ -399,36 +441,28 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         core = smoothstep(0.05, -0.04, d);
         white_hot = smoothstep(-0.05, -0.18, d) * 0.90;
         halo = exp(-max(d, 0.0) * 6.5) * 0.54;
-    } else {
-        // 3D Volumetric Crystal Orb Impostor (analytic hemisphere normal + specular glint + Fresnel rim)
+    } else if (atlas == 1u) {
+        // Touhou Luminous Light Orb (`orb_glow` / 大玉・光玉): soft white heart radiating into a wide saturated aura.
         let r = sqrt(r2);
-        let sphere_r = 0.66;
-        if (r < sphere_r) {
-            let sp = in.local_uv / sphere_r;
-            let nz = sqrt(max(1.0 - dot(sp, sp), 0.0));
-            let n = vec3<f32>(sp.x, sp.y, nz);
-            let light_dir = normalize(vec3<f32>(0.42, 0.70, 0.58));
-            let half_vec = normalize(light_dir + vec3<f32>(0.0, 0.0, 1.0));
-            let ndotl = max(dot(n, light_dir), 0.0);
-            let spec = pow(max(dot(n, half_vec), 0.0), 26.0);
-            let fresnel = pow(1.0 - nz, 2.2);
-            let inner = exp(-dot(sp, sp) * 2.2);
-            core = smoothstep(sphere_r, sphere_r - 0.06, r) * (0.55 + 0.45 * ndotl + 0.35 * fresnel);
-            white_hot = clamp(inner * 0.65 + spec * 1.15, 0.0, 1.35);
-        }
-        halo = exp(-max(r - sphere_r * 0.72, 0.0) * 5.2) * 0.46;
+        let edge = smoothstep(1.0, 0.72, r);
+        core = exp(-r2 * 2.35) * edge;
+        white_hot = exp(-r2 * 6.2) * edge;
+        halo = exp(-r2 * 1.25) * 0.56 * edge;
+    } else {
+        // Classic Touhou Round Bullet (`orb` / 小玉・中玉): crisp pure-white core + vivid solid colored rim + soft outer glow.
+        let r = sqrt(r2);
+        core = smoothstep(0.72, 0.64, r);
+        white_hot = smoothstep(0.49, 0.34, r);
+        halo = exp(-max(r - 0.64, 0.0) * 6.8) * 0.48 * smoothstep(1.0, 0.82, r);
     }
 
-    // Subtle 3D crystal bevel glint on shaped SDF projectiles
-    if (atlas >= 2u && atlas != 4u && core > 0.01) {
-        let bevel = clamp(0.65 + 0.35 * (in.local_uv.x * 0.55 + in.local_uv.y * 0.85), 0.45, 1.25);
-        core = core * bevel;
-    }
-
-    // Premultiplied emissive output: solid `core` occludes (`alpha`), while `halo`
-    // contributes pure additive glow (`alpha -> 0`) so bright beams behind stars never darken.
+    // Touhou self-luminous compositing:
+    //   - Inside `core`: pure snow-white inner center transitioning cleanly to vivid saturated bullet color on the rim.
+    //   - Outside `core`: pure additive colored halo (`alpha -> 0`) so dense overlapping patterns stay crisp and readable.
     let vis = in.color.a * fade;
-    let out_rgb = (in.color.rgb * (core * glow_boost + halo * 0.92) + vec3<f32>(white_hot * 0.85)) * vis;
+    let body_tint = in.color.rgb * clamp(glow_boost, 1.0, 1.45);
+    let body_rgb = mix(body_tint, vec3<f32>(1.0, 1.0, 1.0), clamp(white_hot, 0.0, 1.0));
+    let out_rgb = (body_rgb * core + in.color.rgb * (halo * 0.88)) * vis;
     let out_alpha = clamp(core * vis, 0.0, 1.0);
     if (max(out_alpha, max(out_rgb.r, max(out_rgb.g, out_rgb.b))) <= 0.002) {
         discard;
