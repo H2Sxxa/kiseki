@@ -1,0 +1,103 @@
+// @world light_breeze_clear_moon
+// 虹光「光风霁月」 — Touhou 18 Stage 5 Boss: Megumu Iizunamaru (饭纲丸龙)
+// Pure laser spell card (no center bullets):
+//   - Unidirectional tangential straight lasers originating directly on expanding spiral arms,
+//     so their emission origins trace the luminous white-hot spiral arcs while the crossing
+//     beams weave a dense rainbow diamond lattice around a clean open center eye.
+
+import asset {
+    beam_solid
+}
+
+let Y_PLANE = 1.2
+
+// ── Clockwise Tangential Straight Lasers (emit from spiral point outward+tangentially) ──
+
+shot caustic_cw_red {
+    trajectory: static((0.0, Y_PLANE, 0.0))
+    sdf: capsule((0.0, 0.0, 0.0), (4.6, 0.0, 18.5), radius: 0.11)
+    lifetime: 2.5
+    envelope: (telegraph: 0.75, expand: 0.12, collapse: 0.25)
+    color: rgb(255, 52, 82)
+    emissive: 1.5
+    asset: beam_solid
+}
+
+shot caustic_cw_green  : caustic_cw_red { color: rgb(42, 255, 138) }
+shot caustic_cw_cyan   : caustic_cw_red { color: rgb(38, 224, 255) }
+shot caustic_cw_blue   : caustic_cw_red { color: rgb(72, 118, 255) }
+shot caustic_cw_violet : caustic_cw_red { color: rgb(218, 72, 255) }
+
+// ── Counter-Clockwise Tangential Straight Lasers ────────────────────────────
+
+shot caustic_ccw_red {
+    trajectory: static((0.0, Y_PLANE, 0.0))
+    sdf: capsule((0.0, 0.0, 0.0), (4.6, 0.0, -18.5), radius: 0.11)
+    lifetime: 2.5
+    envelope: (telegraph: 0.75, expand: 0.12, collapse: 0.25)
+    color: rgb(255, 52, 82)
+    emissive: 1.5
+    asset: beam_solid
+}
+
+shot caustic_ccw_green  : caustic_ccw_red { color: rgb(42, 255, 138) }
+shot caustic_ccw_cyan   : caustic_ccw_red { color: rgb(38, 224, 255) }
+shot caustic_ccw_blue   : caustic_ccw_red { color: rgb(72, 118, 255) }
+shot caustic_ccw_violet : caustic_ccw_red { color: rgb(218, 72, 255) }
+
+// ── Expanding Spiral Laser Emitters ─────────────────────────────────────────
+// Each spiral places 36 unidirectional tangential lasers from r=1.8 to r=8.8,
+// leaving a clean open circular eye in the center with zero center bullets.
+
+emitter spiral_arm_cw_a {
+    repeat 36 spiral(turns: 0.95, radius_start: 1.8, radius_end: 8.8, dt: 0.028, phase: 0.0): alt(
+        caustic_cw_red,
+        caustic_cw_green,
+        caustic_cw_cyan,
+        caustic_cw_blue,
+        caustic_cw_violet
+    )
+}
+
+emitter spiral_arm_cw_b {
+    repeat 36 spiral(turns: 0.95, radius_start: 1.8, radius_end: 8.8, dt: 0.028, phase: 180.0): alt(
+        caustic_cw_cyan,
+        caustic_cw_blue,
+        caustic_cw_violet,
+        caustic_cw_red,
+        caustic_cw_green
+    )
+}
+
+emitter spiral_arm_ccw_a {
+    repeat 36 spiral(turns: -0.95, radius_start: 1.8, radius_end: 8.8, dt: 0.028, phase: 90.0): alt(
+        caustic_ccw_green,
+        caustic_ccw_cyan,
+        caustic_ccw_blue,
+        caustic_ccw_violet,
+        caustic_ccw_red
+    )
+}
+
+emitter spiral_arm_ccw_b {
+    repeat 36 spiral(turns: -0.95, radius_start: 1.8, radius_end: 8.8, dt: 0.028, phase: 270.0): alt(
+        caustic_ccw_violet,
+        caustic_ccw_red,
+        caustic_ccw_green,
+        caustic_ccw_cyan,
+        caustic_ccw_blue
+    )
+}
+
+// ── Spell Timeline: 虹光「光风霁月」 ────────────────────────────────────────
+
+spell light_breeze_clear_moon {
+    duration: 14.0
+
+    phase rainbow_caustic_lattice {
+        emit spiral_arm_cw_a(at: 0.1, repeat: 4, every: 3.1, phase_step: 28.0)
+        emit spiral_arm_cw_b(at: 0.1, repeat: 4, every: 3.1, phase_step: 28.0)
+        emit spiral_arm_ccw_a(at: 1.55, repeat: 4, every: 3.1, phase_step: -28.0)
+        emit spiral_arm_ccw_b(at: 1.55, repeat: 4, every: 3.1, phase_step: -28.0)
+    }
+}

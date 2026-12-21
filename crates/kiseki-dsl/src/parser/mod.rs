@@ -271,7 +271,7 @@ fn collect_logical_lines(source: &str) -> Vec<(usize, String)> {
         let trimmed = strip_comment(raw).trim();
         if trimmed.is_empty() {
             if paren_depth == 0 && bracket_depth == 0 && !buf.is_empty() {
-                out.push((start_line, std::mem::take(&mut buf)));
+                push_logical_statement(&mut out, start_line, std::mem::take(&mut buf));
             }
             continue;
         }
@@ -292,13 +292,46 @@ fn collect_logical_lines(source: &str) -> Vec<(usize, String)> {
             }
         }
         if paren_depth == 0 && bracket_depth == 0 {
-            out.push((start_line, std::mem::take(&mut buf)));
+            push_logical_statement(&mut out, start_line, std::mem::take(&mut buf));
         }
     }
     if !buf.is_empty() {
-        out.push((start_line, buf));
+        push_logical_statement(&mut out, start_line, buf);
     }
     out
+}
+
+/// Splits single-line `{ ... }` blocks (e.g. `shot a : b { color: rgb(...) }` or
+/// `on enter(player, 2.5) { speed_scale: 0.2 }`) into standard multi-line logical statements,
+/// leaving single-line `import <kind> { ... }` intact.
+fn push_logical_statement(out: &mut Vec<(usize, String)>, line_no: usize, stmt: String) {
+    if !stmt.starts_with("import ") && stmt.ends_with('}') {
+        let mut in_quotes = false;
+        let mut open_idx = None;
+        for (i, ch) in stmt.char_indices() {
+            match ch {
+                '"' => in_quotes = !in_quotes,
+                '{' if !in_quotes => {
+                    open_idx = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if let Some(open) = open_idx {
+            let head = stmt[..=open].trim();
+            let inner = stmt[open + 1..stmt.len() - 1].trim();
+            if !head.is_empty() {
+                out.push((line_no, head.to_owned()));
+                if !inner.is_empty() {
+                    out.push((line_no, inner.to_owned()));
+                }
+                out.push((line_no, "}".to_owned()));
+                return;
+            }
+        }
+    }
+    out.push((line_no, stmt));
 }
 
 pub(crate) fn parse_named_block_header<'a>(

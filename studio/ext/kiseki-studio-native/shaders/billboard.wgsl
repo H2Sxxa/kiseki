@@ -281,21 +281,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let pulse = 0.78 + 0.22 * sin(sim_time * 24.0);
             let line_core = exp(-norm_t * norm_t * 5.2) * reach_fade;
             let line_halo = exp(-norm_t * norm_t * 1.2) * 0.45 * pulse * reach_fade;
-            let rgb = in.color.rgb * (line_halo + charge * 0.9) + vec3<f32>(line_core * 0.95 + charge * 0.75);
-            let alpha = clamp((line_core * 0.85 + line_halo * 0.55 + charge * 0.6) * in.color.a * fade, 0.0, 1.0);
-            if (alpha <= 0.002) {
+            let rgb = in.color.rgb * (line_halo + charge * 0.65) + vec3<f32>(line_core * 0.95 + charge * 0.55);
+            let vis = in.color.a * fade;
+            let out_rgb = rgb * clamp(line_core * 0.85 + line_halo * 0.55 + charge * 0.45, 0.0, 1.0) * vis;
+            if (max(out_rgb.r, max(out_rgb.g, out_rgb.b)) <= 0.002) {
                 discard;
             }
-            return vec4<f32>(rgb * alpha, alpha);
+            return vec4<f32>(out_rgb, 0.0);
         }
 
         let beam_width_scale = max(width_env, 0.09);
 
-        if (atlas == 6u || atlas == 8u) {
-            // Volumetric long cannon beam (`beam_rainbow` = 7-color plasma, `beam_solid` = shot `color:` monochrome):
+        if (atlas == 6u) {
+            // Volumetric long rainbow cannon (`beam_rainbow` / Master Spark):
             //   - Focused muzzle flare + trumpet expansion near `along = 0.0`
-            //   - Unidirectional forward plasma surge waves
-            //   - Smooth far-end fade + closed-form expand/collapse width envelope
+            //   - Unidirectional forward plasma surge waves + 7-color spectral bands
+            //   - Pure premultiplied additive glow (`alpha = 0`) so overlapping beams burn white-hot
             let trumpet = mix(0.42, 1.0, smoothstep(0.0, 0.09, along)) * (1.0 + 0.18 * along);
             let eff_r = tube_r * trumpet * beam_width_scale;
             let norm_d = dist / eff_r;
@@ -307,24 +308,47 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let end_fade = (1.0 - smoothstep(0.84, 1.0, along)) * reach_fade;
 
             let muzzle_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * max(beam_width_scale, 0.35) * 1.15);
-            let muzzle_flare = exp(-muzzle_d * muzzle_d * 2.2) * 1.55;
+            let muzzle_flare = exp(-muzzle_d * muzzle_d * 2.2) * 1.45;
 
             let core = exp(-norm_d * norm_d * 6.2) * end_fade;
             let body = exp(-norm_d * norm_d * 1.85) * wave * streak * end_fade;
             let halo = exp(-norm_d * norm_d * 0.72) * 0.58 * end_fade;
 
-            var sheath_rgb = in.color.rgb;
-            if (atlas == 6u) {
-                let band = in.local_uv.y / (eff_r * 1.55) + in.local_uv.x * 0.035 - sim_time * 1.15;
-                sheath_rgb = in.color.rgb * rainbow_palette(band);
-            }
-            let rgb = sheath_rgb * (halo + body * glow_boost)
-                + vec3<f32>((core * 1.45 + muzzle_flare));
-            let alpha = clamp((core + body * 0.88 + halo * 0.65 + muzzle_flare * 0.75) * in.color.a * fade, 0.0, 1.0);
-            if (alpha <= 0.002) {
+            let band = in.local_uv.y / (eff_r * 1.55) + in.local_uv.x * 0.035 - sim_time * 1.15;
+            let sheath_rgb = in.color.rgb * rainbow_palette(band);
+            let vis = in.color.a * fade;
+            let out_rgb = (sheath_rgb * (halo + body * glow_boost) + vec3<f32>(core * 1.35 + muzzle_flare)) * vis;
+            if (max(out_rgb.r, max(out_rgb.g, out_rgb.b)) <= 0.002) {
                 discard;
             }
-            return vec4<f32>(rgb * alpha, alpha);
+            return vec4<f32>(out_rgb, 0.0);
+        } else if (atlas == 8u) {
+            // Classic Touhou Straight Laser (`beam_solid`):
+            //   - Uniform tube width (no cannon trumpet), razor-bright snow-white core + vivid colored sheath
+            //   - Compact origin pinpoint at `along = 0.0` (forms luminous spiral arcs without an oversized ball)
+            //   - Pure premultiplied additive blending (`alpha = 0`) so crossing lattices burn pure white-hot
+            let eff_r = tube_r * beam_width_scale;
+            let norm_d = dist / eff_r;
+            if (norm_d > 1.95) {
+                discard;
+            }
+            let cap_fade = smoothstep(0.0, 0.015, along) * (1.0 - smoothstep(0.95, 1.0, along)) * reach_fade;
+            let shimmer = 0.94 + 0.08 * sin(in.local_uv.x * 1.6 - sim_time * 22.0);
+
+            let origin_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * max(beam_width_scale, 0.35) * 1.05);
+            let origin_pin = exp(-origin_d * origin_d * 3.8) * 0.72 * reach_fade;
+
+            let core = exp(-norm_d * norm_d * 6.8) * cap_fade;
+            let body = exp(-norm_d * norm_d * 1.95) * shimmer * cap_fade;
+            let halo = exp(-norm_d * norm_d * 0.78) * 0.48 * cap_fade;
+
+            let vis = in.color.a * fade;
+            let out_rgb = (in.color.rgb * (halo + body * clamp(glow_boost, 1.0, 1.65))
+                + vec3<f32>(core * 1.25 + origin_pin)) * vis;
+            if (max(out_rgb.r, max(out_rgb.g, out_rgb.b)) <= 0.002) {
+                discard;
+            }
+            return vec4<f32>(out_rgb, 0.0);
         } else if (atlas == 7u) {
             // Traditional STG Loose Laser / Needle Beam:
             //   - Tapered fading tail at `along = 0.0`
