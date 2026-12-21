@@ -246,6 +246,8 @@ pub struct StudioSession {
     pub telemetry: StudioTelemetry,
     /// Monotonic revision counter bumped whenever `.kir`, `.world`, or replay state changes.
     pub revision: u64,
+    /// Monotonic revision counter bumped strictly when `self.world` is rebuilt.
+    pub world_revision: u64,
 
     // The draft is immediately available to completions and saves. Only the current
     // document can have a pending compile or a pending multi-error recovery.
@@ -366,6 +368,7 @@ impl StudioSession {
                 world_name: String::new(),
             },
             revision: 1,
+            world_revision: 1,
             draft_pending: false,
             recovery_error: None,
             kir_bytes: None,
@@ -905,6 +908,7 @@ impl StudioSession {
 
         self.rebuild_pending = false;
         self.world = world;
+        self.world_revision = self.world_revision.wrapping_add(1);
         self.replay_log = replay;
         self.telemetry.lipschitz_bound = replay_env.lipschitz_bound().value();
         self.telemetry.replay_events = self.replay_log.len();
@@ -1023,6 +1027,70 @@ impl StudioSession {
             blocks: Arc::clone(&snapshot.blocks),
             solids: Arc::clone(&snapshot.solids),
         }
+    }
+
+    /// Refreshes terrain overlays without running CPU trajectory evaluation (used by the
+    /// GPU-resident closed-form evaluation path). Returns `(blocks, solids, terrain_active)`.
+    pub fn refresh_terrain_snapshot(
+        &mut self,
+    ) -> (Arc<[[i32; 3]]>, Arc<[(String, AnalyticSolid)]>, bool) {
+        let t = self.sim_time;
+        let world = &self.compiled_world;
+        let event_count = world.events.partition_point(|event| event.t <= t);
+        if let Some(previous) = &mut self.terrain {
+            let start = event_count.min(previous.event_count);
+            let end = event_count.max(previous.event_count);
+            let terrain_changed = world.events[start..end].iter().any(|event| {
+                matches!(
+                    event.action,
+                    WorldAction::VoxelBox { .. }
+                        | WorldAction::SolidUpsert { .. }
+                        | WorldAction::SolidRemove { .. }
+                )
+            });
+            if terrain_changed {
+                if event_count < previous.event_count {
+                    self.barrier = WallBarrier::new();
+                }
+                self.terrain = None;
+            } else {
+                previous.event_count = event_count;
+            }
+        }
+        let snapshot = self.terrain.get_or_insert_with(|| TerrainSnapshot {
+            event_count,
+            blocks: world.solid_voxels_at(t).into(),
+            solids: world.solids_at(t).into(),
+            environment: world.build_environment_at(t),
+        });
+        let voxel_count = snapshot.blocks.len() + snapshot.solids.len();
+        self.telemetry.voxel_count = voxel_count;
+        let terrain_active = self.show_terrain && voxel_count > 0;
+        if !terrain_active {
+            // Fast O(N_units) liveness count for HUD telemetry without evaluating trajectories.
+            let units = self.world.units();
+            let alive = (0..units.len())
+                .filter(|&i| t >= units.t_birth[i] && t < units.t_raw_death[i].min(units.t_kill[i]))
+                .count();
+            self.telemetry.active_units = alive;
+            self.telemetry.wall_clamped = 0;
+        }
+        (
+            Arc::clone(&snapshot.blocks),
+            Arc::clone(&snapshot.solids),
+            terrain_active,
+        )
+    }
+
+    /// Packs all immutable closed-form segments from `self.world` via `kiseki-render`'s standard ABI.
+    pub fn pack_gpu_segments(&self) -> Option<kiseki_render::GpuSegmentBatch> {
+        self.engine
+            .export_gpu_segments(&self.world, crate::gpu_driven::MAX_GPU_SEGMENTS)
+    }
+
+    /// Returns the active camera distance LOD thresholds.
+    pub fn lod_thresholds(&self) -> LodThresholds {
+        self.lod_thresholds
     }
 }
 

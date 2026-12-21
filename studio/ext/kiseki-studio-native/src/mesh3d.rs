@@ -35,12 +35,13 @@ pub enum BulletMeshKind {
     Heart = 6,
     Crescent = 7,
     Torus = 8,
+    Capsule = 9,
 }
 
 impl BulletMeshKind {
-    pub const COUNT: usize = 9;
+    pub const COUNT: usize = 10;
 
-    /// Maps an `atlas_id` to its procedural 3D mesh (returns `None` for volumetric beams).
+    /// Maps an `atlas_id` to its procedural 3D mesh (point bullets & rings; capsules route separately).
     pub const fn from_atlas(atlas_id: u32) -> Option<Self> {
         match atlas_id {
             0 | 1 => Some(Self::Sphere),
@@ -67,6 +68,7 @@ impl BulletMeshKind {
             Self::Heart,
             Self::Crescent,
             Self::Torus,
+            Self::Capsule,
         ]
     }
 }
@@ -113,6 +115,9 @@ pub fn build_mesh_library() -> MeshLibraryData {
     });
     ranges[BulletMeshKind::Torus as usize] = record_mesh(&mut indices, |idx| {
         push_torus_3d(&mut vertices, idx, 32, 12, 1.0, 0.055);
+    });
+    ranges[BulletMeshKind::Capsule as usize] = record_mesh(&mut indices, |idx| {
+        push_capsule_3d(&mut vertices, idx, 14, 4, 8);
     });
 
     MeshLibraryData {
@@ -359,6 +364,67 @@ fn push_torus_3d(
     for i in 0..major_segs {
         for j in 0..minor_segs {
             let i0 = base + i * stride + j;
+            let i1 = i0 + 1;
+            let i2 = i0 + stride;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+}
+
+/// Parametric 3D capsule mesh oriented along `+Z` for true volumetric 3D lasers.
+///
+/// Encoding in `local_pos.z`:
+/// - `[-2.0, -1.0)`: start hemisphere (`spine_z = -1.0`, `cap_z = local_pos.z + 1.0`)
+/// - `[-1.0, +1.0]`: subdivided cylinder spine (`cap_z = 0.0`)
+/// - `(+1.0, +2.0]`: end hemisphere (`spine_z = +1.0`, `cap_z = local_pos.z - 1.0`)
+///
+/// This lets the vertex shader stretch arbitrary laser lengths (`half_len`) independently
+/// from tube radius (`tube_r`) with zero hemisphere distortion.
+fn push_capsule_3d(
+    verts: &mut Vec<MeshVertex>,
+    indices: &mut Vec<u32>,
+    radial_segs: u32,
+    cap_rings: u32,
+    body_rings: u32,
+) {
+    let base = verts.len() as u32;
+    let stride = radial_segs + 1;
+    let mut ring_specs: Vec<(f32, f32, f32)> = Vec::new(); // (radial_scale, z_encoded, normal_z)
+
+    // Start hemisphere (-PI/2 .. 0)
+    for r in 0..=cap_rings {
+        let phi = -std::f32::consts::FRAC_PI_2
+            + std::f32::consts::FRAC_PI_2 * (r as f32 / cap_rings as f32);
+        let (sp, cp) = phi.sin_cos();
+        ring_specs.push((cp, -1.0 + sp, sp));
+    }
+    // Subdivided cylinder spine (-1 .. +1, skip duplicate endpoints)
+    for b in 1..body_rings {
+        let z = -1.0 + 2.0 * (b as f32 / body_rings as f32);
+        ring_specs.push((1.0, z, 0.0));
+    }
+    // End hemisphere (0 .. +PI/2)
+    for r in 0..=cap_rings {
+        let phi = std::f32::consts::FRAC_PI_2 * (r as f32 / cap_rings as f32);
+        let (sp, cp) = phi.sin_cos();
+        ring_specs.push((cp, 1.0 + sp, sp));
+    }
+
+    for &(rad, z_enc, nz) in &ring_specs {
+        for s in 0..=radial_segs {
+            let theta = std::f32::consts::TAU * (s as f32 / radial_segs as f32);
+            let (st, ct) = theta.sin_cos();
+            let pos = [rad * ct, rad * st, z_enc];
+            let normal = normalize3([rad * ct, rad * st, nz]);
+            verts.push(MeshVertex { pos, normal });
+        }
+    }
+
+    let total_rings = ring_specs.len() as u32;
+    for r in 0..(total_rings - 1) {
+        for s in 0..radial_segs {
+            let i0 = base + r * stride + s;
             let i1 = i0 + 1;
             let i2 = i0 + stride;
             let i3 = i2 + 1;

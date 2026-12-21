@@ -56,6 +56,11 @@ fn instance_basis(material_meta: vec4<f32>, shape_extent: vec4<f32>) -> mat3x3<f
     return build_flight_basis(shape_extent.xyz, sim_time * 2.8 + phase, spin_mesh);
 }
 
+fn rainbow_palette3d(t: f32) -> vec3<f32> {
+    let phase = vec3<f32>(0.0, 2.0943951, 4.1887902);
+    return 0.55 + 0.45 * cos(6.2831853 * t + phase);
+}
+
 fn vs_common(
     local_pos: vec3<f32>,
     local_normal: vec3<f32>,
@@ -150,6 +155,72 @@ fn vs_shell(
     return vs_common(local_pos, local_normal, pos_radius, color_rgba, material_meta, params, shape_extent, scale);
 }
 
+/// Dedicated vertex shader for all 3D volumetric capsule lasers (`BulletMeshKind::Capsule`),
+/// independent of `atlas_id` so capsules with `orb_glow`, `beam_solid`, `beam_rainbow`, or `beam_laser`
+/// always deform cleanly along their true 3D spine.
+@vertex
+fn vs_capsule(
+    @location(5) local_pos: vec3<f32>,
+    @location(6) local_normal: vec3<f32>,
+    @location(0) pos_radius: vec4<f32>,
+    @location(1) color_rgba: vec4<f32>,
+    @location(2) material_meta: vec4<f32>,
+    @location(3) params: vec4<f32>,
+    @location(4) shape_extent: vec4<f32>,
+) -> VsOut {
+    let atlas = u32(max(material_meta.z + 0.5, 0.0));
+    let half_axis = shape_extent.xyz;
+    let half_len = max(length(half_axis), 1e-4);
+    let tube_r = max(shape_extent.w, 0.04);
+    let basis = build_flight_basis(half_axis, 0.0, false);
+
+    let reach = select(1.0, clamp(params.z, 0.0, 1.0), params.z > 0.0);
+    let tele_mix = select(0.0, clamp(-params.w, 0.0, 1.0), params.w < 0.0);
+    let width_env = select(
+        select(1.0, clamp(params.w, 0.0, 1.0), params.w > 0.0),
+        0.0,
+        params.w < 0.0,
+    );
+
+    let spine_z = clamp(local_pos.z, -1.0, 1.0);
+    let cap_z = local_pos.z - spine_z;
+    let along = clamp(0.5 * spine_z + 0.5, 0.0, 1.0);
+    let eff_spine_z = mix(-1.0, -1.0 + 2.0 * reach, along);
+
+    let beam_w = max(width_env, 0.09);
+    var profile = beam_w;
+    if (tele_mix > 0.98) {
+        profile = max(0.14, 0.028 / tube_r);
+    } else if (atlas == 6u) {
+        profile = mix(0.42, 1.0, smoothstep(0.0, 0.09, along)) * (1.0 + 0.18 * along) * beam_w;
+    } else if (atlas == 7u) {
+        profile = mix(0.18, 1.0, smoothstep(0.0, 0.32, along))
+            * mix(1.0, 0.25, smoothstep(0.86, 1.0, along))
+            * beam_w;
+    }
+
+    let eff_r = tube_r * profile * 1.28;
+    let local_3d = vec3<f32>(
+        local_pos.x * eff_r,
+        local_pos.y * eff_r,
+        eff_spine_z * half_len + cap_z * eff_r,
+    );
+    let world_rel = pos_radius.xyz + basis * local_3d;
+    let world_n = normalize(basis * local_normal);
+    let view_dir = select(vec3<f32>(0.0, 0.0, 1.0), normalize(-world_rel), length(world_rel) > 1e-4);
+
+    var out: VsOut;
+    out.clip_pos = u_camera.view_proj * vec4<f32>(world_rel, 1.0);
+    out.world_normal = world_n;
+    out.view_dir = view_dir;
+    out.color = color_rgba;
+    out.emissive = material_meta.x;
+    out.dissolve = material_meta.y;
+    out.local_pos = vec3<f32>(along, tele_mix, half_len);
+    out.atlas_id = material_meta.z;
+    return out;
+}
+
 @fragment
 fn fs_core(in: VsOut) -> @location(0) vec4<f32> {
     let fade = clamp(1.0 - in.dissolve, 0.0, 1.0);
@@ -208,4 +279,52 @@ fn fs_shell(in: VsOut) -> @location(0) vec4<f32> {
     let rgb = vivid * (rim * 0.92 + glow) * vis;
     let alpha = clamp(rim * 0.82 * vis, 0.0, 0.92);
     return vec4<f32>(rgb, alpha);
+}
+
+@fragment
+fn fs_capsule(in: VsOut) -> @location(0) vec4<f32> {
+    let fade = clamp(1.0 - in.dissolve, 0.0, 1.0);
+    let atlas = u32(max(in.atlas_id + 0.5, 0.0));
+    let n = normalize(in.world_normal);
+    let v = normalize(in.view_dir);
+    let ndotv = abs(dot(n, v));
+
+    let sim_time = u_camera.cam_right.w;
+    let along = in.local_pos.x;
+    let tele_mix = in.local_pos.y;
+    let half_len = in.local_pos.z;
+    let vis = in.color.a * fade;
+
+    let edge_soft = smoothstep(0.0, 0.24, ndotv);
+    if (tele_mix > 0.98) {
+        let pulse = 0.80 + 0.20 * sin(sim_time * 24.0);
+        let core = pow(ndotv, 2.2) * edge_soft;
+        let rgb = (in.color.rgb * 0.65 * pulse + vec3<f32>(core * 1.05)) * edge_soft * vis;
+        return vec4<f32>(rgb, 0.0);
+    }
+
+    let core = pow(ndotv, 4.2) * edge_soft;
+    let sheath = pow(ndotv, 1.35) * edge_soft;
+    var cap_fade = smoothstep(0.0, 0.015, along) * (1.0 - smoothstep(0.95, 1.0, along));
+    var sheath_rgb = in.color.rgb;
+    var flare = 0.0;
+
+    if (atlas == 6u) {
+        let band = along * half_len * 0.07 - sim_time * 1.15 + ndotv * 0.45;
+        sheath_rgb = in.color.rgb * rainbow_palette3d(band);
+        let wave = 0.86 + 0.20 * sin(along * half_len * 1.1 - sim_time * 26.0);
+        cap_fade = (1.0 - smoothstep(0.84, 1.0, along)) * wave;
+        flare = exp(-along * along * 28.0) * 0.78 * edge_soft;
+    } else if (atlas == 7u) {
+        cap_fade = smoothstep(0.0, 0.28, along);
+        flare = exp(-pow(1.0 - along, 2.0) * 32.0) * 0.65 * edge_soft;
+    } else {
+        let shimmer = 0.94 + 0.08 * sin(along * half_len * 1.6 - sim_time * 22.0);
+        cap_fade = cap_fade * shimmer;
+        flare = exp(-along * along * 110.0) * 0.35 * edge_soft;
+    }
+
+    let out_rgb = (sheath_rgb * (sheath * clamp(in.emissive, 0.85, 1.28))
+        + vec3<f32>(core * 0.92 + flare)) * cap_fade * vis;
+    return vec4<f32>(out_rgb, 0.0);
 }

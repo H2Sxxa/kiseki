@@ -12,8 +12,10 @@ mod bridge;
 mod browser;
 #[cfg(target_arch = "wasm32")]
 use browser as bridge;
+mod bloom;
 mod config;
 mod docs;
+mod gpu_driven;
 mod mesh3d;
 mod scene_lines;
 mod session;

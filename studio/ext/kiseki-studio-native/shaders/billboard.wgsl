@@ -338,13 +338,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let origin_d = length(in.local_uv - vec2<f32>(-half_len, 0.0)) / (tube_r * max(beam_width_scale, 0.35) * 1.05);
             let origin_pin = exp(-origin_d * origin_d * 3.8) * 0.72 * reach_fade;
 
-            let core = exp(-norm_d * norm_d * 6.8) * cap_fade;
-            let body = exp(-norm_d * norm_d * 1.95) * shimmer * cap_fade;
-            let halo = exp(-norm_d * norm_d * 0.78) * 0.48 * cap_fade;
+            let core = exp(-norm_d * norm_d * 7.5) * cap_fade;
+            let body = exp(-norm_d * norm_d * 2.35) * shimmer * cap_fade;
+            let halo = exp(-norm_d * norm_d * 0.95) * 0.26 * cap_fade;
 
             let vis = in.color.a * fade;
-            let out_rgb = (in.color.rgb * (halo + body * clamp(glow_boost, 1.0, 1.65))
-                + vec3<f32>(core * 1.25 + origin_pin)) * vis;
+            let out_rgb = (in.color.rgb * (halo + body * clamp(glow_boost, 0.9, 1.32))
+                + vec3<f32>(core * 0.92 + origin_pin * 0.65)) * vis;
             if (max(out_rgb.r, max(out_rgb.g, out_rgb.b)) <= 0.002) {
                 discard;
             }

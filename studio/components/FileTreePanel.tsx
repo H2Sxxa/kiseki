@@ -62,6 +62,7 @@ import {
   workspaceName,
   workspacePath,
 } from "../store/studioStore";
+import { isEditorOpen, setEditorOpen } from "../store/preferencesStore";
 import { STUDIO_RADIUS, studioTokens } from "../ui";
 
 type ResourceKind = FileSummary["kind"];
@@ -117,6 +118,27 @@ export function FileTreePanel() {
   const expandedShaders = signal(true);
   const renamingIndex = signal<number | null>(null);
   const renameDraft = signal("");
+  let lastClickIdx = -1;
+  let lastClickAt = 0;
+
+  const openFileInEditor = (idx: number) => {
+    selectDmkFile(idx);
+    if (!isEditorOpen()) {
+      setEditorOpen(true);
+    }
+  };
+
+  const handleFilePress = (idx: number) => {
+    const now = Date.now();
+    const isDoubleClick = idx === lastClickIdx && now - lastClickAt <= 350;
+    lastClickIdx = isDoubleClick ? -1 : idx;
+    lastClickAt = isDoubleClick ? 0 : now;
+    if (isDoubleClick) {
+      openFileInEditor(idx);
+    } else {
+      selectDmkFile(idx);
+    }
+  };
 
   const isCategoryExpanded = (kind: ResourceKind) => {
     if (kind === "dmk") return expandedSpells();
@@ -488,7 +510,7 @@ export function FileTreePanel() {
                                 trigger={
                                   <BaseButton
                                     selected={isFocused}
-                                    onPress={() => selectDmkFile(idx)}
+                                    onPress={() => handleFilePress(idx)}
                                     class={isFocused ? "bg-m3-primary-container" : ""}
                                     style={{
                                       flex: 1,
@@ -584,7 +606,7 @@ export function FileTreePanel() {
                                 <MenuItem
                                   leadingIcon={<Icon source={PLAY_ARROW} size={18} />}
                                   label={t("fileTree.menu.open")}
-                                  onSelect={() => selectDmkFile(idx)}
+                                  onSelect={() => openFileInEditor(idx)}
                                 />
                                 {file.kind === "world" && !isActiveWorld ? (
                                   <MenuItem

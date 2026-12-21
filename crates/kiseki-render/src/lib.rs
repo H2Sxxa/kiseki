@@ -15,7 +15,10 @@ pub use batch::{SemanticInstance, SemanticRenderFrame};
 pub use camera::CameraSnapshot;
 pub use culling::{LodThresholds, LodTier, ViewFrustum};
 pub use engine::{KisekiEngine, TerrainBarrierContext};
-pub use export::{ExportBatch, ExportInstanceAbi, LodExportBatches, ParallelExtractScratch};
+pub use export::{
+    ExportBatch, ExportInstanceAbi, GpuSegmentAbi, GpuSegmentBatch, LodExportBatches,
+    ParallelExtractScratch,
+};
 
 /// Continuous simulation timestamp accepted by render extraction.
 pub use kiseki_core::SimTime;

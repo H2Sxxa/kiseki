@@ -11,7 +11,9 @@ use rayon::prelude::*;
 use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::camera::CameraSnapshot;
 use crate::culling::{LodThresholds, LodTier, ViewFrustum};
-use crate::export::{ExportBatch, ExportInstanceAbi, LodExportBatches, ParallelExtractScratch};
+use crate::export::{
+    ExportBatch, ExportInstanceAbi, GpuSegmentBatch, LodExportBatches, ParallelExtractScratch,
+};
 
 /// Borrowed terrain environment and `t_wall` barrier passed to terrain-coupled render extraction.
 pub struct TerrainBarrierContext<'a, E: EnvironmentField> {
@@ -543,6 +545,18 @@ impl KisekiEngine {
         })?;
 
         Ok(())
+    }
+
+    /// Exports all immutable closed-form trajectory segments of `world` into a zero-copy
+    /// [`GpuSegmentBatch`] for upload-once GPU-driven evaluation (wgpu, Vulkan, DX12, Metal, WebGPU).
+    ///
+    /// Returns `None` if `world` uses anchors, `color_cycle`, or exceeds `max_segments`.
+    pub fn export_gpu_segments(
+        &self,
+        world: &SimulationWorld,
+        max_segments: usize,
+    ) -> Option<GpuSegmentBatch> {
+        GpuSegmentBatch::pack_from_world(world, max_segments)
     }
 
     #[inline]

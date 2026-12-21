@@ -4,6 +4,7 @@
 //! `#[repr(C)]` or `bytemuck::Pod`.
 
 use bytemuck::{Pod, Zeroable};
+use kiseki_core::{SegmentId, SimulationWorld, TrajectoryPrimitive};
 
 use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::culling::LodTier;
@@ -132,5 +133,214 @@ impl ParallelExtractScratch {
             .chain(core::iter::once(&self.fallback_buffer))
             .filter(|buf| !buf.is_empty())
             .map(|buf| bytemuck::cast_slice(buf.as_slice()))
+    }
+}
+
+/// Fixed-layout 176-byte (`11 x vec4<f32>`) GPU-resident immutable closed-form trajectory segment.
+///
+/// Designed for upload-once GPU-driven rendering backends (wgpu, Vulkan, DX12, Metal, WebGPU)
+/// that evaluate closed-form trajectories, `LifecycleEnvelope`, frustum culling, and indirect
+/// draw arguments directly in a Compute Shader with zero per-frame CPU→GPU instance upload.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct GpuSegmentAbi {
+    /// `[t_start, t_end, bounding_radius, traj_kind]`
+    /// (`0 = Static`, `1 = Linear`, `2 = ConstantAcceleration`, `3 = CircularArc`, `4 = CubicHermite`).
+    pub time_meta: [f32; 4],
+    /// Trajectory parameter block 0 (`origin/center/p0` + `radius/duration`).
+    pub p0: [f32; 4],
+    /// Trajectory parameter block 1 (`velocity/v0` or `CircularArc` angles).
+    pub p1: [f32; 4],
+    /// Trajectory parameter block 2 (`acceleration` or `CubicHermite` `p1.yz, v1.xy`).
+    pub p2: [f32; 4],
+    /// Trajectory parameter block 3 (`CubicHermite` `v1.z`).
+    pub p3: [f32; 4],
+    /// Base linear RGBA color at `tau = 0`.
+    pub color_rgba: [f32; 4],
+    /// Linear per-second RGBA color rate.
+    pub color_rate: [f32; 4],
+    /// `[emissive, dissolve_start, dissolve_duration, atlas_id]`.
+    pub mat_meta: [f32; 4],
+    /// `[telegraph, expand, collapse, envelope_lifetime (< 0.0 => none)]`.
+    pub env_meta: [f32; 4],
+    /// `[bounce_count, trigger_generation, base_params[2], base_params[3]]`.
+    pub params: [f32; 4],
+    /// `[half_axis.xyz, tube_radius]`.
+    pub shape_extent: [f32; 4],
+}
+
+/// Contiguous zero-copy GPU-resident segment buffer exported once per immutable world revision.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuSegmentBatch {
+    /// Immutable closed-form segments ready for upload-once GPU Storage Buffer handoff.
+    pub segments: Vec<GpuSegmentAbi>,
+}
+
+impl GpuSegmentBatch {
+    /// Packs all immutable segments of `world` into a zero-copy GPU-resident batch.
+    ///
+    /// Returns `None` if any unit uses an `AnchorId` or `color_cycle`, or if the world exceeds
+    /// `max_segments` (callers should fall back to per-frame `ExportBatch` extraction).
+    pub fn pack_from_world(world: &SimulationWorld, max_segments: usize) -> Option<Self> {
+        let units = world.units();
+        let unit_count = units.len();
+        if unit_count == 0 {
+            return Some(Self::default());
+        }
+        let mut segments = Vec::with_capacity(unit_count.min(max_segments));
+
+        for i in 0..unit_count {
+            if units.anchor[i].is_some() {
+                return None;
+            }
+            let t_birth = units.t_birth[i];
+            let unit_end = units.t_raw_death[i].min(units.t_kill[i]);
+            let offset = units.seg_offset[i];
+            let count = units.seg_count[i];
+
+            for k in 0..count {
+                let seg_id = SegmentId(offset.wrapping_add(k));
+                let rec = world.segment_record(seg_id)?;
+                let prog = &rec.header.appearance;
+                if prog.color_cycle.is_some() {
+                    return None;
+                }
+                let t_start = rec.t_start.max(t_birth);
+                let t_end = rec.t_end.min(unit_end);
+                if t_end <= t_start {
+                    continue;
+                }
+                if segments.len() >= max_segments {
+                    return None;
+                }
+
+                let (traj_kind, p0, p1, p2, p3) = match rec.trajectory {
+                    TrajectoryPrimitive::Static { origin } => (
+                        0.0_f32,
+                        [origin.x as f32, origin.y as f32, origin.z as f32, 0.0],
+                        [0.0; 4],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ),
+                    TrajectoryPrimitive::Linear { origin, velocity } => (
+                        1.0,
+                        [origin.x as f32, origin.y as f32, origin.z as f32, 0.0],
+                        [velocity.x as f32, velocity.y as f32, velocity.z as f32, 0.0],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ),
+                    TrajectoryPrimitive::ConstantAcceleration {
+                        origin,
+                        velocity,
+                        acceleration,
+                    } => (
+                        2.0,
+                        [origin.x as f32, origin.y as f32, origin.z as f32, 0.0],
+                        [velocity.x as f32, velocity.y as f32, velocity.z as f32, 0.0],
+                        [
+                            acceleration.x as f32,
+                            acceleration.y as f32,
+                            acceleration.z as f32,
+                            0.0,
+                        ],
+                        [0.0; 4],
+                    ),
+                    TrajectoryPrimitive::CircularArc {
+                        center,
+                        radius,
+                        initial_angle,
+                        angular_velocity,
+                        axial_velocity,
+                    } => (
+                        3.0,
+                        [
+                            center.x as f32,
+                            center.y as f32,
+                            center.z as f32,
+                            radius as f32,
+                        ],
+                        [
+                            initial_angle as f32,
+                            angular_velocity as f32,
+                            axial_velocity as f32,
+                            0.0,
+                        ],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ),
+                    TrajectoryPrimitive::CubicHermite {
+                        p0,
+                        v0,
+                        p1,
+                        v1,
+                        duration,
+                    } => (
+                        4.0,
+                        [p0.x as f32, p0.y as f32, p0.z as f32, duration as f32],
+                        [v0.x as f32, v0.y as f32, v0.z as f32, p1.x as f32],
+                        [p1.y as f32, p1.z as f32, v1.x as f32, v1.y as f32],
+                        [v1.z as f32, 0.0, 0.0, 0.0],
+                    ),
+                };
+
+                let emissive = (prog.base_emissive
+                    + prog.emissive_per_bounce * rec.header.bounce_count as f32)
+                    .max(0.0);
+                let env_meta = match prog.envelope {
+                    Some(e) if !e.is_none() => [
+                        e.telegraph,
+                        e.expand,
+                        e.collapse,
+                        if prog.envelope_lifetime.is_finite() {
+                            prog.envelope_lifetime as f32
+                        } else {
+                            0.0
+                        },
+                    ],
+                    _ => [0.0, 0.0, 0.0, -1.0],
+                };
+                let t_end_f32 = if t_end.is_finite() {
+                    t_end as f32
+                } else {
+                    1e30_f32
+                };
+
+                segments.push(GpuSegmentAbi {
+                    time_meta: [
+                        t_start as f32,
+                        t_end_f32,
+                        rec.header.bounding_radius as f32,
+                        traj_kind,
+                    ],
+                    p0,
+                    p1,
+                    p2,
+                    p3,
+                    color_rgba: prog.base_color,
+                    color_rate: prog.color_rate,
+                    mat_meta: [
+                        emissive,
+                        prog.dissolve_start as f32,
+                        prog.dissolve_duration as f32,
+                        prog.atlas_id as f32,
+                    ],
+                    env_meta,
+                    params: [
+                        rec.header.bounce_count as f32,
+                        rec.header.trigger_generation as f32,
+                        prog.base_params[2],
+                        prog.base_params[3],
+                    ],
+                    shape_extent: prog.shape_extent,
+                });
+            }
+        }
+
+        Some(Self { segments })
+    }
+
+    /// Returns a zero-copy byte slice view for direct GPU Storage Buffer upload.
+    pub fn as_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.segments)
     }
 }
