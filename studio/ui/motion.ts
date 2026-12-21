@@ -1,18 +1,12 @@
-import type {
-  LayoutAnimationConfig,
-  MotionPlayOptions,
-  MotionSpec,
-} from "nsh";
+import type { LayoutAnimationConfig, MotionSpec } from "nsh";
 import { M3 } from "nsh-m3";
-
-type SpringSpec = NonNullable<MotionPlayOptions["spring"]>;
 
 /** Material 3 Expressive spring physics tokens sourced from `nsh-m3`. */
 export const M3_SPRING = {
-  fastSpatial: M3.motion("fastSpatial") as SpringSpec,
-  defaultSpatial: M3.motion("defaultSpatial") as SpringSpec,
-  slowSpatial: M3.motion("slowSpatial") as SpringSpec,
-  fastEffects: M3.motion("fastEffects") as SpringSpec,
+  fastSpatial: M3.motion("fastSpatial"),
+  defaultSpatial: M3.motion("defaultSpatial"),
+  slowSpatial: M3.motion("slowSpatial"),
+  fastEffects: M3.motion("fastEffects"),
 } as const;
 
 /** Reusable `MotionSpec` keyframe presets for `createMotion(...)`. */
@@ -55,9 +49,5 @@ export const M3_MOTION = {
 } as const;
 
 /** M3 Expressive layout spring config for `LayoutAnimation.configureNext(...)`. */
-export const M3_LAYOUT_SPRING: LayoutAnimationConfig = {
-  duration: 280,
-  create: { type: "spring", springDamping: 0.82, property: "opacity" },
-  update: { type: "spring", springDamping: 0.85 },
-  delete: { type: "easeOut", property: "opacity" },
-};
+export const M3_LAYOUT_SPRING: LayoutAnimationConfig =
+  M3.layoutSpring("defaultSpatial");

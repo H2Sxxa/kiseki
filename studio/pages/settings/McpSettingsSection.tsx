@@ -1,5 +1,4 @@
 import { cleanup, Clipboard, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   mcpAddr,
@@ -9,8 +8,8 @@ import {
   mcpRunning,
   setMcpBridge,
 } from "../../store/studioStore";
-import { Button, Card } from "nsh-m3";
-import { STUDIO_RADIUS, studioTokens } from "../../ui";
+import { Button, Card, TextField } from "nsh-m3";
+import { studioTokens } from "../../ui";
 import { JsonCodeBlock } from "./JsonCodeBlock";
 import {
   SettingsCard,
@@ -150,23 +149,16 @@ export function McpSettingsSection() {
           title={() => t("settings.mcp.port")}
           description={() => t("settings.mcp.portDesc")}
         >
-          <Input
+          <TextField
+            variant="outlined"
+            size="compact"
             value={portDraft()}
             onChange={({ value }) => {
               portDraft.set(value);
               mcpFeedback.set("");
             }}
             onSubmit={applyMcpPort}
-            class="bg-m3-surface-container-high text-m3-on-surface border-m3-outline-variant"
-            style={{
-              width: 92,
-              height: 36,
-              paddingLeft: 10,
-              paddingRight: 10,
-              borderRadius: STUDIO_RADIUS.md,
-              borderWidth: 1,
-              fontSize: 13,
-            }}
+            style={{ width: 96 }}
           />
           <Button
             label={t("settings.mcp.apply")}

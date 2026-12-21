@@ -1,19 +1,17 @@
 import { createMotion, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   Button,
   Card,
   Divider,
   Icon,
-  IconButton,
   M3,
+  SearchBar,
   Sidebar,
   SidebarItem,
 } from "nsh-m3";
 import {
   AUTO_AWESOME,
-  CLOSE,
   CODE,
   EXPLORE,
   EXTENSION,
@@ -27,7 +25,7 @@ import {
   navigateTo,
   type DocGuideId,
 } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING, STUDIO_RADIUS } from "../ui";
+import { M3_MOTION, M3_SPRING } from "../ui";
 import { MarkdownView } from "./docs/MarkdownView";
 
 interface GuideNavItem {
@@ -87,7 +85,7 @@ export function DocsPage() {
           header={
             <View style={{ gap: 10, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <Icon source={MENU_BOOK} size={20} class="text-m3-primary" />
+                <Icon source={MENU_BOOK} size={20} color="primary" />
                 <Text
                   class="text-m3-on-surface"
                   style={{ ...M3.typography("titleMedium"), fontWeight: "600" }}
@@ -96,40 +94,12 @@ export function DocsPage() {
                 </Text>
               </View>
 
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                <Input
-                  value={filterQuery()}
-                  placeholder={t("docs.searchPlaceholder")}
-                  onChange={({ value }) => filterQuery.set(value)}
-                  class="bg-m3-surface-container-high text-m3-on-surface border-m3-outline-variant"
-                  style={{
-                    flex: 1,
-                    height: 32,
-                    borderRadius: STUDIO_RADIUS.sm,
-                    borderWidth: 1,
-                    paddingHorizontal: 10,
-                    fontSize: 12,
-                  }}
-                />
-                {() =>
-                  filterQuery().length > 0 ? (
-                    <IconButton
-                      accessibilityLabel="Clear"
-                      variant="text"
-                      size={28}
-                      onPress={() => filterQuery.set("")}
-                    >
-                      <Icon source={CLOSE} size={15} />
-                    </IconButton>
-                  ) : null
-                }
-              </View>
+              <SearchBar
+                size={32}
+                value={filterQuery()}
+                placeholder={t("docs.searchPlaceholder")}
+                onChange={({ value }) => filterQuery.set(value)}
+              />
             </View>
           }
         >

@@ -1,5 +1,4 @@
 import { createMotion, platform, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   Badge,
@@ -10,8 +9,10 @@ import {
   Divider,
   Icon,
   IconButton,
+  LinearProgressIndicator,
   List,
   ListItem,
+  TextField,
   Tooltip,
 } from "nsh-m3";
 import {
@@ -422,7 +423,7 @@ export function PlayerMenuPopover() {
                       <Icon
                         source={st.ffmpegAvailable ? CHECK : CLOSE}
                         size={14}
-                        class={st.ffmpegAvailable ? "text-m3-primary" : "text-m3-error"}
+                        color={st.ffmpegAvailable ? "primary" : "error"}
                       />
                       <Text
                         class="text-m3-on-surface-variant"
@@ -435,20 +436,13 @@ export function PlayerMenuPopover() {
                     </View>
 
                     {!st.ffmpegAvailable ? (
-                      <Input
+                      <TextField
+                        variant="filled"
+                        size={32}
                         value={ffmpegPath()}
                         placeholder={t("export.ffmpegPathPlaceholder")}
                         onChange={({ value }) => ffmpegPath.set(value)}
                         onSubmit={() => refreshExportStatus(true, ffmpegPath())}
-                        style={{
-                          height: 28,
-                          fontSize: 11.5,
-                          color: studioTokens().text.primary,
-                          backgroundColor: studioTokens().surface.dim,
-                          borderRadius: 6,
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                        }}
                       />
                     ) : null}
 
@@ -460,7 +454,7 @@ export function PlayerMenuPopover() {
                       >
                         {t("export.format")}
                       </Text>
-                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                      <ButtonGroup variant="connected" size="extraSmall" style={{ width: "100%" }}>
                         {FORMAT_OPTIONS.map((opt) => (
                           <ButtonGroupItem
                             label={opt.label}
@@ -481,7 +475,7 @@ export function PlayerMenuPopover() {
                       >
                         {`${t("export.resolution")} · ${res.width}×${res.height}`}
                       </Text>
-                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                      <ButtonGroup variant="connected" size="extraSmall" style={{ width: "100%" }}>
                         {RES_PRESETS.map((p, idx) => (
                           <ButtonGroupItem
                             label={p.label}
@@ -503,7 +497,7 @@ export function PlayerMenuPopover() {
                         >
                           {t("export.fps")}
                         </Text>
-                        <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                        <ButtonGroup variant="connected" size="extraSmall" style={{ width: "100%" }}>
                           {([30, 60] as const).map((f) => (
                             <ButtonGroupItem
                               label={`${f}`}
@@ -523,7 +517,7 @@ export function PlayerMenuPopover() {
                         >
                           {t("export.cameraMotion")}
                         </Text>
-                        <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                        <ButtonGroup variant="connected" size="extraSmall" style={{ width: "100%" }}>
                           <ButtonGroupItem
                             label={t("export.motionStatic")}
                             selected={camMotion() === "static"}
@@ -543,7 +537,7 @@ export function PlayerMenuPopover() {
                     </View>
 
                     {camMotion() === "orbit" ? (
-                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                      <ButtonGroup variant="connected" size="extraSmall" style={{ width: "100%" }}>
                         {ORBIT_SPEEDS.map((spd) => (
                           <ButtonGroupItem
                             label={`${spd}°/s`}
@@ -564,7 +558,7 @@ export function PlayerMenuPopover() {
                       >
                         {t("export.cameraPreset")}
                       </Text>
-                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                      <ButtonGroup variant="connected" size="extraSmall" style={{ width: "100%" }}>
                         {(
                           [
                             ["current", t("export.cameraCurrent")],
@@ -593,22 +587,10 @@ export function PlayerMenuPopover() {
                         >
                           {`${t("export.rendering")} ${st.currentFrame} / ${st.totalFrames} (${pct}%)`}
                         </Text>
-                        <View
-                          style={{
-                            height: 6,
-                            borderRadius: 3,
-                            overflow: "hidden",
-                            backgroundColor: studioTokens().surface.dim,
-                          }}
-                        >
-                          <View
-                            class="bg-m3-primary"
-                            style={{
-                              width: `${pct}%`,
-                              height: 6,
-                            }}
-                          />
-                        </View>
+                        <LinearProgressIndicator
+                          value={pct / 100}
+                          thickness={6}
+                        />
                         <Button
                           label={t("export.cancelButton")}
                           variant="tonal"

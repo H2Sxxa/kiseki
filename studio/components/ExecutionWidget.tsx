@@ -32,7 +32,7 @@ export function ExecutionWidget() {
           <Icon
             source={MONITORING}
             size={15}
-            class="text-m3-primary"
+            color="primary"
           />
           <Text
             class="text-m3-on-surface"
