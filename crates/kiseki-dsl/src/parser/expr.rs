@@ -1,4 +1,6 @@
-//! Parser for `.dmk` analytical trajectory and SDF expressions.
+//! Parser for semicolon-free v1 `.dmk` analytical trajectory and SDF expressions.
+
+use kiseki_ir::Vec3;
 
 use crate::ast::{SdfExpr, TrajectoryExpr};
 use crate::error::DslError;
@@ -10,66 +12,210 @@ pub(crate) fn parse_trajectory_expr(
     line: usize,
     consts: &ConstEnv,
 ) -> Result<TrajectoryExpr, DslError> {
+    let text = text.trim();
     if let Some(inner) = text.strip_prefix("static(").and_then(|s| s.strip_suffix(')')) {
-        return Ok(TrajectoryExpr::Static {
-            origin: parse_vec3(inner, line, consts)?,
-        });
+        return parse_static_expr(inner.trim(), line, consts);
     }
     if let Some(inner) = text.strip_prefix("linear(").and_then(|s| s.strip_suffix(')')) {
-        let parts = split_top_level(inner, ';');
-        if parts.len() != 2 {
-            return Err(DslError::Parse {
-                line,
-                message: "linear(...) requires 'origin; velocity'".to_string(),
-            });
-        }
-        return Ok(TrajectoryExpr::Linear {
-            origin: parse_vec3(parts[0], line, consts)?,
-            velocity: parse_vec3(parts[1], line, consts)?,
-        });
+        return parse_linear_expr(inner.trim(), line, consts);
     }
     if let Some(inner) = text.strip_prefix("accel(").and_then(|s| s.strip_suffix(')')) {
-        let parts = split_top_level(inner, ';');
-        if parts.len() != 3 {
-            return Err(DslError::Parse {
-                line,
-                message: "accel(...) requires 'origin; velocity; acceleration'".to_string(),
-            });
-        }
-        return Ok(TrajectoryExpr::ConstantAcceleration {
-            origin: parse_vec3(parts[0], line, consts)?,
-            velocity: parse_vec3(parts[1], line, consts)?,
-            acceleration: parse_vec3(parts[2], line, consts)?,
-        });
+        return parse_accel_expr(inner.trim(), line, consts);
     }
     if let Some(inner) = text.strip_prefix("arc(").and_then(|s| s.strip_suffix(')')) {
-        let parts = split_top_level(inner, ';');
-        if parts.len() != 4 && parts.len() != 5 {
-            return Err(DslError::Parse {
-                line,
-                message: "arc(...) requires 'center; radius; angle_deg; omega_deg [; vy]'"
-                    .to_string(),
-            });
-        }
-        let axial_velocity = if parts.len() == 5 {
-            parse_f64(parts[4].trim(), line, consts)?
-        } else {
-            0.0
-        };
-        return Ok(TrajectoryExpr::CircularArc {
-            center: parse_vec3(parts[0], line, consts)?,
-            radius: parse_f64(parts[1].trim(), line, consts)?,
-            initial_angle_deg: parse_f64(parts[2].trim(), line, consts)?,
-            angular_velocity_deg: parse_f64(parts[3].trim(), line, consts)?,
-            axial_velocity,
-        });
+        return parse_arc_expr(inner.trim(), line, consts);
     }
     if let Some(inner) = text.strip_prefix("spline(").and_then(|s| s.strip_suffix(')')) {
-        return parse_spline_expr(inner, line, consts);
+        return parse_spline_expr(inner.trim(), line, consts);
     }
     Err(DslError::Parse {
         line,
         message: format!("unknown trajectory expression '{text}'"),
+    })
+}
+
+fn parse_static_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<TrajectoryExpr, DslError> {
+    if inner.is_empty() {
+        return Ok(TrajectoryExpr::Static { origin: Vec3::ZERO });
+    }
+    let val = if let Some((k, v)) = inner.split_once(':') {
+        if k.trim() != "origin" {
+            return Err(DslError::Parse {
+                line,
+                message: format!("unknown static(...) argument '{}'", k.trim()),
+            });
+        }
+        v.trim()
+    } else {
+        inner
+    };
+    Ok(TrajectoryExpr::Static {
+        origin: parse_vec3(val, line, consts)?,
+    })
+}
+
+fn parse_linear_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<TrajectoryExpr, DslError> {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.is_empty() {
+        return Err(DslError::Parse {
+            line,
+            message: "linear(...) requires a speed, velocity vector '(vx, vy, vz)', or named args"
+                .to_owned(),
+        });
+    }
+    // Single positional shorthand: `linear(7.5)` or `linear((7.5, 0, 0))`
+    if args.len() == 1 && !args[0].contains(':') {
+        let velocity = if args[0].starts_with('(') {
+            parse_vec3(args[0], line, consts)?
+        } else {
+            let speed = parse_f64(args[0], line, consts)?;
+            Vec3::new(speed, 0.0, 0.0)
+        };
+        return Ok(TrajectoryExpr::Linear {
+            origin: Vec3::ZERO,
+            velocity,
+        });
+    }
+    let mut origin = Vec3::ZERO;
+    let mut velocity: Option<Vec3> = None;
+    for arg in args {
+        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("expected 'key: value' in linear(...), found '{arg}'"),
+        })?;
+        match k.trim() {
+            "origin" => origin = parse_vec3(v.trim(), line, consts)?,
+            "vel" => velocity = Some(parse_vec3(v.trim(), line, consts)?),
+            "speed" => {
+                let s = parse_f64(v.trim(), line, consts)?;
+                velocity = Some(Vec3::new(s, 0.0, 0.0));
+            }
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown linear(...) argument '{other}'"),
+                });
+            }
+        }
+    }
+    let velocity = velocity.ok_or_else(|| DslError::Parse {
+        line,
+        message: "linear(...) requires 'vel: (vx, vy, vz)' or 'speed: <f64>'".to_owned(),
+    })?;
+    Ok(TrajectoryExpr::Linear { origin, velocity })
+}
+
+fn parse_accel_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<TrajectoryExpr, DslError> {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.is_empty() {
+        return Err(DslError::Parse {
+            line,
+            message: "accel(...) requires named arguments 'vel: (...), acc: (...)'".to_owned(),
+        });
+    }
+    let mut origin = Vec3::ZERO;
+    let mut velocity = Vec3::ZERO;
+    let mut acceleration: Option<Vec3> = None;
+    for arg in args {
+        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("expected 'key: value' in accel(...), found '{arg}'"),
+        })?;
+        match k.trim() {
+            "origin" => origin = parse_vec3(v.trim(), line, consts)?,
+            "vel" => velocity = parse_vec3(v.trim(), line, consts)?,
+            "acc" => acceleration = Some(parse_vec3(v.trim(), line, consts)?),
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown accel(...) argument '{other}'"),
+                });
+            }
+        }
+    }
+    let acceleration = acceleration.ok_or_else(|| DslError::Parse {
+        line,
+        message: "accel(...) requires 'acc: (ax, ay, az)'".to_owned(),
+    })?;
+    Ok(TrajectoryExpr::ConstantAcceleration {
+        origin,
+        velocity,
+        acceleration,
+    })
+}
+
+fn parse_arc_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<TrajectoryExpr, DslError> {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.is_empty() {
+        return Err(DslError::Parse {
+            line,
+            message: "arc(...) requires named arguments (e.g. 'radius: 2.5, omega: 120.0')"
+                .to_owned(),
+        });
+    }
+    let mut center = Vec3::ZERO;
+    let mut radius: Option<f64> = None;
+    let mut initial_angle_deg = 0.0;
+    let mut angular_velocity_deg = 0.0;
+    let mut axial_velocity = 0.0;
+
+    for arg in args {
+        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("expected 'key: value' in arc(...), found '{arg}'"),
+        })?;
+        match k.trim() {
+            "center" => center = parse_vec3(v.trim(), line, consts)?,
+            "radius" => radius = Some(parse_f64(v.trim(), line, consts)?),
+            "angle" => initial_angle_deg = parse_f64(v.trim(), line, consts)?,
+            "omega" => angular_velocity_deg = parse_f64(v.trim(), line, consts)?,
+            "vy" => axial_velocity = parse_f64(v.trim(), line, consts)?,
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown arc(...) argument '{other}'"),
+                });
+            }
+        }
+    }
+    let radius = radius.ok_or_else(|| DslError::Parse {
+        line,
+        message: "arc(...) requires 'radius: <f64>'".to_owned(),
+    })?;
+    Ok(TrajectoryExpr::CircularArc {
+        center,
+        radius,
+        initial_angle_deg,
+        angular_velocity_deg,
+        axial_velocity,
     })
 }
 
@@ -78,28 +224,55 @@ fn parse_spline_expr(
     line: usize,
     consts: &ConstEnv,
 ) -> Result<TrajectoryExpr, DslError> {
-    let parts = split_top_level(inner, ';');
-    if parts.len() != 2 {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.len() != 2 {
         return Err(DslError::Parse {
             line,
-            message: "spline(...) requires '(x0,y0,z0), (x1,y1,z1), ...; duration'".to_string(),
+            message: "spline(...) requires '[(x0, y0, z0), ...], duration: <f64>'".to_owned(),
         });
     }
+    let list_inner = args[0]
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| DslError::Parse {
+            line,
+            message: format!(
+                "spline(...) first argument must be a '[...]' waypoint list, found '{}'",
+                args[0]
+            ),
+        })?;
     let mut waypoints = Vec::new();
-    for raw_pt in split_top_level(parts[0], ',') {
+    for raw_pt in split_top_level(list_inner, ',') {
         let trimmed = raw_pt.trim();
-        let coords = trimmed
-            .strip_prefix('(')
-            .and_then(|s| s.strip_suffix(')'))
-            .ok_or_else(|| DslError::Parse {
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !trimmed.starts_with('(') || !trimmed.ends_with(')') {
+            return Err(DslError::Parse {
                 line,
                 message: format!(
                     "expected parenthesized spline waypoint '(x, y, z)', found '{trimmed}'"
                 ),
-            })?;
-        waypoints.push(parse_vec3(coords, line, consts)?);
+            });
+        }
+        waypoints.push(parse_vec3(trimmed, line, consts)?);
     }
-    let duration = parse_f64(parts[1].trim(), line, consts)?;
+    let dur_str = if let Some((k, v)) = args[1].split_once(':') {
+        if k.trim() != "duration" {
+            return Err(DslError::Parse {
+                line,
+                message: format!("expected 'duration: <f64>' in spline(...), found '{}'", args[1]),
+            });
+        }
+        v.trim()
+    } else {
+        args[1]
+    };
+    let duration = parse_f64(dur_str, line, consts)?;
     Ok(TrajectoryExpr::Spline {
         waypoints,
         duration,
@@ -113,23 +286,24 @@ pub(crate) fn parse_sdf_expr(
 ) -> Result<SdfExpr, DslError> {
     let text = text.trim();
     if let Some(inner) = text.strip_prefix("sphere(").and_then(|s| s.strip_suffix(')')) {
+        let inner = inner.trim();
+        let r_str = if let Some((k, v)) = inner.split_once(':') {
+            if k.trim() != "radius" {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown sphere(...) argument '{}'", k.trim()),
+                });
+            }
+            v.trim()
+        } else {
+            inner
+        };
         return Ok(SdfExpr::Sphere {
-            radius: parse_f64(inner.trim(), line, consts)?,
+            radius: parse_f64(r_str, line, consts)?,
         });
     }
     if let Some(inner) = text.strip_prefix("capsule(").and_then(|s| s.strip_suffix(')')) {
-        let parts = split_top_level(inner, ';');
-        if parts.len() != 3 {
-            return Err(DslError::Parse {
-                line,
-                message: "capsule(...) requires 'start; end; radius'".to_string(),
-            });
-        }
-        return Ok(SdfExpr::Capsule {
-            start: parse_vec3(parts[0], line, consts)?,
-            end: parse_vec3(parts[1], line, consts)?,
-            radius: parse_f64(parts[2].trim(), line, consts)?,
-        });
+        return parse_capsule_expr(inner.trim(), line, consts);
     }
     if let Some(inner) = text.strip_prefix("union(").and_then(|s| s.strip_suffix(')')) {
         let args = split_top_level(inner, ',');
@@ -155,10 +329,22 @@ pub(crate) fn parse_sdf_expr(
                 message: "smooth_union(a, b, k) requires 3 arguments".to_string(),
             });
         }
+        let k_raw = args[2].trim();
+        let k_str = if let Some((k, v)) = k_raw.split_once(':') {
+            if k.trim() != "k" {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown smooth_union argument '{}'", k.trim()),
+                });
+            }
+            v.trim()
+        } else {
+            k_raw
+        };
         return Ok(SdfExpr::SmoothUnion {
             a: Box::new(parse_sdf_expr(args[0], line, consts)?),
             b: Box::new(parse_sdf_expr(args[1], line, consts)?),
-            k: parse_f64(args[2].trim(), line, consts)?,
+            k: parse_f64(k_str, line, consts)?,
         });
     }
     if let Some(inner) = text
@@ -201,6 +387,63 @@ pub(crate) fn parse_sdf_expr(
         line,
         message: format!("unknown SDF expression '{text}'"),
     })
+}
+
+fn parse_capsule_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SdfExpr, DslError> {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.len() != 3 {
+        return Err(DslError::Parse {
+            line,
+            message: "capsule(...) requires 3 arguments: '(ax, ay, az), (bx, by, bz), radius: r'"
+                .to_owned(),
+        });
+    }
+    let mut start: Option<Vec3> = None;
+    let mut end: Option<Vec3> = None;
+    let mut radius: Option<f64> = None;
+    for (idx, arg) in args.iter().enumerate() {
+        if let Some((k, v)) = arg.split_once(':') {
+            match k.trim() {
+                "start" => start = Some(parse_vec3(v.trim(), line, consts)?),
+                "end" => end = Some(parse_vec3(v.trim(), line, consts)?),
+                "radius" => radius = Some(parse_f64(v.trim(), line, consts)?),
+                other => {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!("unknown capsule(...) argument '{other}'"),
+                    });
+                }
+            }
+        } else {
+            match idx {
+                0 => start = Some(parse_vec3(arg, line, consts)?),
+                1 => end = Some(parse_vec3(arg, line, consts)?),
+                2 => radius = Some(parse_f64(arg, line, consts)?),
+                _ => unreachable!(),
+            }
+        }
+    }
+    let start = start.ok_or_else(|| DslError::Parse {
+        line,
+        message: "capsule(...) missing 'start' vector".to_owned(),
+    })?;
+    let end = end.ok_or_else(|| DslError::Parse {
+        line,
+        message: "capsule(...) missing 'end' vector".to_owned(),
+    })?;
+    let radius = radius.ok_or_else(|| DslError::Parse {
+        line,
+        message: "capsule(...) missing 'radius'".to_owned(),
+    })?;
+    Ok(SdfExpr::Capsule { start, end, radius })
 }
 
 fn parse_warp_expr(

@@ -301,6 +301,9 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "reflect"
                 | "homing"
                 | "burst"
+                | "rgb"
+                | "rgba"
+                | "hex"
         ),
         LanguageKind::World => matches!(
             word,

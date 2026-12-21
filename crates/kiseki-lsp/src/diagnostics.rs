@@ -133,11 +133,9 @@ fn recovery_placeholder_for_line(line: &str) -> Option<&'static str> {
     } else if trimmed.starts_with("radius:") {
         Some("    radius: 0.1")
     } else if trimmed.starts_with("color:") {
-        Some("    color: 1.0, 1.0, 1.0, 1.0")
+        Some("    color: rgb(255, 255, 255)")
     } else if trimmed.starts_with("emissive:") {
         Some("    emissive: 1.0")
-    } else if trimmed.starts_with("atlas:") {
-        Some("    atlas: 0")
     } else if trimmed.starts_with("duration:") {
         Some("    duration: 1.0")
     } else {

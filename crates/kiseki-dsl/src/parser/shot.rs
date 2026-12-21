@@ -9,7 +9,9 @@ use crate::ast::{SdfExpr, ShotDecl, TrajectoryExpr};
 use crate::error::DslError;
 use crate::parser::const_expr::ConstEnv;
 use crate::parser::expr::{parse_sdf_expr, parse_trajectory_expr};
-use crate::parser::{parse_f32, parse_f64, parse_rgba, parse_u32, parse_vec3, strip_call};
+use crate::parser::{
+    parse_color, parse_f32, parse_f64, parse_u32, parse_vec3, split_top_level, strip_call,
+};
 
 pub(crate) fn parse_shot_block(
     lines: &[(usize, &str)],
@@ -39,7 +41,6 @@ pub(crate) fn parse_shot_block(
     let mut lifetime: f64 = inherited.map_or(5.0, |b| b.lifetime);
     let mut color_rgba: [f32; 4] = inherited.map_or([1.0, 1.0, 1.0, 1.0], |b| b.color_rgba);
     let mut emissive: f32 = inherited.map_or(1.0, |b| b.emissive);
-    let mut atlas_id: u32 = inherited.map_or(0, |b| b.atlas_id);
     let mut asset_symbol: Option<String> = inherited.and_then(|b| b.asset_symbol.clone());
     let mut attach_mode = inherited.map_or(AttachMode::Default, |b| b.attach_mode);
     let mut explicit_attach = false;
@@ -79,11 +80,10 @@ pub(crate) fn parse_shot_block(
             "sdf" => sdf = Some(parse_sdf_expr(value, line_no, consts)?),
             "radius" => bounding_radius = Some(parse_f64(value, line_no, consts)?),
             "lifetime" => lifetime = parse_f64(value, line_no, consts)?,
-            "color" => color_rgba = parse_rgba(value, line_no, consts)?,
+            "color" => color_rgba = parse_color(value, line_no, consts)?,
             "color_cycle" => color_cycle = Some(parse_color_cycle(value, line_no, consts)?),
             "emissive" => emissive = parse_f32(value, line_no, consts)?,
             "aim" => triggers.push(parse_aim_field(value, line_no, consts)?),
-            "atlas" => atlas_id = parse_u32(value, line_no, consts)?,
             "asset" => asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
             "attach" => {
                 let parsed = parse_attach_mode(value, line_no)?;
@@ -162,7 +162,6 @@ pub(crate) fn parse_shot_block(
             lifetime,
             color_rgba,
             emissive,
-            atlas_id,
             asset_symbol,
             attach_mode,
             anchor_symbol,
@@ -267,51 +266,41 @@ fn parse_color_cycle(
     line_no: usize,
     consts: &ConstEnv,
 ) -> Result<ColorCycle, DslError> {
-    let (palette_part, freq_part) = value.split_once(';').ok_or_else(|| DslError::Parse {
-        line: line_no,
-        message: "color_cycle expects '(r,g,b), (r,g,b)[, ...]; <freq> [smooth|step]'".to_owned(),
-    })?;
+    let args: Vec<&str> = split_top_level(value, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.len() < 2 {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: "color_cycle expects '[c1, c2, ...], freq: <hz> [, mode: smooth|step]'"
+                .to_owned(),
+        });
+    }
+    let list_inner = args[0]
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| DslError::Parse {
+            line: line_no,
+            message: "color_cycle palette must be a '[...]' list of colors".to_owned(),
+        })?;
 
     let mut colors = [[1.0_f32; 4]; 4];
     let mut count = 0usize;
-    let mut rest = palette_part.trim();
-    while !rest.is_empty() {
-        let Some(open) = rest.find('(') else {
-            return Err(DslError::Parse {
-                line: line_no,
-                message: "expected '(r, g, b)' tuple in color_cycle".to_owned(),
-            });
-        };
-        let after_open = &rest[open + 1..];
-        let Some(close) = after_open.find(')') else {
-            return Err(DslError::Parse {
-                line: line_no,
-                message: "unclosed '(' in color_cycle".to_owned(),
-            });
-        };
+    for raw_stop in split_top_level(list_inner, ',') {
+        let stop = raw_stop.trim();
+        if stop.is_empty() {
+            continue;
+        }
         if count >= 4 {
             return Err(DslError::Parse {
                 line: line_no,
                 message: "color_cycle supports at most 4 color stops".to_owned(),
             });
         }
-        let nums: Vec<f32> = after_open[..close]
-            .split(',')
-            .map(|p| parse_f32(p.trim(), line_no, consts))
-            .collect::<Result<_, _>>()?;
-        colors[count] = match nums.as_slice() {
-            [r, g, b] => [*r, *g, *b, 1.0],
-            [r, g, b, a] => [*r, *g, *b, *a],
-            _ => {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: "each color_cycle stop requires 3 (r,g,b) or 4 (r,g,b,a) floats"
-                        .to_owned(),
-                });
-            }
-        };
+        colors[count] = parse_color(stop, line_no, consts)?;
         count += 1;
-        rest = after_open[close + 1..].trim_start_matches([',', ' ', '\t']);
     }
     if count < 2 {
         return Err(DslError::Parse {
@@ -320,30 +309,47 @@ fn parse_color_cycle(
         });
     }
 
-    let freq_tokens: Vec<&str> = freq_part.split_whitespace().collect();
-    if freq_tokens.is_empty() || freq_tokens.len() > 2 {
-        return Err(DslError::Parse {
+    let mut freq_hz: Option<f32> = None;
+    let mut mode = ColorCycleMode::Smooth;
+    for arg in &args[1..] {
+        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
             line: line_no,
-            message: "color_cycle frequency expects '<freq_hz> [smooth|step]'".to_owned(),
-        });
+            message: format!("expected 'freq: <hz>' or 'mode: smooth|step', found '{arg}'"),
+        })?;
+        match k.trim() {
+            "freq" => freq_hz = Some(parse_f32(v.trim(), line_no, consts)?),
+            "mode" => {
+                mode = match v.trim() {
+                    "smooth" => ColorCycleMode::Smooth,
+                    "step" => ColorCycleMode::Step,
+                    other => {
+                        return Err(DslError::Parse {
+                            line: line_no,
+                            message: format!(
+                                "unknown color_cycle mode '{other}' (expected 'smooth' or 'step')"
+                            ),
+                        });
+                    }
+                };
+            }
+            other => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!("unknown color_cycle argument '{other}'"),
+                });
+            }
+        }
     }
-    let freq_hz = parse_f32(freq_tokens[0], line_no, consts)?;
+    let freq_hz = freq_hz.ok_or_else(|| DslError::Parse {
+        line: line_no,
+        message: "color_cycle requires 'freq: <hz>'".to_owned(),
+    })?;
     if !freq_hz.is_finite() || freq_hz <= 0.0 {
         return Err(DslError::Parse {
             line: line_no,
             message: "color_cycle frequency must be > 0".to_owned(),
         });
     }
-    let mode = match freq_tokens.get(1).copied() {
-        None | Some("smooth") => ColorCycleMode::Smooth,
-        Some("step") => ColorCycleMode::Step,
-        Some(other) => {
-            return Err(DslError::Parse {
-                line: line_no,
-                message: format!("unknown color_cycle mode '{other}' (expected 'smooth' or 'step')"),
-            });
-        }
-    };
 
     Ok(ColorCycle {
         colors,
@@ -617,7 +623,7 @@ fn apply_trigger_patch_line(
             let trimmed_v = v.trim().trim_start_matches('(').trim_end_matches(')');
             patch.acceleration = Some(parse_vec3(trimmed_v, line_no, consts)?);
         }
-        "color" => patch.appearance = AppearancePatch::SetColor(parse_rgba(v.trim(), line_no, consts)?),
+        "color" => patch.appearance = AppearancePatch::SetColor(parse_color(v.trim(), line_no, consts)?),
         "color_cycle" => {
             patch.appearance = AppearancePatch::SetCycle(parse_color_cycle(v.trim(), line_no, consts)?);
         }

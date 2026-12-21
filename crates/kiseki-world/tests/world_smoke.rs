@@ -12,6 +12,15 @@ use kiseki_world::{
 const DEMO_DMK: &str = include_str!("../../../assets/spells/spell_demo.dmk");
 const DEMO_WORLD: &str = include_str!("../../../assets/worlds/arena_demo.world");
 
+fn demo_asset_bindings() -> kiseki_core::HostBindings {
+    use kiseki_core::{BindingKind, HostBindings};
+    HostBindings::new()
+        .bind(BindingKind::Asset, "orb_glow", 1.0)
+        .bind(BindingKind::Asset, "star_5", 2.0)
+        .bind(BindingKind::Asset, "diamond", 3.0)
+        .bind(BindingKind::Asset, "energy_ring", 4.0)
+}
+
 #[test]
 fn arena_demo_world_compiles_and_evaluates_deterministically() {
     let compiled = parse_world_script(DEMO_WORLD).expect("arena_demo.world should parse");
@@ -35,9 +44,10 @@ fn arena_demo_world_compiles_and_evaluates_deterministically() {
 
     // Lower against real compiled .dmk spell
     let kir = compile_dmk_to_kir(DEMO_DMK).expect("spell_demo.dmk should compile");
+    let bindings = demo_asset_bindings();
     let mut sim = SimulationWorld::new();
     compiled
-        .load_kir_into_world(&mut sim, &kir)
+        .load_kir_into_world_with_bindings(&mut sim, &kir, &bindings)
         .expect("kir should load into SimulationWorld");
 
     let replay = compiled.compile_replay_log(&sim);
@@ -59,10 +69,13 @@ fn spawn_origin_and_anchor_shift_emitted_unit_positions() {
     assert_eq!(fixed_world.emitter_origin_at(1.0), [10.0, 2.5, -4.0]);
 
     let mut sim_origin = SimulationWorld::new();
-    sim_origin.load_kir_program(&kir).expect("origin load");
+    let bindings = demo_asset_bindings();
+    sim_origin
+        .load_kir_program_with_bindings(&kir, &bindings)
+        .expect("origin load");
     let mut sim_shifted = SimulationWorld::new();
     fixed_world
-        .load_kir_into_world(&mut sim_shifted, &kir)
+        .load_kir_into_world_with_bindings(&mut sim_shifted, &kir, &bindings)
         .expect("shifted load");
 
     let mut base_pos = None;
@@ -143,28 +156,28 @@ import anchor {
 
 shot follow_beam {
     attach: follow
-    trajectory: static(0.0, 0.0, 0.0)
+    trajectory: static()
     sdf: sphere(0.2)
     lifetime: 5.0
 }
 
 shot detached_star {
     attach: spawn
-    trajectory: static(0.0, 0.0, 0.0)
+    trajectory: static()
     sdf: sphere(0.2)
     lifetime: 5.0
 }
 
 shot world_marker {
     attach: world
-    trajectory: static(0.0, 0.0, 0.0)
+    trajectory: static()
     sdf: sphere(0.2)
     lifetime: 5.0
 }
 
 shot named_aura {
     anchor: ally_1
-    trajectory: static(0.0, 0.0, 0.0)
+    trajectory: static()
     sdf: sphere(0.2)
     lifetime: 5.0
 }
@@ -209,11 +222,11 @@ world dual_entities {
     spawn_origin: boss_0
 
     entity boss_0 {
-        arc: (0.0, 0.0, 0.0; 4.0; 0.0; 90.0)
+        arc: (center: (0.0, 0.0, 0.0), radius: 4.0, angle: 0.0, omega: 90.0)
     }
 
     entity ally_1 {
-        arc: (10.0, 0.0, 0.0; 2.0; 0.0; 90.0)
+        arc: (center: (10.0, 0.0, 0.0), radius: 2.0, angle: 0.0, omega: 90.0)
     }
 }
 "#;

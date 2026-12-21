@@ -38,19 +38,19 @@ pub struct DmkModule {
 /// Declarative closed-form trajectory expression in `.dmk`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrajectoryExpr {
-    /// `static(x, y, z)`
+    /// `static()` or `static((x, y, z))`
     Static {
         /// World-space origin.
         origin: Vec3,
     },
-    /// `linear(ox, oy, oz; vx, vy, vz)`
+    /// `linear(speed)` or `linear(origin: (ox, oy, oz), vel: (vx, vy, vz))`
     Linear {
         /// World-space origin.
         origin: Vec3,
         /// Constant velocity vector.
         velocity: Vec3,
     },
-    /// `accel(ox, oy, oz; vx, vy, vz; ax, ay, az)`
+    /// `accel(origin: (ox, oy, oz), vel: (vx, vy, vz), acc: (ax, ay, az))`
     ConstantAcceleration {
         /// World-space origin.
         origin: Vec3,
@@ -59,7 +59,7 @@ pub enum TrajectoryExpr {
         /// Constant acceleration vector.
         acceleration: Vec3,
     },
-    /// `arc(cx, cy, cz; radius; angle_deg; omega_deg [; vy])`
+    /// `arc(center: (cx, cy, cz), radius: r, angle: deg, omega: deg, vy: f64)`
     CircularArc {
         /// Center of the orbital axis at `tau = 0`.
         center: Vec3,
@@ -72,7 +72,7 @@ pub enum TrajectoryExpr {
         /// Constant vertical (Y-axis) velocity in world units per second.
         axial_velocity: f64,
     },
-    /// `spline((x0, y0, z0), (x1, y1, z1), ...; duration)`
+    /// `spline([(x0, y0, z0), (x1, y1, z1), ...], duration: d)`
     Spline {
         /// Ordered 3D control waypoints baked into a short-horizon `CubicHermite` chain.
         waypoints: Vec<Vec3>,
@@ -89,7 +89,7 @@ pub enum SdfExpr {
         /// Sphere radius.
         radius: f64,
     },
-    /// `capsule(ax, ay, az; bx, by, bz; radius)`
+    /// `capsule(start: (ax, ay, az), end: (bx, by, bz), radius: r)`
     Capsule {
         /// Segment start.
         start: Vec3,
@@ -156,8 +156,6 @@ pub struct ShotDecl {
     pub color_rgba: [f32; 4],
     /// Base emissive intensity.
     pub emissive: f32,
-    /// Texture atlas identifier (legacy numeric fallback when `asset_symbol` is `None`).
-    pub atlas_id: u32,
     /// Optional symbolic asset binding name (e.g. `asset: star_5`) resolved via `HostBindings`.
     pub asset_symbol: Option<String>,
     /// Per-shot coordinate attachment policy (`Default` inherits the spell-level `ProgramOrigin`).
@@ -215,6 +213,8 @@ pub struct PhaseEmitDecl {
     pub repeat_count: u32,
     /// Time interval between waves in seconds.
     pub every: f64,
+    /// Initial phase offset in degrees applied to wave 0.
+    pub phase_deg: f64,
     /// Cumulative phase angle increment in degrees per wave.
     pub phase_step_deg: f64,
 }

@@ -5,132 +5,73 @@
       "category": "trajectory",
       "badge": "Trajectory",
       "summary": "Constant-velocity analytical trajectory: p(τ) = o + v·τ.",
+      "signature": "linear(speed) | linear(origin: (ox, oy, oz), vel: (vx, vy, vz))",
+      "snippet": "linear(${1:6.0})",
       "segments": [
         [
-          { "name": "ox", "hint": "x", "desc": "Local launch X", "default": "0.0" },
-          { "name": "oy", "hint": "y", "desc": "Local launch Y", "default": "0.0" },
-          { "name": "oz", "hint": "z", "desc": "Local launch Z", "default": "0.0" }
-        ],
-        [
-          { "name": "vx", "hint": "vx", "desc": "Constant velocity X (units/sec)", "default": "6.0" },
-          { "name": "vy", "hint": "vy", "desc": "Constant velocity Y (units/sec)", "default": "0.0" },
-          { "name": "vz", "hint": "vz", "desc": "Constant velocity Z (units/sec)", "default": "0.0" }
+          { "name": "vel", "hint": "vel", "desc": "Scalar speed or velocity tuple (vx, vy, vz)", "default": "6.0" }
         ]
       ],
-      "example": "trajectory: linear(0.0, 0.0, 0.0; 6.0, 0.0, 0.0)"
+      "example": "trajectory: linear(6.0)"
     },
     {
       "name": "accel",
       "category": "trajectory",
       "badge": "Trajectory",
       "summary": "Constant-acceleration parabolic trajectory: p(τ) = o + v·τ + ½a·τ².",
+      "signature": "accel(vel: (vx, vy, vz), acc: (ax, ay, az))",
+      "snippet": "accel(vel: (${1:4.0}, ${2:2.0}, ${3:0.0}), acc: (${4:0.0}, ${5:-2.0}, ${6:0.0}))",
       "segments": [
         [
-          { "name": "ox", "hint": "x", "desc": "Local launch X", "default": "0.0" },
-          { "name": "oy", "hint": "y", "desc": "Local launch Y", "default": "0.0" },
-          { "name": "oz", "hint": "z", "desc": "Local launch Z", "default": "0.0" }
-        ],
-        [
-          { "name": "vx", "hint": "vx", "desc": "Initial velocity X", "default": "4.0" },
-          { "name": "vy", "hint": "vy", "desc": "Initial velocity Y", "default": "2.0" },
-          { "name": "vz", "hint": "vz", "desc": "Initial velocity Z", "default": "0.0" }
-        ],
-        [
-          { "name": "ax", "hint": "ax", "desc": "Constant acceleration X", "default": "0.0" },
-          { "name": "ay", "hint": "ay", "desc": "Constant acceleration Y (e.g. gravity)", "default": "-2.0" },
-          { "name": "az", "hint": "az", "desc": "Constant acceleration Z", "default": "0.0" }
+          { "name": "vel", "hint": "vel", "desc": "Initial velocity (vx, vy, vz)", "default": "(4.0, 2.0, 0.0)" },
+          { "name": "acc", "hint": "acc", "desc": "Constant acceleration (ax, ay, az)", "default": "(0.0, -2.0, 0.0)" }
         ]
       ],
-      "example": "trajectory: accel(0, 1.5, 0; 4.0, 3.0, 0; 0, -2.5, 0)"
+      "example": "trajectory: accel(origin: (0, 1.5, 0), vel: (4.0, 3.0, 0), acc: (0, -2.5, 0))"
     },
     {
       "name": "static",
       "category": "trajectory",
       "badge": "Trajectory",
       "summary": "Stationary projectile anchored at fixed local coordinates.",
+      "signature": "static() | static((x, y, z))",
+      "snippet": "static()",
       "segments": [
         [
-          { "name": "x", "hint": "x", "desc": "Local X coordinate", "default": "0.0" },
-          { "name": "y", "hint": "y", "desc": "Local Y coordinate", "default": "0.0" },
-          { "name": "z", "hint": "z", "desc": "Local Z coordinate", "default": "0.0" }
+          { "name": "origin", "hint": "origin", "desc": "Optional local position (x, y, z)", "default": "(0.0, 0.0, 0.0)" }
         ]
       ],
-      "example": "trajectory: static(0.0, 1.5, 0.0)"
+      "example": "trajectory: static((0.0, 1.5, 0.0))"
     },
     {
       "name": "arc",
       "category": "trajectory",
       "badge": "Trajectory",
       "summary": "Closed-form circular or helical orbital trajectory (exact f64, zero integration drift).",
+      "signature": "arc(radius: r, omega: deg, center: (x, y, z), angle: deg, vy: f64)",
+      "snippet": "arc(radius: ${1:2.8}, omega: ${2:135.0})",
       "segments": [
         [
-          { "name": "cx", "hint": "x", "desc": "Orbital center X", "default": "0.0" },
-          { "name": "cy", "hint": "y", "desc": "Orbital center Y", "default": "0.0" },
-          { "name": "cz", "hint": "z", "desc": "Orbital center Z", "default": "0.0" }
-        ],
-        [
-          { "name": "radius", "hint": "r", "desc": "Horizontal orbit radius in world units", "default": "3.0" }
-        ],
-        [
-          { "name": "start_deg", "hint": "deg", "desc": "Initial azimuth angle at τ = 0 (degrees)", "default": "0.0" }
-        ],
-        [
-          { "name": "deg_per_sec", "hint": "ω", "desc": "Angular velocity ω (degrees/sec, +CCW / -CW)", "default": "90.0" }
-        ],
-        [
-          { "name": "vy", "hint": "vy", "desc": "Vertical axial velocity (units/sec)", "default": "0.0" }
+          { "name": "radius", "hint": "r", "desc": "Horizontal orbit radius in world units", "default": "3.0" },
+          { "name": "omega", "hint": "ω", "desc": "Angular velocity ω (degrees/sec, +CCW / -CW)", "default": "90.0" }
         ]
       ],
-      "example": "trajectory: arc(0.0, 1.5, 0.0; 2.8; 0.0; 135.0; 0.55)"
+      "example": "trajectory: arc(center: (0.0, 1.5, 0.0), radius: 2.8, angle: 0.0, omega: 135.0, vy: 0.55)"
     },
     {
       "name": "spline",
       "category": "trajectory",
       "badge": "Trajectory",
       "summary": "Controlled short-horizon C1 cubic Hermite spline path.",
-      "signature": "spline((x0, y0, z0), (x1, y1, z1), ...; duration)",
-      "snippet": "spline((${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:2.0}, ${5:1.5}, ${6:0.0}), (${7:4.0}, ${8:0.0}, ${9:0.0}); ${10:2.0})",
+      "signature": "spline([(x0, y0, z0), (x1, y1, z1), ...], duration: d)",
+      "snippet": "spline([(${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:2.0}, ${5:1.5}, ${6:0.0}), (${7:4.0}, ${8:0.0}, ${9:0.0})], duration: ${10:2.0})",
       "segments": [
         [
-          { "name": "points", "hint": "", "desc": "2+ control points in local coordinates", "default": "(0, 0, 0)" }
-        ],
-        [
+          { "name": "points", "hint": "", "desc": "List of 2+ control points in local coordinates", "default": "[(0, 0, 0), (3, 2, 0)]" },
           { "name": "duration", "hint": "dur", "desc": "Total traversal time in seconds", "default": "2.0" }
         ]
       ],
-      "example": "trajectory: spline((0, 0, 0), (3, 2, 0.8), (6, 0.5, 0); 4.0)"
-    },
-    {
-      "name": "hermite",
-      "category": "trajectory",
-      "badge": "Trajectory",
-      "summary": "Single-span cubic Hermite curve from p0 with tangent m0 to p1 with tangent m1.",
-      "segments": [
-        [
-          { "name": "p0x", "hint": "p0x", "desc": "Start point X", "default": "0.0" },
-          { "name": "p0y", "hint": "p0y", "desc": "Start point Y", "default": "0.0" },
-          { "name": "p0z", "hint": "p0z", "desc": "Start point Z", "default": "0.0" }
-        ],
-        [
-          { "name": "m0x", "hint": "m0x", "desc": "Start tangent X", "default": "4.0" },
-          { "name": "m0y", "hint": "m0y", "desc": "Start tangent Y", "default": "2.0" },
-          { "name": "m0z", "hint": "m0z", "desc": "Start tangent Z", "default": "0.0" }
-        ],
-        [
-          { "name": "p1x", "hint": "p1x", "desc": "End point X", "default": "8.0" },
-          { "name": "p1y", "hint": "p1y", "desc": "End point Y", "default": "0.0" },
-          { "name": "p1z", "hint": "p1z", "desc": "End point Z", "default": "0.0" }
-        ],
-        [
-          { "name": "m1x", "hint": "m1x", "desc": "End tangent X", "default": "4.0" },
-          { "name": "m1y", "hint": "m1y", "desc": "End tangent Y", "default": "-2.0" },
-          { "name": "m1z", "hint": "m1z", "desc": "End tangent Z", "default": "0.0" }
-        ],
-        [
-          { "name": "duration", "hint": "dur", "desc": "Curve duration in seconds", "default": "2.0" }
-        ]
-      ],
-      "example": "trajectory: hermite(0, 0, 0; 4, 2, 0; 8, 0, 0; 4, -2, 0; 2.0)"
+      "example": "trajectory: spline([(0, 0, 0), (3, 2, 0.8), (6, 0.5, 0)], duration: 4.0)"
     },
     {
       "name": "sphere",
@@ -149,22 +90,16 @@
       "category": "sdf",
       "badge": "SDF · L = 1.0",
       "summary": "Exact 3D capsule segment SDF hitbox — also renders as a continuous 3D beam or loose laser.",
+      "signature": "capsule((ax, ay, az), (bx, by, bz), radius: r)",
+      "snippet": "capsule((${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:12.0}, ${5:0.0}, ${6:0.0}), radius: ${7:0.20})",
       "segments": [
         [
-          { "name": "ax", "hint": "ax", "desc": "Start endpoint X", "default": "0.0" },
-          { "name": "ay", "hint": "ay", "desc": "Start endpoint Y", "default": "0.0" },
-          { "name": "az", "hint": "az", "desc": "Start endpoint Z", "default": "0.0" }
-        ],
-        [
-          { "name": "bx", "hint": "bx", "desc": "End endpoint X", "default": "12.0" },
-          { "name": "by", "hint": "by", "desc": "End endpoint Y", "default": "0.0" },
-          { "name": "bz", "hint": "bz", "desc": "End endpoint Z", "default": "0.0" }
-        ],
-        [
+          { "name": "start", "hint": "start", "desc": "Start endpoint (ax, ay, az)", "default": "(0.0, 0.0, 0.0)" },
+          { "name": "end", "hint": "end", "desc": "End endpoint (bx, by, bz)", "default": "(12.0, 0.0, 0.0)" },
           { "name": "radius", "hint": "r", "desc": "Tube radius in world units", "default": "0.20" }
         ]
       ],
-      "example": "sdf: capsule(0, 0, 0; 0, 0.5, 0; 0.14)"
+      "example": "sdf: capsule((0, 0, 0), (0, 0.5, 0), radius: 0.14)"
     },
     {
       "name": "box",
@@ -213,11 +148,11 @@
       "segments": [
         [
           { "name": "sdf_a", "hint": "", "desc": "First child SDF expression", "default": "sphere(0.2)" },
-          { "name": "sdf_b", "hint": "", "desc": "Second child SDF expression", "default": "capsule(0, 0, 0; 0, 0.6, 0; 0.15)" },
+          { "name": "sdf_b", "hint": "", "desc": "Second child SDF expression", "default": "capsule((0, 0, 0), (0, 0.6, 0), radius: 0.15)" },
           { "name": "k", "hint": "k", "desc": "Blend smoothing radius", "default": "0.1" }
         ]
       ],
-      "example": "sdf: smooth_union(sphere(0.22), capsule(0,0,0; 0,0.45,0; 0.14), 0.1)"
+      "example": "sdf: smooth_union(sphere(0.22), capsule((0, 0, 0), (0, 0.45, 0), radius: 0.14), 0.1)"
     },
     {
       "name": "smooth_subtract",
@@ -336,23 +271,60 @@
         ]
       ],
       "example": "on time(0.6): homing(player, 8.0)"
+    },
+    {
+      "name": "rgb",
+      "category": "color",
+      "badge": "Color",
+      "summary": "Opaque RGB color constructor with 0..255 u8 channels (alpha = 1.0).",
+      "signature": "rgb(r, g, b)",
+      "snippet": "rgb(${1:255}, ${2:64}, ${3:89})",
+      "segments": [
+        [
+          { "name": "r", "hint": "r", "desc": "Red channel (0..255)", "default": "255" },
+          { "name": "g", "hint": "g", "desc": "Green channel (0..255)", "default": "64" },
+          { "name": "b", "hint": "b", "desc": "Blue channel (0..255)", "default": "89" }
+        ]
+      ],
+      "example": "color: rgb(255, 64, 89)"
+    },
+    {
+      "name": "rgba",
+      "category": "color",
+      "badge": "Color",
+      "summary": "RGBA color constructor with 0..255 u8 RGB channels and 0.0..1.0 alpha.",
+      "signature": "rgba(r, g, b, a)",
+      "snippet": "rgba(${1:255}, ${2:64}, ${3:89}, ${4:0.9})",
+      "segments": [
+        [
+          { "name": "r", "hint": "r", "desc": "Red channel (0..255)", "default": "255" },
+          { "name": "g", "hint": "g", "desc": "Green channel (0..255)", "default": "64" },
+          { "name": "b", "hint": "b", "desc": "Blue channel (0..255)", "default": "89" },
+          { "name": "a", "hint": "a", "desc": "Alpha opacity (0.0..1.0)", "default": "0.9" }
+        ]
+      ],
+      "example": "color: rgba(255, 64, 89, 0.9)"
+    },
+    {
+      "name": "hex",
+      "category": "color",
+      "badge": "Color",
+      "summary": "Hexadecimal RGB or RGBA color constructor (\"#RRGGBB\" or \"#RRGGBBAA\").",
+      "signature": "hex(\"#RRGGBB[AA]\")",
+      "snippet": "hex(\"${1:#FF334D}\")",
+      "segments": [
+        [
+          { "name": "code", "hint": "", "desc": "Hex string \"#RRGGBB\" or \"#RRGGBBAA\"", "default": "\"#FF334D\"" }
+        ]
+      ],
+      "example": "color: hex(\"#FFDB3D\")"
     }
   ],
   "dmk_fields": [
     {
-      "name": "color",
-      "mode": "comma",
-      "hints": ["r", "g", "b", "a"]
-    },
-    {
       "name": "aim",
       "mode": "comma",
       "hints": ["target", "speed"]
-    },
-    {
-      "name": "color_cycle",
-      "mode": "after_semicolon",
-      "hints": ["hz"]
     }
   ],
   "world_calls": [
@@ -361,75 +333,61 @@
       "category": "collider",
       "badge": "Collider · L = 1.0",
       "summary": "Axis-aligned 3D box SDF collider.",
+      "signature": "box((x0, y0, z0), (x1, y1, z1))",
+      "snippet": "box((${1:3.0}, ${2:0.0}, ${3:-1.2}), (${4:3.8}, ${5:2.4}, ${6:1.2}))",
       "segments": [
         [
-          { "name": "x0", "hint": "x0", "desc": "Lower corner X", "default": "3.0" },
-          { "name": "y0", "hint": "y0", "desc": "Lower corner Y", "default": "0.0" },
-          { "name": "z0", "hint": "z0", "desc": "Lower corner Z", "default": "-1.2" }
-        ],
-        [
-          { "name": "x1", "hint": "x1", "desc": "Upper corner X", "default": "3.8" },
-          { "name": "y1", "hint": "y1", "desc": "Upper corner Y", "default": "2.4" },
-          { "name": "z1", "hint": "z1", "desc": "Upper corner Z", "default": "1.2" }
+          { "name": "min", "hint": "min", "desc": "Lower corner (x0, y0, z0)", "default": "(3.0, 0.0, -1.2)" },
+          { "name": "max", "hint": "max", "desc": "Upper corner (x1, y1, z1)", "default": "(3.8, 2.4, 1.2)" }
         ]
       ],
-      "example": "solid pillar = box(3.0, 0.0, -1.2; 3.8, 2.4, 1.2)"
+      "example": "solid pillar = box((3.0, 0.0, -1.2), (3.8, 2.4, 1.2))"
     },
     {
       "name": "sphere",
       "category": "collider",
       "badge": "Collider · L = 1.0",
       "summary": "Exact 3D sphere SDF collider.",
+      "signature": "sphere((cx, cy, cz), radius: r)",
+      "snippet": "sphere((${1:-2.5}, ${2:1.2}, ${3:0.0}), radius: ${4:1.0})",
       "segments": [
         [
-          { "name": "cx", "hint": "x", "desc": "World-space center X", "default": "-2.5" },
-          { "name": "cy", "hint": "y", "desc": "World-space center Y", "default": "1.2" },
-          { "name": "cz", "hint": "z", "desc": "World-space center Z", "default": "0.0" }
-        ],
-        [
+          { "name": "center", "hint": "center", "desc": "World-space center (cx, cy, cz)", "default": "(-2.5, 1.2, 0.0)" },
           { "name": "radius", "hint": "r", "desc": "Radius in world units", "default": "1.0" }
         ]
       ],
-      "example": "solid dome = sphere(-2.8, 1.2, 0.0; 1.0)"
+      "example": "solid dome = sphere((-2.8, 1.2, 0.0), radius: 1.0)"
     },
     {
       "name": "capsule",
       "category": "collider",
       "badge": "Collider · L = 1.0",
       "summary": "Exact 3D capsule segment SDF collider.",
+      "signature": "capsule((ax, ay, az), (bx, by, bz), radius: r)",
+      "snippet": "capsule((${1:-1.5}, ${2:1.4}, ${3:-3.0}), (${4:1.5}, ${5:1.4}, ${6:-3.0}), radius: ${7:0.45})",
       "segments": [
         [
-          { "name": "ax", "hint": "ax", "desc": "World endpoint A X", "default": "-1.5" },
-          { "name": "ay", "hint": "ay", "desc": "World endpoint A Y", "default": "1.4" },
-          { "name": "az", "hint": "az", "desc": "World endpoint A Z", "default": "-3.0" }
-        ],
-        [
-          { "name": "bx", "hint": "bx", "desc": "World endpoint B X", "default": "1.5" },
-          { "name": "by", "hint": "by", "desc": "World endpoint B Y", "default": "1.4" },
-          { "name": "bz", "hint": "bz", "desc": "World endpoint B Z", "default": "-3.0" }
-        ],
-        [
+          { "name": "start", "hint": "start", "desc": "World endpoint A (ax, ay, az)", "default": "(-1.5, 1.4, -3.0)" },
+          { "name": "end", "hint": "end", "desc": "World endpoint B (bx, by, bz)", "default": "(1.5, 1.4, -3.0)" },
           { "name": "radius", "hint": "r", "desc": "Tube radius", "default": "0.45" }
         ]
       ],
-      "example": "solid gate = capsule(-1.6, 1.4, -3.0; 1.6, 1.4, -3.0; 0.45)"
+      "example": "solid gate = capsule((-1.6, 1.4, -3.0), (1.6, 1.4, -3.0), radius: 0.45)"
     },
     {
       "name": "plane",
       "category": "collider",
       "badge": "Collider · L = 1.0",
       "summary": "Infinite half-space floor or wall SDF (dot(p, n) - offset <= 0 is solid).",
+      "signature": "plane((nx, ny, nz), offset: d)",
+      "snippet": "plane((${1:0.0}, ${2:1.0}, ${3:0.0}), offset: ${4:0.0})",
       "segments": [
         [
-          { "name": "nx", "hint": "nx", "desc": "Outward normal X", "default": "0.0" },
-          { "name": "ny", "hint": "ny", "desc": "Outward normal Y", "default": "1.0" },
-          { "name": "nz", "hint": "nz", "desc": "Outward normal Z", "default": "0.0" }
-        ],
-        [
+          { "name": "normal", "hint": "normal", "desc": "Outward normal (nx, ny, nz)", "default": "(0.0, 1.0, 0.0)" },
           { "name": "offset", "hint": "offset", "desc": "Signed offset along normal", "default": "0.0" }
         ]
       ],
-      "example": "solid floor = plane(0.0, 1.0, 0.0; 0.0)"
+      "example": "solid floor = plane((0.0, 1.0, 0.0), offset: 0.0)"
     },
     {
       "name": "pos",
@@ -448,50 +406,22 @@
       "example": "pos: (0.0, 1.2, 0.0)"
     },
     {
-      "name": "linear",
-      "category": "entity_path",
-      "badge": "Entity Path",
-      "allow_colon": true,
-      "summary": "Constant-velocity world-space f64 path for an entity.",
-      "signature": "linear: (x, y, z; vx, vy, vz)",
-      "segments": [
-        [
-          { "name": "x", "hint": "x", "desc": "Initial X coordinate", "default": "0.0" },
-          { "name": "y", "hint": "y", "desc": "Initial Y coordinate", "default": "0.9" },
-          { "name": "z", "hint": "z", "desc": "Initial Z coordinate", "default": "0.0" }
-        ],
-        [
-          { "name": "vx", "hint": "vx", "desc": "Velocity X (units/sec)", "default": "1.5" },
-          { "name": "vy", "hint": "vy", "desc": "Velocity Y (units/sec)", "default": "0.0" },
-          { "name": "vz", "hint": "vz", "desc": "Velocity Z (units/sec)", "default": "0.0" }
-        ]
-      ],
-      "example": "linear: (-4.0, 0.9, 0.0; 1.5, 0.0, 0.0)"
-    },
-    {
       "name": "arc",
       "category": "entity_path",
       "badge": "Entity Path",
       "allow_colon": true,
       "summary": "Closed-form circular orbiting f64 path for an entity.",
-      "signature": "arc: (cx, cy, cz; radius; start_deg; deg_per_sec)",
+      "signature": "arc: (center: (cx, cy, cz), radius: r, angle: deg, omega: deg)",
+      "snippet": "arc: (center: (${1:0.0}, ${2:0.9}, ${3:0.0}), radius: ${4:3.6}, angle: ${5:0.0}, omega: ${6:38.0})",
       "segments": [
         [
-          { "name": "cx", "hint": "x", "desc": "Orbit center X", "default": "0.0" },
-          { "name": "cy", "hint": "y", "desc": "Orbit center Y", "default": "0.9" },
-          { "name": "cz", "hint": "z", "desc": "Orbit center Z", "default": "0.0" }
-        ],
-        [
-          { "name": "radius", "hint": "r", "desc": "Orbit radius", "default": "3.6" }
-        ],
-        [
-          { "name": "start_deg", "hint": "deg", "desc": "Starting angle (degrees)", "default": "0.0" }
-        ],
-        [
-          { "name": "deg_per_sec", "hint": "ω", "desc": "Angular velocity (deg/sec)", "default": "38.0" }
+          { "name": "center", "hint": "center", "desc": "Orbit center (cx, cy, cz)", "default": "(0.0, 0.9, 0.0)" },
+          { "name": "radius", "hint": "r", "desc": "Orbit radius", "default": "3.6" },
+          { "name": "angle", "hint": "deg", "desc": "Starting angle (degrees)", "default": "0.0" },
+          { "name": "omega", "hint": "ω", "desc": "Angular velocity (deg/sec)", "default": "38.0" }
         ]
       ],
-      "example": "arc: (0.0, 0.9, 0.0; 3.8; 15.0; 38.0)"
+      "example": "arc: (center: (0.0, 0.9, 0.0), radius: 3.8, angle: 15.0, omega: 38.0)"
     },
     {
       "name": "aim",

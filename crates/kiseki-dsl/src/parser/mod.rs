@@ -16,11 +16,8 @@ use crate::parser::shot::parse_shot_block;
 
 /// Parses a `.dmk` source string into a [`DmkModule`] AST.
 pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
-    let lines: Vec<(usize, &str)> = source
-        .lines()
-        .enumerate()
-        .map(|(i, raw)| (i + 1, strip_comment(raw).trim()))
-        .collect();
+    let logical = collect_logical_lines(source);
+    let lines: Vec<(usize, &str)> = logical.iter().map(|(ln, s)| (*ln, s.as_str())).collect();
 
     let mut idx = 0;
     let mut consts = ConstEnv::new();
@@ -261,6 +258,49 @@ pub(crate) fn strip_comment(line: &str) -> &str {
     }
 }
 
+/// Merges physical lines into logical statements whenever `(...)` or `[...]` spans multiple lines.
+fn collect_logical_lines(source: &str) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut buf = String::new();
+    let mut start_line = 0usize;
+    let mut paren_depth: usize = 0;
+    let mut bracket_depth: usize = 0;
+
+    for (idx, raw) in source.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed = strip_comment(raw).trim();
+        if trimmed.is_empty() {
+            if paren_depth == 0 && bracket_depth == 0 && !buf.is_empty() {
+                out.push((start_line, std::mem::take(&mut buf)));
+            }
+            continue;
+        }
+        if buf.is_empty() {
+            start_line = line_no;
+            buf.push_str(trimmed);
+        } else {
+            buf.push(' ');
+            buf.push_str(trimmed);
+        }
+        for ch in trimmed.chars() {
+            match ch {
+                '(' => paren_depth += 1,
+                ')' => paren_depth = paren_depth.saturating_sub(1),
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth = bracket_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if paren_depth == 0 && bracket_depth == 0 {
+            out.push((start_line, std::mem::take(&mut buf)));
+        }
+    }
+    if !buf.is_empty() {
+        out.push((start_line, buf));
+    }
+    out
+}
+
 pub(crate) fn parse_named_block_header<'a>(
     header: &'a str,
     keyword: &str,
@@ -289,15 +329,15 @@ pub(crate) fn strip_call<'a>(expr: &'a str, name: &str) -> Option<&'a str> {
     rest.strip_prefix('(')?.strip_suffix(')')
 }
 
-/// Splits `input` by `delim` only at parenthesis depth 0.
+/// Splits `input` by `delim` only at parenthesis/bracket depth 0.
 pub(crate) fn split_top_level(input: &str, delim: char) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut start = 0usize;
     for (idx, ch) in input.char_indices() {
         match ch {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
             c if c == delim && depth == 0 => {
                 parts.push(&input[start..idx]);
                 start = idx + ch.len_utf8();
@@ -309,16 +349,22 @@ pub(crate) fn split_top_level(input: &str, delim: char) -> Vec<&str> {
     parts
 }
 
+/// Parses a 3D vector `(x, y, z)` (outer parentheses optional).
 pub(crate) fn parse_vec3(
     text: &str,
     line: usize,
     consts: &ConstEnv,
 ) -> Result<Vec3, DslError> {
-    let coords = split_top_level(text, ',');
+    let inner = text
+        .trim()
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or(text.trim());
+    let coords = split_top_level(inner, ',');
     if coords.len() != 3 {
         return Err(DslError::Parse {
             line,
-            message: format!("expected 3 vector components, found '{text}'"),
+            message: format!("expected 3 vector components '(x, y, z)', found '{text}'"),
         });
     }
     Ok(Vec3::new(
@@ -328,24 +374,114 @@ pub(crate) fn parse_vec3(
     ))
 }
 
-pub(crate) fn parse_rgba(
+/// Parses an explicit color constructor:
+/// - `rgb(r, g, b)` with `u8` channels in `0..=255` (alpha = 1.0)
+/// - `rgba(r, g, b, a)` with `u8` RGB channels in `0..=255` and alpha `a` in `0.0..=1.0`
+/// - `hex("#RRGGBB")` or `hex("#RRGGBBAA")`
+pub(crate) fn parse_color(
     text: &str,
     line: usize,
     consts: &ConstEnv,
 ) -> Result<[f32; 4], DslError> {
-    let comps = split_top_level(text, ',');
-    if comps.len() != 4 {
+    let trimmed = text.trim();
+    if let Some(inner) = strip_call(trimmed, "rgb") {
+        let comps = split_top_level(inner, ',');
+        if comps.len() != 3 {
+            return Err(DslError::Parse {
+                line,
+                message: format!("rgb(...) requires 3 u8 channels (r, g, b), found '{trimmed}'"),
+            });
+        }
+        return Ok([
+            parse_u8_channel(comps[0].trim(), line, consts)?,
+            parse_u8_channel(comps[1].trim(), line, consts)?,
+            parse_u8_channel(comps[2].trim(), line, consts)?,
+            1.0,
+        ]);
+    }
+    if let Some(inner) = strip_call(trimmed, "rgba") {
+        let comps = split_top_level(inner, ',');
+        if comps.len() != 4 {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "rgba(...) requires 3 u8 RGB channels + alpha (r, g, b, a), found '{trimmed}'"
+                ),
+            });
+        }
+        let a = parse_f32(comps[3].trim(), line, consts)?;
+        if !(0.0..=1.0).contains(&a) {
+            return Err(DslError::Parse {
+                line,
+                message: format!("rgba(...) alpha must be in 0.0..=1.0, found '{a}'"),
+            });
+        }
+        return Ok([
+            parse_u8_channel(comps[0].trim(), line, consts)?,
+            parse_u8_channel(comps[1].trim(), line, consts)?,
+            parse_u8_channel(comps[2].trim(), line, consts)?,
+            a,
+        ]);
+    }
+    if let Some(inner) = strip_call(trimmed, "hex") {
+        let raw = inner.trim().trim_matches('"');
+        let Some(hex_digits) = raw.strip_prefix('#') else {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "hex(...) expects '\"#RRGGBB\"' or '\"#RRGGBBAA\"', found '{trimmed}'"
+                ),
+            });
+        };
+        let bytes = hex_digits.as_bytes();
+        let parse_pair = |hi: u8, lo: u8| -> Result<f32, DslError> {
+            let buf = [hi, lo];
+            let pair = std::str::from_utf8(&buf).unwrap_or("");
+            let v = u8::from_str_radix(pair, 16).map_err(|_| DslError::Parse {
+                line,
+                message: format!("invalid hex color literal '{trimmed}'"),
+            })?;
+            Ok(f32::from(v) / 255.0)
+        };
+        return match bytes.len() {
+            6 => Ok([
+                parse_pair(bytes[0], bytes[1])?,
+                parse_pair(bytes[2], bytes[3])?,
+                parse_pair(bytes[4], bytes[5])?,
+                1.0,
+            ]),
+            8 => Ok([
+                parse_pair(bytes[0], bytes[1])?,
+                parse_pair(bytes[2], bytes[3])?,
+                parse_pair(bytes[4], bytes[5])?,
+                parse_pair(bytes[6], bytes[7])?,
+            ]),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!(
+                    "hex(...) expects 6 or 8 hex digits ('\"#RRGGBB\"' or '\"#RRGGBBAA\"'), found '{trimmed}'"
+                ),
+            }),
+        };
+    }
+
+    Err(DslError::Parse {
+        line,
+        message: format!(
+            "expected explicit color constructor 'rgb(r, g, b)', 'rgba(r, g, b, a)', or 'hex(\"#RRGGBB[AA]\")', found '{trimmed}'"
+        ),
+    })
+}
+
+fn parse_u8_channel(text: &str, line: usize, consts: &ConstEnv) -> Result<f32, DslError> {
+    let raw = parse_u32(text, line, consts)?;
+    if raw > 255 {
         return Err(DslError::Parse {
             line,
-            message: format!("expected 4 RGBA components, found '{text}'"),
+            message: format!("RGB color channel must be in 0..=255, found '{raw}'"),
         });
     }
-    Ok([
-        parse_f32(comps[0].trim(), line, consts)?,
-        parse_f32(comps[1].trim(), line, consts)?,
-        parse_f32(comps[2].trim(), line, consts)?,
-        parse_f32(comps[3].trim(), line, consts)?,
-    ])
+    Ok((raw as f32) / 255.0)
 }
 
 pub(crate) fn parse_f64(text: &str, line: usize, consts: &ConstEnv) -> Result<f64, DslError> {

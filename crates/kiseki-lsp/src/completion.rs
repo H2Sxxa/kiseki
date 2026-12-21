@@ -92,7 +92,7 @@ pub fn complete_world(source: &str, position: Position) -> Vec<CompletionItem> {
         WorldBlockKind::TopLevel => vec![snippet_item(
             "world",
             "world <name> { }",
-            "world ${1:arena_demo} {\n    spawn_origin: (0.0, 1.5, 0.0)\n    entity player_0 {\n        arc: (0.0, 0.9, 0.0; 3.6; 0.0; 38.0)\n    }\n}",
+            "world ${1:arena_demo} {\n    spawn_origin: (0.0, 1.5, 0.0)\n    entity player_0 {\n        arc: (center: (0.0, 0.9, 0.0), radius: 3.6, angle: 0.0, omega: 38.0)\n    }\n}",
             "Declare a programmable .world scenario container.",
         )],
         WorldBlockKind::Entity => catalog_completion_items(LanguageKind::World, "entity_path", ""),
@@ -100,7 +100,7 @@ pub fn complete_world(source: &str, position: Position) -> Vec<CompletionItem> {
             snippet_item(
                 "solid",
                 "solid <name> = ...",
-                "solid ${1:wall_0} = box(${2:3.0}, ${3:0.0}, ${4:-1.2}; ${5:3.8}, ${6:2.4}, ${7:1.2})",
+                "solid ${1:wall_0} = box((${2:3.0}, ${3:0.0}, ${4:-1.2}), (${5:3.8}, ${6:2.4}, ${7:1.2}))",
                 "Upsert a named analytical 3D SDF collider at this timestamp.",
             ),
             snippet_item(
@@ -150,7 +150,7 @@ pub fn complete_world(source: &str, position: Position) -> Vec<CompletionItem> {
             snippet_item(
                 "solid",
                 "solid <name> = ...",
-                "solid ${1:wall_0} = box(${2:3.0}, ${3:0.0}, ${4:-1.2}; ${5:3.8}, ${6:2.4}, ${7:1.2})",
+                "solid ${1:wall_0} = box((${2:3.0}, ${3:0.0}, ${4:-1.2}), (${5:3.8}, ${6:2.4}, ${7:1.2}))",
                 "Declare a universal analytical 3D SDF collider.",
             ),
             snippet_item(
@@ -168,7 +168,7 @@ pub fn complete_world(source: &str, position: Position) -> Vec<CompletionItem> {
             snippet_item(
                 "entity",
                 "entity <name> { }",
-                "entity ${1:player_0} {\n    arc: (${2:0.0}, ${3:0.9}, ${4:0.0}; ${5:3.6}; ${6:0.0}; ${7:38.0})\n}",
+                "entity ${1:player_0} {\n    arc: (center: (${2:0.0}, ${3:0.9}, ${4:0.0}), radius: ${5:3.6}, angle: ${6:0.0}, omega: ${7:38.0})\n}",
                 "Declare an analytical f64 world entity with `pos:` or `arc:` trajectory.",
             ),
             snippet_item(
@@ -440,7 +440,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             snippet_item(
                 "color",
                 "r, g, b, a",
-                "color: ${1:1.0}, ${2:0.2}, ${3:0.3}, ${4:1.0}",
+                "color: hex(\"${1:#FF334D}\")",
                 "Base linear RGBA color (0.0..1.0).",
             ),
             snippet_item(
@@ -489,7 +489,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             snippet_item(
                 "on time (patch)",
                 "on time(t) { ... }",
-                "on time(${1:0.8}) {\n        speed_scale: ${2:0.0}\n        color: 0.4, 0.8, 1.0, 1.0\n    }",
+                "on time(${1:0.8}) {\n        speed_scale: ${2:0.0}\n        color: hex(\"#66CCFF\")\n    }",
                 "Apply kinematic/visual patch at local elapsed time after birth (supports time-stop speed_scale: 0.0).",
             ),
             snippet_item(
@@ -507,7 +507,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             snippet_item(
                 "on enter",
                 "enter(tag_expr, radius) { ... }",
-                "on enter(${1:living & !caster}, ${2:2.8}) {\n        speed_scale: ${3:0.25}\n        color_cycle: (1.0, 0.15, 0.15), (1.0, 0.95, 0.2); 12.0 step\n        emissive: 2.8\n    }",
+                "on enter(${1:living & !caster}, ${2:2.8}) {\n        speed_scale: ${3:0.25}\n        color_cycle: [hex(\"#FF2626\"), hex(\"#FFF233\")], freq: 12.0, mode: step\n        emissive: 2.8\n    }",
                 "Trigger dynamic kinematic/visual attribute patches on entering matching entity radius.",
             ),
             snippet_item(
@@ -515,12 +515,6 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 "exit(tag_expr, radius) { ... }",
                 "on exit(${1:living & !caster}, ${2:2.8}) {\n        reset\n    }",
                 "Restore or patch attributes when exiting matching entity radius (`reset`, `reset(style)`, `reset(speed)`).",
-            ),
-            snippet_item(
-                "atlas",
-                "u32 (legacy)",
-                "atlas: ${1:0}",
-                "Legacy numeric texture atlas ID (prefer symbolic 'import asset { ... }' + 'asset:').",
             ),
         ],
         BlockKind::Emitter => repeat_pattern_snippets(),
@@ -561,9 +555,9 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
         BlockKind::Phase => {
             let mut items = vec![snippet_item(
                 "emit",
-                "emit <emitter>(...)",
+                "emit <emitter|shot>(...)",
                 "emit ${1:ring_burst}(at: ${2:0.0}, repeat: ${3:4}, every: ${4:0.5}, phase_step: ${5:0.0})",
-                "Schedule an emitter wave inside this phase.",
+                "Schedule an emitter or direct shot wave inside this phase.",
             )];
             for name in declared_emitters {
                 items.push(snippet_item(
@@ -573,10 +567,24 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     "Emit this declared emitter inside the current spell phase.",
                 ));
             }
+            for name in declared_shots {
+                items.push(snippet_item(
+                    &format!("emit {name}"),
+                    "direct shot",
+                    &format!("emit {name}(at: ${{1:0.0}})"),
+                    "Emit this declared shot directly at the origin inside the current spell phase.",
+                ));
+            }
             items
         }
         BlockKind::TopLevel => {
             let mut items = vec![
+                snippet_item(
+                    "let",
+                    "let <NAME> = <expr>",
+                    "let ${1:SPEED} = ${2:6.0}",
+                    "Declare a compile-time scalar constant expression.",
+                ),
                 snippet_item(
                     "import asset",
                     "import asset { ... }",
@@ -592,13 +600,13 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 snippet_item(
                     "shot",
                     "shot <name> { }",
-                    "shot ${1:star_shot} {\n    trajectory: linear(0.0, 0.0, 0.0; 6.0, 0.0, 0.0)\n    sdf: sphere(0.25)\n    lifetime: 5.0\n    color: 1.0, 0.85, 0.25, 1.0\n    emissive: 2.0\n    asset: star_5\n}",
+                    "shot ${1:star_shot} {\n    trajectory: linear(${2:6.0})\n    sdf: sphere(0.25)\n    lifetime: 5.0\n    color: hex(\"#FFD940\")\n    emissive: 2.0\n    asset: star_5\n}",
                     "Declare a reusable shot template.",
                 ),
                 snippet_item(
                     "emitter",
                     "emitter <name> { }",
-                    "emitter ${1:ring_burst} {\n    repeat ${2:24} ring(radius: ${3:1.2}, phase: 0.0) {\n        emit(${4:star_shot})\n    }\n}",
+                    "emitter ${1:ring_burst} {\n    repeat ${2:24} ring(radius: ${3:1.2}, phase: 0.0): ${4:star_shot}\n}",
                     "Declare a reusable timed emission unit.",
                 ),
                 snippet_item(

@@ -219,27 +219,51 @@ pub fn lower_module_with_budget(
 
     // 1. Direct top-level `repeat ...` emissions.
     for emission in &module.emissions {
-        ctx.lower_root_emission(emission, 1, 0.0, 0.0, 0.0)?;
+        ctx.lower_root_emission(emission, 1, 0.0, 0.0, 0.0, 0.0)?;
     }
 
-    // 2. Hierarchical `spell` -> `phase` -> `emit <emitter>` schedules.
+    // 2. Hierarchical `spell` -> `phase` -> `emit <emitter|shot>` schedules.
     for spell in &module.spells {
         for phase in &spell.phases {
             for invoke in &phase.emits {
-                let emitter = emitter_map
-                    .get(&invoke.emitter)
-                    .ok_or_else(|| DslError::UnknownEmitter {
-                        name: invoke.emitter.clone(),
+                if let Some(emitter) = emitter_map.get(&invoke.emitter) {
+                    for emission in &emitter.emissions {
+                        ctx.lower_root_emission(
+                            emission,
+                            invoke.repeat_count,
+                            invoke.t_start,
+                            invoke.every,
+                            invoke.phase_deg,
+                            invoke.phase_step_deg,
+                        )?;
+                    }
+                } else if shot_templates.contains_key(&invoke.emitter) {
+                    let direct = EmissionDecl {
                         line: invoke.line,
-                    })?;
-                for emission in &emitter.emissions {
+                        count: 1,
+                        pattern: kiseki_ir::SpawnPattern::Point {
+                            origin: Vec3::ZERO,
+                            yaw_deg: 0.0,
+                            pitch_deg: 0.0,
+                        },
+                        t_birth: 0.0,
+                        collision_group: 1,
+                        collision_mask: 0,
+                        branches: vec![invoke.emitter.clone()],
+                    };
                     ctx.lower_root_emission(
-                        emission,
+                        &direct,
                         invoke.repeat_count,
                         invoke.t_start,
                         invoke.every,
+                        invoke.phase_deg,
                         invoke.phase_step_deg,
                     )?;
+                } else {
+                    return Err(DslError::UnknownEmitter {
+                        name: invoke.emitter.clone(),
+                        line: invoke.line,
+                    });
                 }
             }
         }
@@ -302,6 +326,7 @@ impl<'a> LoweringContext<'a> {
         wave_count: u32,
         t_offset: f64,
         wave_dt: f64,
+        phase_offset_deg: f64,
         phase_step_deg: f64,
     ) -> Result<(), DslError> {
         if emission.count == 0 || wave_count == 0 {
@@ -317,7 +342,15 @@ impl<'a> LoweringContext<'a> {
             return Ok(());
         }
 
-        let op = self.build_emit_op(emission, wave_count, t_offset, wave_dt, phase_step_deg, 0)?;
+        let op = self.build_emit_op(
+            emission,
+            wave_count,
+            t_offset,
+            wave_dt,
+            phase_offset_deg,
+            phase_step_deg,
+            0,
+        )?;
         let added = count_emit_op_instances(&op, &self.burst_ops, 0).map_err(|_| {
             DslError::BudgetExceeded {
                 resource: "instance",
@@ -346,6 +379,7 @@ impl<'a> LoweringContext<'a> {
         wave_count: u32,
         t_offset: f64,
         wave_dt: f64,
+        phase_offset_deg: f64,
         phase_step_deg: f64,
         burst_depth: u8,
     ) -> Result<EmitOp, DslError> {
@@ -393,6 +427,7 @@ impl<'a> LoweringContext<'a> {
                                 0.0,
                                 0.0,
                                 0.0,
+                                0.0,
                                 burst_depth + 1,
                             )?;
                             let idx = self.burst_ops.len() as u32;
@@ -413,7 +448,7 @@ impl<'a> LoweringContext<'a> {
         }
 
         Ok(EmitOp {
-            pattern: emission.pattern,
+            pattern: offset_pattern_phase(emission.pattern, phase_offset_deg),
             count: emission.count,
             wave_count,
             t_start: emission.t_birth + t_offset,
@@ -423,6 +458,60 @@ impl<'a> LoweringContext<'a> {
             collision_mask: emission.collision_mask,
             branches,
         })
+    }
+}
+
+fn offset_pattern_phase(pattern: kiseki_ir::SpawnPattern, delta_deg: f64) -> kiseki_ir::SpawnPattern {
+    if delta_deg == 0.0 {
+        return pattern;
+    }
+    match pattern {
+        kiseki_ir::SpawnPattern::Point {
+            origin,
+            yaw_deg,
+            pitch_deg,
+        } => kiseki_ir::SpawnPattern::Point {
+            origin,
+            yaw_deg: yaw_deg + delta_deg,
+            pitch_deg,
+        },
+        kiseki_ir::SpawnPattern::Ring {
+            radius,
+            phase_deg,
+            tilt_deg,
+        } => kiseki_ir::SpawnPattern::Ring {
+            radius,
+            phase_deg: phase_deg + delta_deg,
+            tilt_deg,
+        },
+        kiseki_ir::SpawnPattern::Fan {
+            spread_deg,
+            radius,
+            phase_deg,
+            pitch_deg,
+        } => kiseki_ir::SpawnPattern::Fan {
+            spread_deg,
+            radius,
+            phase_deg: phase_deg + delta_deg,
+            pitch_deg,
+        },
+        kiseki_ir::SpawnPattern::Sphere { radius, phase_deg } => kiseki_ir::SpawnPattern::Sphere {
+            radius,
+            phase_deg: phase_deg + delta_deg,
+        },
+        kiseki_ir::SpawnPattern::Spiral {
+            turns,
+            radius_start,
+            radius_end,
+            dt,
+            phase_deg,
+        } => kiseki_ir::SpawnPattern::Spiral {
+            turns,
+            radius_start,
+            radius_end,
+            dt,
+            phase_deg: phase_deg + delta_deg,
+        },
     }
 }
 
@@ -469,7 +558,7 @@ fn lower_shot_segments(
                         lifetime: seg_dt,
                         color_rgba: shot.color_rgba,
                         emissive: shot.emissive,
-                        atlas_id: shot.atlas_id,
+                        atlas_id: 0,
                         asset_symbol: shot.asset_symbol.clone(),
                         attach_mode: shot.attach_mode,
                         anchor_symbol: shot.anchor_symbol.clone(),
@@ -491,7 +580,7 @@ fn lower_shot_segments(
                     lifetime: shot.lifetime,
                     color_rgba: shot.color_rgba,
                     emissive: shot.emissive,
-                    atlas_id: shot.atlas_id,
+                    atlas_id: 0,
                     asset_symbol: shot.asset_symbol.clone(),
                     attach_mode: shot.attach_mode,
                     anchor_symbol: shot.anchor_symbol.clone(),

@@ -12,20 +12,18 @@ use kiseki_ir::{CURRENT_SCHEMA_VERSION, KirProgram, TrajectoryPrimitive};
 fn spell_emitter_multi_pattern_and_arc_spline_lowering() {
     let src = r#"
         shot orbit_orb {
-            trajectory: arc(0.0, 1.0, 0.0; 2.5; 0.0; 120.0; 0.4)
+            trajectory: arc(center: (0.0, 1.0, 0.0), radius: 2.5, angle: 0.0, omega: 120.0, vy: 0.4)
             sdf: sphere(0.2)
             lifetime: 6.0
-            color: 0.2, 0.9, 1.0, 1.0
+            color: rgb(51, 230, 255)
             emissive: 1.5
-            atlas: 1
         }
 
         shot spline_dart {
-            trajectory: spline((0.0, 0.0, 0.0), (2.0, 1.5, 0.0), (4.0, 0.0, 1.0); 2.0)
+            trajectory: spline([(0.0, 0.0, 0.0), (2.0, 1.5, 0.0), (4.0, 0.0, 1.0)], duration: 2.0)
             sdf: sphere(0.15)
-            color: 1.0, 0.4, 0.2, 1.0
+            color: rgb(255, 102, 51)
             emissive: 1.8
-            atlas: 2
         }
 
         emitter fan_burst {
@@ -105,7 +103,7 @@ fn compile_time_instance_budget_rejects_pattern_explosion() {
     let src = format!(
         r#"
         shot tiny {{
-            trajectory: static(0.0, 0.0, 0.0)
+            trajectory: static()
             sdf: sphere(0.1)
         }}
 
@@ -135,7 +133,7 @@ fn import_manifest_emits_and_rejects_legacy_bindings_syntax() {
         import tag { player, boss }
 
         shot orb {
-            trajectory: static(0.0, 0.0, 0.0)
+            trajectory: static()
             sdf: sphere(0.2)
         }
 
@@ -158,7 +156,7 @@ fn import_manifest_emits_and_rejects_legacy_bindings_syntax() {
             optional parameter difficulty = 1.5
         }
         shot orb {
-            trajectory: static(0.0, 0.0, 0.0)
+            trajectory: static()
             sdf: sphere(0.2)
         }
     "#;
@@ -181,7 +179,7 @@ fn spell_demo_asset_compiles_cleanly() {
 fn repeat_2048_sphere_and_1m_scale_compile_compactly_with_isomorphic_folding() {
     let sphere_2048 = r#"
         shot orb {
-            trajectory: linear(0.0, 0.0, 0.0; 6.0, 0.0, 0.0)
+            trajectory: linear(6.0)
             sdf: sphere(0.15)
             lifetime: 5.0
         }
@@ -205,7 +203,7 @@ fn repeat_2048_sphere_and_1m_scale_compile_compactly_with_isomorphic_folding() {
     // Full 1,000,000-instance spell: 1000 waves * 1000 sphere bullets = 1,000,000 units!
     let million_spell = r#"
         shot star {
-            trajectory: linear(0.0, 0.0, 0.0; 5.0, 0.0, 0.0)
+            trajectory: linear(5.0)
             sdf: sphere(0.1)
             lifetime: 4.0
         }
@@ -258,7 +256,7 @@ fn repeat_2048_sphere_and_1m_scale_compile_compactly_with_isomorphic_folding() {
 
 #[test]
 fn let_constants_shot_inheritance_reset_and_unified_trigger_blocks() {
-    let src = r#"
+    let src = r##"
         import tag { player, caster }
 
         let SPEED = 8.0
@@ -267,22 +265,22 @@ fn let_constants_shot_inheritance_reset_and_unified_trigger_blocks() {
         let SPLIT_T = 0.5 + 0.25
 
         shot child_spark {
-            trajectory: linear(0.0, 0.0, 0.0; HALF_SPEED, 0.0, 0.0)
+            trajectory: linear(HALF_SPEED)
             sdf: sphere(0.15)
             lifetime: 2.0
+            color: hex("#FFDB3D")
         }
 
         emitter spark_ring {
-            repeat 4 ring(radius: 0.2, at: 0.0) {
-                emit(child_spark)
-            }
+            repeat 4 ring(radius: 0.2, at: 0.0): child_spark
         }
 
         shot base_orb {
-            trajectory: linear(0.0, 0.0, 0.0; SPEED, 0.0, 0.0)
+            trajectory: linear(SPEED)
             sdf: sphere(0.25)
             lifetime: 5.0
-            color: 1.0, 0.5, 0.2, 1.0
+            color: rgb(255, 128, 51)
+            color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 8.0, mode: step
             emissive: 1.5
             on enter(player & !caster, 2.5) {
                 speed_scale: 0.2
@@ -299,14 +297,14 @@ fn let_constants_shot_inheritance_reset_and_unified_trigger_blocks() {
         }
 
         shot variant_orb : base_orb {
-            color: 0.2, 0.8, 1.0, 1.0
+            color: rgba(51, 204, 255, 0.9)
             emissive: 2.2
         }
 
         repeat RING_COUNT ring(radius: 1.0, at: 0.25) {
             alt(base_orb, variant_orb)
         }
-    "#;
+    "##;
 
     let program = compile_dmk_to_program(src).expect("modernized .dmk compiles cleanly");
     // 12 parents + 12 * 4 burst children = 60 instances.
@@ -337,10 +335,10 @@ fn explicit_import_syntax_roundtrip_and_undeclared_rejection() {
         import tag { player, boss }
 
         shot star_shot {
-            trajectory: linear(0.0, 0.0, 0.0; 5.0, 0.0, 0.0)
+            trajectory: linear(5.0)
             sdf: sphere(0.2)
             asset: star_5
-            color: 1.0, 0.9, 0.3, 1.0
+            color: rgba(255, 230, 77, 1.0)
             emissive: 2.0
         }
 
@@ -361,7 +359,7 @@ fn explicit_import_syntax_roundtrip_and_undeclared_rejection() {
 
     let undeclared_src = r#"
         shot bad_star {
-            trajectory: linear(0.0, 0.0, 0.0; 5.0, 0.0, 0.0)
+            trajectory: linear(5.0)
             sdf: sphere(0.2)
             asset: undeclared_star
         }

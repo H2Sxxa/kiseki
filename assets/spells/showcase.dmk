@@ -2,43 +2,37 @@
 // Open in Kiseki Studio for live editing and 3D deterministic playback.
 
 // Wave 1: fast crimson orb ring
+import asset { orb_glow, star_5, diamond }
+
 shot crimson_orb {
-    trajectory: linear(0, 0, 0; 6.0, 0.3, 0.0)
+    trajectory: linear((6.0, 0.3, 0.0))
     sdf: sphere(0.32)
     lifetime: 6.0
-    color: 1.0, 0.22, 0.32, 1.0
+    color: rgb(255, 56, 82)
     emissive: 1.8
-    atlas: 1
+    asset: orb_glow
 }
 
 // Wave 1 alt: arching cyan lance with smooth-union SDF
 shot cyan_arc {
-    trajectory: accel(0, 0, 0; 4.8, 3.2, 0.0; 0.0, -2.4, 0.0)
-    sdf: smooth_union(sphere(0.24), capsule(0, 0, 0; 0, 0.6, 0; 0.16), 0.12)
+    trajectory: accel(vel: (4.8, 3.2, 0.0), acc: (0.0, -2.4, 0.0))
+    sdf: smooth_union(sphere(0.24), capsule((0, 0, 0), (0, 0.6, 0), radius: 0.16), 0.12)
     lifetime: 6.0
-    color: 0.18, 0.78, 1.0, 1.0
+    color: rgb(46, 199, 255)
     emissive: 2.1
-    atlas: 2
+    asset: star_5
 }
 
 // Wave 2: golden rising fountain
 shot gold_spark {
-    trajectory: accel(0, 0.5, 0; 3.4, 5.2, 0.0; 0.0, -3.6, 0.0)
+    trajectory: accel(origin: (0, 0.5, 0), vel: (3.4, 5.2, 0.0), acc: (0.0, -3.6, 0.0))
     sdf: sphere(0.26)
     lifetime: 5.5
-    color: 1.0, 0.82, 0.25, 1.0
+    color: rgb(255, 209, 64)
     emissive: 2.3
-    atlas: 3
+    asset: diamond
 }
 
-repeat 32 ring(radius: 1.2, at: 0.0, group: 1, mask: 2) {
-    alt(crimson_orb, cyan_arc)
-}
-
-repeat 24 ring(radius: 0.8, at: 1.0, group: 1, mask: 2) {
-    alt(gold_spark, crimson_orb)
-}
-
-repeat 36 ring(radius: 1.6, at: 2.2, group: 1, mask: 2) {
-    alt(cyan_arc, gold_spark)
-}
+repeat 32 ring(radius: 1.2, at: 0.0, group: 1, mask: 2): alt(crimson_orb, cyan_arc)
+repeat 24 ring(radius: 0.8, at: 1.0, group: 1, mask: 2): alt(gold_spark, crimson_orb)
+repeat 36 ring(radius: 1.6, at: 2.2, group: 1, mask: 2): alt(cyan_arc, gold_spark)

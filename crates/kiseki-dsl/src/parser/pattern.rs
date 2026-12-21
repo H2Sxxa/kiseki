@@ -186,6 +186,7 @@ fn parse_phase_emit(
     let mut t_start = 0.0;
     let mut repeat_count = 1u32;
     let mut every = 0.0;
+    let mut phase_deg = 0.0;
     let mut phase_step_deg = 0.0;
 
     let emitter = if let Some((name, rest)) = text.split_once('(') {
@@ -195,6 +196,10 @@ fn parse_phase_emit(
         })?;
         if !args.trim().is_empty() {
             for arg in split_top_level(args, ',') {
+                let arg = arg.trim();
+                if arg.is_empty() {
+                    continue;
+                }
                 let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
                     line,
                     message: format!("expected 'key: value' in emit args, found '{arg}'"),
@@ -203,6 +208,7 @@ fn parse_phase_emit(
                     "at" => t_start = parse_f64(v.trim(), line, consts)?,
                     "repeat" => repeat_count = parse_u32(v.trim(), line, consts)?,
                     "every" => every = parse_f64(v.trim(), line, consts)?,
+                    "phase" => phase_deg = parse_f64(v.trim(), line, consts)?,
                     "phase_step" => phase_step_deg = parse_f64(v.trim(), line, consts)?,
                     other => {
                         return Err(DslError::Parse {
@@ -237,6 +243,7 @@ fn parse_phase_emit(
         t_start,
         repeat_count,
         every,
+        phase_deg,
         phase_step_deg,
     })
 }
@@ -247,9 +254,49 @@ pub(crate) fn parse_repeat_block(
     consts: &ConstEnv,
 ) -> Result<(EmissionDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
-    let rest = header
-        .strip_prefix("repeat ")
-        .and_then(|s| s.strip_suffix('{'))
+    let after_kw = header.strip_prefix("repeat ").ok_or_else(|| DslError::Parse {
+        line: header_line,
+        message: "expected 'repeat <count> <pattern>(...) {' or 'repeat <count> <pattern>(...): <shot>'"
+            .to_string(),
+    })?;
+
+    // Support concise single-line form: `repeat 24 ring(radius: 1.2): orb` or `: alt(a, b)`
+    if !after_kw.ends_with('{') {
+        let (head_part, body_part) =
+            split_top_level_once(after_kw, ':').ok_or_else(|| DslError::Parse {
+                line: header_line,
+                message:
+                    "expected 'repeat <count> <pattern>(...) {' or 'repeat <count> <pattern>(...): <shot>'"
+                        .to_string(),
+            })?;
+        let (count_str, pattern_part) = head_part
+            .trim()
+            .split_once(char::is_whitespace)
+            .ok_or_else(|| DslError::Parse {
+                line: header_line,
+                message: "expected repeat count followed by '<pattern>(...)'".to_string(),
+            })?;
+        let count = parse_u32(count_str.trim(), header_line, consts)?;
+        let (pattern, t_birth, collision_group, collision_mask) =
+            parse_pattern_call(pattern_part.trim(), header_line, consts)?;
+        let mut branches = Vec::new();
+        parse_repeat_branch_stmt(body_part.trim(), header_line, &mut branches, true)?;
+        return Ok((
+            EmissionDecl {
+                line: header_line,
+                count,
+                pattern,
+                t_birth,
+                collision_group,
+                collision_mask,
+                branches,
+            },
+            start_idx + 1,
+        ));
+    }
+
+    let rest = after_kw
+        .strip_suffix('{')
         .map(str::trim)
         .ok_or_else(|| DslError::Parse {
             line: header_line,
@@ -279,26 +326,7 @@ pub(crate) fn parse_repeat_block(
             closed = true;
             break;
         }
-        if let Some(inner) = text.strip_prefix("alt(").and_then(|s| s.strip_suffix(')')) {
-            for item in split_top_level(inner, ',') {
-                let trimmed = item.trim();
-                if !trimmed.is_empty() {
-                    branches.push(trimmed.to_string());
-                }
-            }
-        } else if let Some(inner) = text.strip_prefix("emit(").and_then(|s| s.strip_suffix(')')) {
-            let trimmed = inner.trim();
-            if !trimmed.is_empty() {
-                branches.push(trimmed.to_string());
-            }
-        } else {
-            return Err(DslError::Parse {
-                line: line_no,
-                message: format!(
-                    "expected 'alt(...)' or 'emit(...)' inside repeat block, found '{text}'"
-                ),
-            });
-        }
+        parse_repeat_branch_stmt(text, line_no, &mut branches, false)?;
     }
 
     if !closed {
@@ -326,6 +354,57 @@ pub(crate) fn parse_repeat_block(
         },
         idx,
     ))
+}
+
+fn split_top_level_once(input: &str, delim: char) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (idx, ch) in input.char_indices() {
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            c if c == delim && depth == 0 => {
+                return Some((&input[..idx], &input[idx + ch.len_utf8()..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_repeat_branch_stmt(
+    text: &str,
+    line_no: usize,
+    branches: &mut Vec<String>,
+    allow_bare_shot: bool,
+) -> Result<(), DslError> {
+    if let Some(inner) = text.strip_prefix("alt(").and_then(|s| s.strip_suffix(')')) {
+        for item in split_top_level(inner, ',') {
+            let trimmed = item.trim();
+            if !trimmed.is_empty() {
+                branches.push(trimmed.to_string());
+            }
+        }
+        return Ok(());
+    }
+    if let Some(inner) = text.strip_prefix("emit(").and_then(|s| s.strip_suffix(')')) {
+        let trimmed = inner.trim();
+        if !trimmed.is_empty() {
+            branches.push(trimmed.to_string());
+        }
+        return Ok(());
+    }
+    if allow_bare_shot
+        && !text.is_empty()
+        && !text.contains(char::is_whitespace)
+        && !text.contains('(')
+    {
+        branches.push(text.to_string());
+        return Ok(());
+    }
+    Err(DslError::Parse {
+        line: line_no,
+        message: format!("expected 'alt(...)' or 'emit(...)' inside repeat block, found '{text}'"),
+    })
 }
 
 fn parse_pattern_call(

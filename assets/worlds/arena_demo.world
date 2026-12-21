@@ -9,17 +9,17 @@ world arena_demo {
     // anchor: player_0
 
     // Universal analytical SDF colliders (non-voxel!)
-    // solid east_pillar = box(3.0, 0.0, -1.2; 3.8, 2.4, 1.2)
-    // solid west_dome = sphere(-2.8, 1.2, 0.0; 1.0)
+    // solid east_pillar = box((3.0, 0.0, -1.2), (3.8, 2.4, 1.2))
+    // solid west_dome = sphere((-2.8, 1.2, 0.0), radius: 1.0)
 
     // Analytical f64 orbiting player / homing target entity
     entity player_0 {
-        arc: (0.0, 0.9, 0.0; 3.8; 15.0; 38.0)
+        arc: (center: (0.0, 0.9, 0.0), radius: 3.8, angle: 15.0, omega: 38.0)
     }
 
     // Dynamic timed HostEvents compiled into ReplayLog
     at 1.60 {
-        solid north_gate = capsule(-1.6, 1.4, -3.0; 1.6, 1.4, -3.0; 0.45)
+        solid north_gate = capsule((-1.6, 1.4, -3.0), (1.6, 1.4, -3.0), radius: 0.45)
     }
 
     at 2.40 {

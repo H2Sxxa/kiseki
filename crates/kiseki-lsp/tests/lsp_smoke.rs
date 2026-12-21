@@ -4,12 +4,11 @@ use kiseki_lsp::{complete_dmk, diagnose_dmk, goto_definition_dmk, hover_dmk};
 use lsp_types::{HoverContents, Position, Url};
 
 const SAMPLE_VALID_DMK: &str = r#"shot crimson_orb {
-    trajectory: linear(0, 0, 0; 6.0, 0.0, 0.0)
+    trajectory: linear(6.0)
     sdf: domain_scale(sphere(0.25), 0.5)
     lifetime: 5.0
-    color: 1.0, 0.2, 0.3, 1.0
+    color: rgb(255, 51, 77)
     emissive: 1.8
-    atlas: 1
 }
 
 repeat 16 ring(radius: 1.0, at: 0.0) {
@@ -22,7 +21,7 @@ fn diagnostics_report_clean_valid_dmk_and_flag_unprovable_lipschitz() {
     assert!(diagnose_dmk(SAMPLE_VALID_DMK).is_empty());
 
     let bad_dmk = r#"shot bad_warp {
-    trajectory: linear(0, 0, 0; 5, 0, 0)
+    trajectory: linear(5.0)
     sdf: warp(sphere(0.3))
     lifetime: 3.0
 }
@@ -44,7 +43,7 @@ repeat 4 ring(radius: 1.0, at: 0.0) {
 #[test]
 fn lsp_supports_spell_emitter_arc_and_spline_features() {
     let spell_dmk = r#"shot orbit_orb {
-    trajectory: arc(0, 0, 0; 2.0; 0.0; 90.0; 0.2)
+    trajectory: arc(radius: 2.0, omega: 90.0, vy: 0.2)
     sdf: sphere(0.2)
     lifetime: 5.0
 }
@@ -84,12 +83,12 @@ spell demo_card {
 
 #[test]
 fn completion_hover_and_goto_definition_work_on_declared_shots() {
-    // Inside `alt(` on line 10, completion suggests `crimson_orb`.
-    let completions = complete_dmk(SAMPLE_VALID_DMK, Position::new(10, 8));
+    // Inside `alt(` on line 9, completion suggests `crimson_orb`.
+    let completions = complete_dmk(SAMPLE_VALID_DMK, Position::new(9, 8));
     assert!(completions.iter().any(|c| c.label == "crimson_orb"));
 
     // Hover on `crimson_orb` in `alt(crimson_orb)` reports statically derived Lipschitz bound L <= 2.0000.
-    let hover = hover_dmk(SAMPLE_VALID_DMK, Position::new(10, 10)).expect("hover present");
+    let hover = hover_dmk(SAMPLE_VALID_DMK, Position::new(9, 10)).expect("hover present");
     let HoverContents::Markup(markup) = hover.contents else {
         panic!("expected markdown hover");
     };
@@ -97,7 +96,7 @@ fn completion_hover_and_goto_definition_work_on_declared_shots() {
 
     // Go-to-definition from `alt(crimson_orb)` jumps to line 0 (`shot crimson_orb {`).
     let uri = Url::parse("file:///test.dmk").expect("valid uri");
-    let loc = goto_definition_dmk(SAMPLE_VALID_DMK, &uri, Position::new(10, 10))
+    let loc = goto_definition_dmk(SAMPLE_VALID_DMK, &uri, Position::new(9, 10))
         .expect("definition location");
     assert_eq!(loc.range.start.line, 0);
 }
@@ -106,11 +105,11 @@ fn completion_hover_and_goto_definition_work_on_declared_shots() {
 fn context_aware_semantic_tokens_distinguish_import_kinds_and_attributes() {
     use kiseki_lsp::{LanguageKind, SemanticTokenKind, semantic_tokens};
 
-    let src = r#"let SPEED = 8.0
+    let src = r##"let SPEED = 8.0
 import asset { orb_glow }
 shot foo : bar {
     asset: orb_glow
-    color_cycle: (1.0, 0.2, 0.2), (0.2, 0.8, 1.0); 2.0 smooth
+    color_cycle: [hex("#FF3333"), rgb(51, 204, 255)], freq: 2.0, mode: smooth
     on wall_hit: reflect(1.0, 3)
     on exit(player, 2.0) {
         speed_scale: 1.0
@@ -120,7 +119,7 @@ shot foo : bar {
 repeat 16 sphere(radius: 1.0, at: 0.0) {
     emit(foo)
 }
-emit foo(repeat: 10, at: 0.0)"#;
+emit foo(repeat: 10, at: 0.0)"##;
 
     let tokens = semantic_tokens(src, LanguageKind::Dmk);
     let find = |line: u32, text: &str| -> SemanticTokenKind {
@@ -140,6 +139,8 @@ emit foo(repeat: 10, at: 0.0)"#;
     assert_eq!(find(1, "asset"), SemanticTokenKind::Keyword);
     assert_eq!(find(3, "asset"), SemanticTokenKind::Attr);
     assert_eq!(find(4, "color_cycle"), SemanticTokenKind::Attr);
+    assert_eq!(find(4, "hex"), SemanticTokenKind::Built);
+    assert_eq!(find(4, "rgb"), SemanticTokenKind::Built);
     // `on wall_hit:` highlights `on` as Keyword and `wall_hit` as Built.
     assert_eq!(find(5, "on"), SemanticTokenKind::Keyword);
     assert_eq!(find(5, "wall_hit"), SemanticTokenKind::Built);

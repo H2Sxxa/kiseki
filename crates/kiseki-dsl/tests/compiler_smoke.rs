@@ -9,21 +9,19 @@ fn alternating_repeat_ring_folds_into_at_most_two_shared_templates() {
     let source = r#"
         // Alternating 32-bullet ring with two distinct shot templates
         shot red_orb {
-            trajectory: linear(0, 0, 0; 6, 0, 0)
+            trajectory: linear(6.0)
             sdf: sphere(0.25)
             lifetime: 5.0
-            color: 1.0, 0.2, 0.2, 1.0
+            color: rgb(255, 51, 51)
             emissive: 1.5
-            atlas: 1
         }
 
         shot blue_lance {
-            trajectory: accel(0, 0, 0; 4, 1, 0; 0, -2, 0)
-            sdf: smooth_union(sphere(0.2), capsule(0, 0, 0; 0, 0.8, 0; 0.15), 0.1)
+            trajectory: accel(vel: (4.0, 1.0, 0.0), acc: (0.0, -2.0, 0.0))
+            sdf: smooth_union(sphere(0.2), capsule((0, 0, 0), (0, 0.8, 0), radius: 0.15), 0.1)
             lifetime: 4.0
-            color: 0.2, 0.5, 1.0, 1.0
+            color: rgb(51, 128, 255)
             emissive: 2.0
-            atlas: 2
         }
 
         repeat 32 ring(radius: 1.5, at: 0.0, group: 1, mask: 2) {
@@ -52,7 +50,7 @@ fn alternating_repeat_ring_folds_into_at_most_two_shared_templates() {
 fn unprovable_lipschitz_expression_fails_at_compile_time() {
     let bad_source = r#"
         shot unprovable_shot {
-            trajectory: linear(0, 0, 0; 5, 0, 0)
+            trajectory: linear(5.0)
             sdf: warp(sphere(0.3))
             lifetime: 3.0
         }
@@ -74,7 +72,7 @@ fn unprovable_lipschitz_expression_fails_at_compile_time() {
     // Supplying an explicit conservative Lipschitz bound allows compilation to succeed.
     let explicit_source = r#"
         shot bounded_warp_shot {
-            trajectory: linear(0, 0, 0; 5, 0, 0)
+            trajectory: linear(5.0)
             sdf: warp(sphere(0.3), bound: 2.5)
             lifetime: 3.0
         }

@@ -73,7 +73,10 @@ pub fn rich_hover_dmk(source: &str, position: Position) -> Option<RichHoverDoc> 
                     ("lifetime".to_owned(), format!("{:.2}s", shot.lifetime)),
                     (
                         "emissive".to_owned(),
-                        format!("{:.2} (atlas {})", shot.emissive, shot.atlas_id),
+                        match &shot.asset_symbol {
+                            Some(sym) => format!("{:.2} (asset `{sym}`)", shot.emissive),
+                            None => format!("{:.2}", shot.emissive),
+                        },
                     ),
                 ],
                 example: None,
@@ -348,13 +351,13 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
         )),
         "color_cycle" => Some(rich(
             "Field",
-            "color_cycle: (r,g,b), (r,g,b)[, ...]; <freq> [smooth|step]",
-            "Closed-form periodic multi-color / high-frequency flash palette evaluated in O(1) time (2..4 stops).",
+            "color_cycle: [c1, c2, ...], freq: <hz>, mode: smooth|step",
+            "Closed-form periodic multi-color / high-frequency flash palette evaluated in O(1) time (2..4 stops using rgb(), rgba(), or hex()).",
             &[
                 ("freq", "Full palette cycles per second"),
                 ("mode", "smooth (interpolated) or step (hard warning strobe)"),
             ],
-            Some("color_cycle: (1.0, 0.15, 0.15), (1.0, 0.95, 0.2); 12.0 step"),
+            Some("color_cycle: [hex(\"#FF2626\"), hex(\"#FFF233\")], freq: 12.0, mode: step"),
         )),
         "enter" | "exit" => Some(rich(
             "Sensor",
@@ -384,7 +387,6 @@ fn builtin_dmk_rich_hover(word: &str) -> Option<RichHoverDoc> {
             &[],
             Some("on time(1.0): burst(rice_bloom)"),
         )),
-        "atlas" => Some(rich("Field (Legacy)", "atlas: <id>", "Legacy numeric texture atlas ID. Prefer explicit 'import asset { <name> }' + 'asset: <name>'.", &[], None)),
         _ => None,
     }
 }

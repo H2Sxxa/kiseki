@@ -126,7 +126,7 @@ impl PrimitiveSpec {
                     .join(", ")
             })
             .collect::<Vec<_>>()
-            .join("; ");
+            .join(", ");
         if self.allow_colon {
             format!("{}: ({inner})", self.name)
         } else {
@@ -159,7 +159,7 @@ impl PrimitiveSpec {
                     .join(", ")
             })
             .collect::<Vec<_>>()
-            .join("; ");
+            .join(", ");
         if self.allow_colon {
             format!("{prefix_pad}{}: ({inner})", self.name)
         } else {

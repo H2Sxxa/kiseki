@@ -30,15 +30,15 @@ Evaluated in `O(1)` at any timestamp `t` (fully scrubbable):
 
 ```dmk
 // Smooth rainbow / gradient blend at 1.2 Hz
-color_cycle: (0.18, 0.88, 1.0), (0.98, 0.32, 0.82), (1.0, 0.86, 0.25); 1.2 smooth
+color_cycle: [rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)], freq: 1.2, mode: smooth
 
 // High-frequency warning strobe at 12 Hz
-color_cycle: (1.0, 0.12, 0.12), (1.0, 0.96, 0.18); 12.0 step
+color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step
 ```
 
 ## 3. Classic Touhou Pattern Recipes
 - **Odd/Even Aimed Fan**: `repeat 5 fan(spread: 40.0, ...)` (odd: forces dodging sideways) or `repeat 4 fan(...)` (even: safe center gap) combined with `aim: player, <speed>`.
 - **Time-Stop Freeze & Dash (Sakuya)**: `on time(0.75) { speed_scale: 0.0; color: ... }` followed by `on time(1.75) { speed_scale: 1.65 }`.
 - **1-to-N Spherical Firework**: Launch slow `heart` shells via `sphere(...)`, then `on time(0.95): burst(child_sphere_emitter)`.
-- **Proximity Slowdown & Warning (Sentinel)**: `on enter(living & !caster, 2.8) { speed_scale: 0.24; color_cycle: ...; emissive: 3.0 }` + `on exit(...) { reset }`.
-- **Master Spark Beam**: `sdf: capsule(0.0, 0.0, 0.0; 18.0, 0.0, 0.0; 1.1)` with `asset: beam_rainbow` (or `beam_laser` / `beam_solid`).
+- **Proximity Slowdown & Warning (Sentinel)**: `on enter(living & !caster, 2.8) { speed_scale: 0.24; color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step; emissive: 3.0 }` + `on exit(...) { reset }`.
+- **Master Spark Beam**: `sdf: capsule((0.0, 0.0, 0.0), (18.0, 0.0, 0.0), radius: 1.1)` with `asset: beam_rainbow` (or `beam_laser` / `beam_solid`).

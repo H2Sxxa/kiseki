@@ -169,7 +169,7 @@ pub(crate) fn extract_block_names(source: &str, keyword: &str) -> Vec<String> {
     for raw in source.lines() {
         let trimmed = raw.trim();
         if let Some(rest) = trimmed.strip_prefix(&prefix).and_then(|s| s.strip_suffix('{')) {
-            let name = rest.trim();
+            let name = rest.split(':').next().unwrap_or(rest).trim();
             if !name.is_empty() && !name.contains(char::is_whitespace) {
                 names.push(name.to_string());
             }

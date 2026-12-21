@@ -18,31 +18,31 @@ import tag {
 
 // Act I: Directional Ofuda cards on 3D tilted rings that freeze mid-air, shift to ice-blue, then dash
 shot sakuya_amulet {
-    trajectory: linear(0.0, 0.0, 0.0; 6.0, 0.0, 0.0)
+    trajectory: linear(6.0)
     sdf: sphere(0.22)
     lifetime: 5.5
-    color: 1.0, 0.25, 0.35, 1.0
+    color: rgb(255, 64, 89)
     emissive: 1.9
     asset: amulet
     on time(0.75) {
         speed_scale: 0.0
-        color: 0.42, 0.86, 1.0, 1.0
+        color: rgb(107, 219, 255)
         emissive: 2.7
     }
     on time(1.75) {
         speed_scale: 1.65
-        color: 1.0, 0.92, 0.45, 1.0
+        color: rgb(255, 235, 115)
         emissive: 2.2
     }
 }
 
 // Act II: 5-way odd aimed fan of directional butterflies
 shot aimed_butterfly {
-    trajectory: linear(0.0, 0.0, 0.0; 8.5, 0.0, 0.0)
+    trajectory: linear(8.5)
     sdf: sphere(0.26)
     lifetime: 4.5
-    color: 0.95, 0.42, 0.92, 1.0
-    color_cycle: (0.98, 0.40, 0.92), (0.45, 0.85, 1.0); 1.8 smooth
+    color: rgb(242, 107, 235)
+    color_cycle: [rgb(250, 102, 235), rgb(115, 217, 255)], freq: 1.8, mode: smooth
     emissive: 2.1
     asset: butterfly
     aim: player, 8.5
@@ -50,35 +50,33 @@ shot aimed_butterfly {
 
 // Act III: 3D Spherical Firework children (directional Rice pellets + Crescent blades)
 shot bloom_rice {
-    trajectory: linear(0.0, 0.0, 0.0; 6.2, 0.0, 0.0)
+    trajectory: linear(6.2)
     sdf: sphere(0.18)
     lifetime: 3.4
-    color: 0.35, 0.95, 1.0, 1.0
+    color: rgb(89, 242, 255)
     emissive: 2.0
     asset: rice
 }
 
 shot bloom_crescent {
-    trajectory: linear(0.0, 0.0, 0.0; 4.8, 0.0, 0.0)
+    trajectory: linear(4.8)
     sdf: sphere(0.24)
     lifetime: 3.4
-    color: 1.0, 0.82, 0.28, 1.0
+    color: rgb(255, 209, 71)
     emissive: 2.3
     asset: crescent
 }
 
 emitter sphere_bloom {
-    repeat 24 sphere(radius: 0.18, phase: 0.0, group: 1, mask: 2) {
-        alt(bloom_rice, bloom_crescent)
-    }
+    repeat 24 sphere(radius: 0.18, phase: 0.0, group: 1, mask: 2): alt(bloom_rice, bloom_crescent)
 }
 
 // Parent Heart shells launching outward on a 3D sphere and bursting into 3D spherical fireworks
 shot burst_heart {
-    trajectory: linear(0.0, 0.0, 0.0; 4.8, 0.0, 0.0)
+    trajectory: linear(4.8)
     sdf: sphere(0.32)
     lifetime: 3.0
-    color: 1.0, 0.28, 0.55, 1.0
+    color: rgb(255, 71, 140)
     emissive: 2.5
     asset: heart
     on time(0.95): burst(sphere_bloom)

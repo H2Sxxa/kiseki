@@ -361,16 +361,54 @@ fn parse_solid_decl(rest: &str, line: usize) -> Result<(String, AnalyticSolid), 
     Ok((name, solid))
 }
 
+fn split_top_level(input: &str, delim: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in input.char_indices() {
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            c if c == delim && depth == 0 => {
+                parts.push(&input[start..idx]);
+                start = idx + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&input[start..]);
+    parts
+}
+
 fn parse_box_solid(inner: &str, line: usize) -> Result<AnalyticSolid, WorldError> {
-    let segs: Vec<&str> = inner.split(';').map(str::trim).collect();
-    if segs.len() != 2 {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.len() != 2 {
         return Err(parse_err(
             line,
-            "box expects 2 semicolon-separated points: box(x0, y0, z0; x1, y1, z1)",
+            "box expects 2 points: box((x0, y0, z0), (x1, y1, z1))",
         ));
     }
-    let a = parse_vec3_f64(&format!("({})", segs[0]), line)?;
-    let b = parse_vec3_f64(&format!("({})", segs[1]), line)?;
+    let mut min_p: Option<[f64; 3]> = None;
+    let mut max_p: Option<[f64; 3]> = None;
+    for (idx, arg) in args.iter().enumerate() {
+        if let Some((k, v)) = arg.split_once(':') {
+            match k.trim() {
+                "min" => min_p = Some(parse_vec3_f64(v.trim(), line)?),
+                "max" => max_p = Some(parse_vec3_f64(v.trim(), line)?),
+                other => return Err(parse_err(line, format!("unknown box argument '{other}'"))),
+            }
+        } else if idx == 0 {
+            min_p = Some(parse_vec3_f64(arg, line)?);
+        } else {
+            max_p = Some(parse_vec3_f64(arg, line)?);
+        }
+    }
+    let a = min_p.ok_or_else(|| parse_err(line, "box missing 'min' point"))?;
+    let b = max_p.ok_or_else(|| parse_err(line, "box missing 'max' point"))?;
     Ok(AnalyticSolid::Box {
         min: Vec3::new(a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])),
         max: Vec3::new(a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])),
@@ -378,17 +416,43 @@ fn parse_box_solid(inner: &str, line: usize) -> Result<AnalyticSolid, WorldError
 }
 
 fn parse_sphere_solid(inner: &str, line: usize) -> Result<AnalyticSolid, WorldError> {
-    let segs: Vec<&str> = inner.split(';').map(str::trim).collect();
-    if segs.len() != 2 {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.len() != 2 {
         return Err(parse_err(
             line,
-            "sphere expects center and radius: sphere(cx, cy, cz; radius)",
+            "sphere expects center and radius: sphere((cx, cy, cz), radius: r)",
         ));
     }
-    let c = parse_vec3_f64(&format!("({})", segs[0]), line)?;
-    let r: f64 = segs[1]
-        .parse()
-        .map_err(|_| parse_err(line, format!("invalid sphere radius '{}'", segs[1])))?;
+    let mut center: Option<[f64; 3]> = None;
+    let mut radius: Option<f64> = None;
+    for (idx, arg) in args.iter().enumerate() {
+        if let Some((k, v)) = arg.split_once(':') {
+            match k.trim() {
+                "center" => center = Some(parse_vec3_f64(v.trim(), line)?),
+                "radius" => {
+                    radius = Some(
+                        v.trim()
+                            .parse()
+                            .map_err(|_| parse_err(line, format!("invalid sphere radius '{}'", v.trim())))?,
+                    );
+                }
+                other => return Err(parse_err(line, format!("unknown sphere argument '{other}'"))),
+            }
+        } else if idx == 0 {
+            center = Some(parse_vec3_f64(arg, line)?);
+        } else {
+            radius = Some(
+                arg.parse()
+                    .map_err(|_| parse_err(line, format!("invalid sphere radius '{arg}'")))?,
+            );
+        }
+    }
+    let c = center.ok_or_else(|| parse_err(line, "sphere missing 'center'"))?;
+    let r = radius.ok_or_else(|| parse_err(line, "sphere missing 'radius'"))?;
     if !r.is_finite() || r <= 0.0 {
         return Err(parse_err(line, "sphere radius must be finite and > 0"));
     }
@@ -399,18 +463,51 @@ fn parse_sphere_solid(inner: &str, line: usize) -> Result<AnalyticSolid, WorldEr
 }
 
 fn parse_capsule_solid(inner: &str, line: usize) -> Result<AnalyticSolid, WorldError> {
-    let segs: Vec<&str> = inner.split(';').map(str::trim).collect();
-    if segs.len() != 3 {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.len() != 3 {
         return Err(parse_err(
             line,
-            "capsule expects 2 endpoints and radius: capsule(ax, ay, az; bx, by, bz; radius)",
+            "capsule expects 2 endpoints and radius: capsule((ax, ay, az), (bx, by, bz), radius: r)",
         ));
     }
-    let a = parse_vec3_f64(&format!("({})", segs[0]), line)?;
-    let b = parse_vec3_f64(&format!("({})", segs[1]), line)?;
-    let r: f64 = segs[2]
-        .parse()
-        .map_err(|_| parse_err(line, format!("invalid capsule radius '{}'", segs[2])))?;
+    let mut start: Option<[f64; 3]> = None;
+    let mut end: Option<[f64; 3]> = None;
+    let mut radius: Option<f64> = None;
+    for (idx, arg) in args.iter().enumerate() {
+        if let Some((k, v)) = arg.split_once(':') {
+            match k.trim() {
+                "start" => start = Some(parse_vec3_f64(v.trim(), line)?),
+                "end" => end = Some(parse_vec3_f64(v.trim(), line)?),
+                "radius" => {
+                    radius = Some(
+                        v.trim()
+                            .parse()
+                            .map_err(|_| parse_err(line, format!("invalid capsule radius '{}'", v.trim())))?,
+                    );
+                }
+                other => return Err(parse_err(line, format!("unknown capsule argument '{other}'"))),
+            }
+        } else {
+            match idx {
+                0 => start = Some(parse_vec3_f64(arg, line)?),
+                1 => end = Some(parse_vec3_f64(arg, line)?),
+                2 => {
+                    radius = Some(
+                        arg.parse()
+                            .map_err(|_| parse_err(line, format!("invalid capsule radius '{arg}'")))?,
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    let a = start.ok_or_else(|| parse_err(line, "capsule missing 'start'"))?;
+    let b = end.ok_or_else(|| parse_err(line, "capsule missing 'end'"))?;
+    let r = radius.ok_or_else(|| parse_err(line, "capsule missing 'radius'"))?;
     if !r.is_finite() || r <= 0.0 {
         return Err(parse_err(line, "capsule radius must be finite and > 0"));
     }
@@ -422,20 +519,46 @@ fn parse_capsule_solid(inner: &str, line: usize) -> Result<AnalyticSolid, WorldE
 }
 
 fn parse_plane_solid(inner: &str, line: usize) -> Result<AnalyticSolid, WorldError> {
-    let segs: Vec<&str> = inner.split(';').map(str::trim).collect();
-    if segs.len() != 2 {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.len() != 2 {
         return Err(parse_err(
             line,
-            "plane expects normal and offset: plane(nx, ny, nz; offset)",
+            "plane expects normal and offset: plane((nx, ny, nz), offset: d)",
         ));
     }
-    let n = parse_vec3_f64(&format!("({})", segs[0]), line)?;
-    let offset: f64 = segs[1]
-        .parse()
-        .map_err(|_| parse_err(line, format!("invalid plane offset '{}'", segs[1])))?;
+    let mut normal: Option<[f64; 3]> = None;
+    let mut offset: Option<f64> = None;
+    for (idx, arg) in args.iter().enumerate() {
+        if let Some((k, v)) = arg.split_once(':') {
+            match k.trim() {
+                "normal" => normal = Some(parse_vec3_f64(v.trim(), line)?),
+                "offset" => {
+                    offset = Some(
+                        v.trim()
+                            .parse()
+                            .map_err(|_| parse_err(line, format!("invalid plane offset '{}'", v.trim())))?,
+                    );
+                }
+                other => return Err(parse_err(line, format!("unknown plane argument '{other}'"))),
+            }
+        } else if idx == 0 {
+            normal = Some(parse_vec3_f64(arg, line)?);
+        } else {
+            offset = Some(
+                arg.parse()
+                    .map_err(|_| parse_err(line, format!("invalid plane offset '{arg}'")))?,
+            );
+        }
+    }
+    let n = normal.ok_or_else(|| parse_err(line, "plane missing 'normal'"))?;
+    let off = offset.ok_or_else(|| parse_err(line, "plane missing 'offset'"))?;
     Ok(AnalyticSolid::Plane {
         normal: Vec3::new(n[0], n[1], n[2]),
-        offset,
+        offset: off,
     })
 }
 
@@ -554,26 +677,61 @@ fn parse_entity_arc(s: &str, line: usize) -> Result<EntityPath, WorldError> {
         .ok_or_else(|| {
             parse_err(
                 line,
-                "expected 'arc: (cx, cy, cz; radius; start_deg; deg_per_sec)'",
+                "expected 'arc: (center: (cx, cy, cz), radius: r, angle: deg, omega: deg)'",
             )
         })?;
-    let segs: Vec<&str> = inner.split(';').map(str::trim).collect();
-    if segs.len() != 4 {
+    let args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if args.is_empty() {
         return Err(parse_err(
             line,
-            "arc requires 4 semicolon-separated parts: center; radius; start_deg; deg_per_sec",
+            "arc requires at least 'radius: <f64>'",
         ));
     }
-    let center = parse_vec3_f64(&format!("({})", segs[0]), line)?;
-    let radius = segs[1]
-        .parse()
-        .map_err(|_| parse_err(line, format!("invalid arc radius '{}'", segs[1])))?;
-    let start_deg = segs[2]
-        .parse()
-        .map_err(|_| parse_err(line, format!("invalid start_deg '{}'", segs[2])))?;
-    let deg_per_sec = segs[3]
-        .parse()
-        .map_err(|_| parse_err(line, format!("invalid deg_per_sec '{}'", segs[3])))?;
+    let mut center = [0.0, 0.0, 0.0];
+    let mut radius: Option<f64> = None;
+    let mut start_deg = 0.0;
+    let mut deg_per_sec = 0.0;
+    for arg in args {
+        let (k, v) = arg.split_once(':').ok_or_else(|| {
+            parse_err(
+                line,
+                format!("expected 'key: value' in entity arc, found '{arg}'"),
+            )
+        })?;
+        match k.trim() {
+            "center" => center = parse_vec3_f64(v.trim(), line)?,
+            "radius" => {
+                radius = Some(
+                    v.trim()
+                        .parse()
+                        .map_err(|_| parse_err(line, format!("invalid arc radius '{}'", v.trim())))?,
+                );
+            }
+            "angle" => {
+                start_deg = v
+                    .trim()
+                    .parse()
+                    .map_err(|_| parse_err(line, format!("invalid arc angle '{}'", v.trim())))?;
+            }
+            "omega" => {
+                deg_per_sec = v
+                    .trim()
+                    .parse()
+                    .map_err(|_| parse_err(line, format!("invalid arc omega '{}'", v.trim())))?;
+            }
+            other => {
+                return Err(parse_err(
+                    line,
+                    format!("unknown entity arc argument '{other}'"),
+                ));
+            }
+        }
+    }
+    let radius = radius.ok_or_else(|| parse_err(line, "entity arc missing 'radius: <f64>'"))?;
     Ok(EntityPath::Arc {
         center,
         radius,

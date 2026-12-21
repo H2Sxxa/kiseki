@@ -133,7 +133,7 @@ impl StudioSession {
         let name = self.next_unique_name(WorkspaceFileKind::Dmk, "spell_custom");
         let stem = name.trim_end_matches(".dmk");
         let content = format!(
-            "// New Kiseki spell card ({name})\n\nshot azure_orb {{\n    trajectory: arc(0.0, 0.0, 0.0; 2.0; 0.0; 95.0; 0.30)\n    sdf: sphere(0.22)\n    lifetime: 5.5\n    color: 0.45, 0.78, 1.0, 1.0\n    emissive: 1.8\n    atlas: 1\n}}\n\nemitter azure_ring {{\n    repeat 20 ring(radius: 1.0, phase: 0.0, group: 1, mask: 2) {{\n        emit(azure_orb)\n    }}\n}}\n\nspell {stem} {{\n    duration: 10.0\n    phase opening {{\n        emit azure_ring(at: 0.0, repeat: 3, every: 1.2, phase_step: 12.0)\n    }}\n}}\n"
+            "// New Kiseki spell card ({name})\n\nimport asset {{ orb_glow }}\n\nshot azure_orb {{\n    trajectory: arc(radius: 2.0, omega: 95.0, vy: 0.30)\n    sdf: sphere(0.22)\n    lifetime: 5.5\n    color: hex(\"#73C7FF\")\n    emissive: 1.8\n    asset: orb_glow\n}}\n\nemitter azure_ring {{\n    repeat 20 ring(radius: 1.0, phase: 0.0, group: 1, mask: 2): azure_orb\n}}\n\nspell {stem} {{\n    duration: 10.0\n    phase opening {{\n        emit azure_ring(at: 0.0, repeat: 3, every: 1.2, phase_step: 12.0)\n    }}\n}}\n"
         );
         let subdir = WorkspaceFileKind::Dmk.subdir();
         let path = self.workspace_dir.join(subdir).join(&name);
@@ -158,7 +158,7 @@ impl StudioSession {
         let name = self.next_unique_name(WorkspaceFileKind::World, "arena_custom");
         let stem = name.trim_end_matches(".world");
         let content = format!(
-            "// Programmable Kiseki World ({name})\n\nworld {stem} {{\n    voxel_box (2, 0, -2) .. (2, 1, 2)\n\n    entity player_0 {{\n        arc: (0.0, 0.9, 0.0; 3.6; 0.0; 42.0)\n    }}\n\n    at 2.00 {{\n        split nearest(player_0) -> aim(player_0, 6.0)\n    }}\n\n    at 3.50 {{\n        kill radius(player_0, 2.2)\n    }}\n}}\n"
+            "// Programmable Kiseki World ({name})\n\nworld {stem} {{\n    voxel_box (2, 0, -2) .. (2, 1, 2)\n\n    entity player_0 {{\n        arc: (center: (0.0, 0.9, 0.0), radius: 3.6, angle: 0.0, omega: 42.0)\n    }}\n\n    at 2.00 {{\n        split nearest(player_0) -> aim(player_0, 6.0)\n    }}\n\n    at 3.50 {{\n        kill radius(player_0, 2.2)\n    }}\n}}\n"
         );
         let subdir = WorkspaceFileKind::World.subdir();
         let path = self.workspace_dir.join(subdir).join(&name);

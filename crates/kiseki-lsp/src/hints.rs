@@ -85,13 +85,6 @@ fn try_field_hints(
         let after = offset + field.name.len() + 1;
         match field.mode.as_str() {
             "comma" => push_comma_field_hints(line0, code, after, &field.hints, out),
-            "after_semicolon" => {
-                if let Some(semi_rel) = code[after..].find(';')
-                    && let Some(first) = field.hints.first()
-                {
-                    push_inlay_after(line0, code, after + semi_rel + 1, first, out);
-                }
-            }
             _ => {}
         }
         return true;
@@ -114,7 +107,7 @@ fn push_inlay_after(
     while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
         pos += 1;
     }
-    if pos >= bytes.len() || matches!(bytes[pos], b')' | b',' | b';') {
+    if pos >= bytes.len() || matches!(bytes[pos], b')' | b',' | b']') {
         return;
     }
     // Skip already-named arguments (`name: value`).
@@ -170,29 +163,17 @@ fn push_call_hints(
         push_inlay_after(line0, code, open_pos + 1, &first_param.hint, out);
     }
     let mut depth = 1usize;
-    let mut seg_idx = 0usize;
     let mut comp_idx = 1usize;
     let mut j = open_pos + 1;
     while j < len && depth > 0 {
         match bytes[j] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
             b',' if depth == 1 => {
-                if let Some(param) = spec
-                    .segments
-                    .get(seg_idx)
-                    .and_then(|seg| seg.get(comp_idx))
-                {
+                if let Some(param) = spec.segments.first().and_then(|seg| seg.get(comp_idx)) {
                     push_inlay_after(line0, code, j + 1, &param.hint, out);
                 }
                 comp_idx += 1;
-            }
-            b';' if depth == 1 => {
-                seg_idx += 1;
-                comp_idx = 1;
-                if let Some(param) = spec.segments.get(seg_idx).and_then(|seg| seg.first()) {
-                    push_inlay_after(line0, code, j + 1, &param.hint, out);
-                }
             }
             _ => {}
         }
@@ -208,8 +189,7 @@ mod tests {
     fn hints_derived_from_primitives_json_cover_combinators_and_triggers() {
         let src = "\
 shot s {
-    sdf: smooth_union(sphere(0.20), capsule(0, 0, 0; 0, 0.42, 0; 0.12), 0.10)
-    color_cycle: (1.0, 0.2, 0.2), (1.0, 0.9, 0.2); 12.0 step
+    sdf: smooth_union(sphere(0.20), capsule((0, 0, 0), (0, 0.42, 0), 0.12), 0.10)
     aim: player, 8.5
     on enter(living & !caster, 2.8) { speed_scale: 0.25 }
 }
@@ -218,7 +198,7 @@ shot s {
         assert!(hints.iter().all(|h| h.start_col == h.end_col));
         let labels: Vec<&str> = hints.iter().map(|h| h.label.as_str()).collect();
         for expected in [
-            "r: ", "ax: ", "bx: ", "k: ", "hz: ", "target: ", "speed: ", "filter: ", "radius: ",
+            "r: ", "start: ", "end: ", "k: ", "target: ", "speed: ", "filter: ", "radius: ",
         ] {
             assert!(labels.contains(&expected), "missing {expected} in {labels:?}");
         }

@@ -110,11 +110,19 @@
         {
           "name": "support.function.trigger.dmk",
           "match": "\\b(enter|exit|time|reflect|homing|burst)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.color.dmk",
+          "match": "\\b(rgb|rgba|hex)\\b(?=\\s*\\()"
         }
       ]
     },
     "numbers": {
       "patterns": [
+        {
+          "name": "string.quoted.double.dmk",
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\""
+        },
         {
           "name": "constant.numeric.dmk",
           "match": "-?\\b\\d+(?:\\.\\d+)?\\b"
@@ -125,7 +133,7 @@
       "patterns": [
         {
           "name": "punctuation.separator.dmk",
-          "match": "[;,]"
+          "match": ","
         }
       ]
     }

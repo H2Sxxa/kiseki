@@ -14,7 +14,7 @@ world my_arena {
     }
 
     entity player_0 {
-        arc: (0.0, 0.9, 0.0; 5.0; 0.0; 34.0)
+        arc: (center: (0.0, 0.9, 0.0), radius: 5.0, angle: 0.0, omega: 34.0)
         tag: living, player
     }
 }
@@ -25,8 +25,7 @@ world my_arena {
 - `spawn_origin: <entity_name>` sets the default origin for all shots using `attach: spawn` (default) or `attach: follow`.
 - Entity motion primitives:
   - `pos: (x, y, z)` — stationary entity
-  - `linear: (x, y, z; vx, vy, vz)` — constant velocity
-  - `arc: (cx, cy, cz; radius; start_deg; angular_vel_deg)` — orbiting entity
+  - `arc: (center: (cx, cy, cz), radius: r, angle: deg, omega: deg)` — orbiting entity
 
 ## 3. Tags & Friend/Foe Identification
 - Assign comma-separated tags on entities: `tag: living, caster` or `tag: living, player`.
@@ -40,7 +39,7 @@ world my_arena {
 ```world
     voxel (3, 1, 0)
     solid pillar_0 {
-        box: (3.0, 1.5, 0.0; 0.5, 1.5, 0.5)
+        solid wall_0 = box((2.5, 0.0, -0.5), (3.5, 3.0, 0.5))
     }
 ```
 
