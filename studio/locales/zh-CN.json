@@ -23,6 +23,7 @@
   "fileTree.import": "导入文件",
   "fileTree.download": "下载当前文件",
   "fileTree.refresh": "刷新工作区",
+  "fileTree.resetWorkspace": "丢弃并重置工作区",
   "fileTree.menu.open": "打开",
   "fileTree.menu.setActiveWorld": "设为当前世界",
   "fileTree.menu.setActiveShader": "设为当前着色器",

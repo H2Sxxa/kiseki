@@ -54,6 +54,7 @@ import {
   recentWorkspaces,
   refreshWorkspaceFiles,
   renameWorkspaceFile,
+  resetBrowserWorkspace,
   saveWorkspaceFile,
   selectDmkFile,
   setShaderOverride,
@@ -221,7 +222,14 @@ export function FileTreePanel() {
                 onSelect={pickAndCreateWorkspace}
               />
             </>
-          ) : null}
+          ) : (
+            <MenuItem
+              leadingIcon={<Icon source={RESTART_ALT} size={18} />}
+              label={t("fileTree.resetWorkspace")}
+              destructive
+              onSelect={resetBrowserWorkspace}
+            />
+          )}
           {() => {
             const list = recentWorkspaces().filter((r) => r.exists).slice(0, 5);
             if (list.length === 0) return null;

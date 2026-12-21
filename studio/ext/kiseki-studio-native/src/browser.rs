@@ -82,12 +82,15 @@ fn examples() -> Files {
     }
     assets!(
         "spells/astral_bloom.dmk",
+        "spells/laser_showcase.dmk",
+        "spells/light_breeze_clear_moon.dmk",
         "spells/master_spark.dmk",
         "spells/sentinel_prism.dmk",
         "spells/showcase.dmk",
         "spells/spell_demo.dmk",
         "spells/touhou_phantasm.dmk",
         "worlds/arena_demo.world",
+        "worlds/light_breeze_clear_moon.world",
         "worlds/master_spark.world",
         "worlds/sentinel_prism.world",
         "worlds/touhou_phantasm.world",
@@ -151,6 +154,15 @@ pub fn delete(path: &str) -> Result<(), String> {
     update(|files| {
         files.remove(path);
     })
+}
+
+/// Discards persisted browser workspace edits and restores bundled built-in demo examples.
+pub fn reset() -> Result<(), String> {
+    storage()?
+        .remove_item(WORKSPACE)
+        .map_err(|err| format!("cannot reset {WORKSPACE}: {err:?}"))?;
+    LAST_READ.set(None);
+    Ok(())
 }
 
 pub fn runtime_state() -> BridgeRuntimeState {

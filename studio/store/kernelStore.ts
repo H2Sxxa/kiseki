@@ -566,6 +566,15 @@ export function refreshWorkspaceFiles() {
   refreshStudioState();
 }
 
+export function resetBrowserWorkspace() {
+  for (const path of Array.from(pendingSaves.keys())) {
+    cancelAutoSave(path);
+  }
+  const err = KisekiStudio.resetBrowserWorkspace();
+  if (err) reportStorageError(err);
+  refreshStudioState();
+}
+
 function cancelAutoSave(path: string) {
   const timer = pendingSaves.get(path);
   if (timer !== undefined) clearTimeout(timer);

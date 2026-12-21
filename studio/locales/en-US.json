@@ -23,6 +23,7 @@
   "fileTree.import": "Import file",
   "fileTree.download": "Download active file",
   "fileTree.refresh": "Refresh workspace",
+  "fileTree.resetWorkspace": "Discard & Reset Workspace",
   "fileTree.menu.open": "Open",
   "fileTree.menu.setActiveWorld": "Use as Active World",
   "fileTree.menu.setActiveShader": "Use as Active Shader",

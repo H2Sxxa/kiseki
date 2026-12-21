@@ -589,6 +589,26 @@ impl KisekiStudio {
         guard.refresh_workspace().err().unwrap_or_default()
     }
 
+    /// Discards the persisted browser workspace (`localStorage`) and reloads bundled demo examples.
+    pub fn reset_browser_workspace() -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Err(err) = browser::reset() {
+                return err;
+            }
+            let shared = shared_session();
+            let Ok(mut guard) = shared.lock() else {
+                return "studio session lock poisoned".to_owned();
+            };
+            guard.files.clear();
+            guard.refresh_workspace().err().unwrap_or_default()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            "Resetting browser workspace is only supported on web".to_owned()
+        }
+    }
+
     /// Opens the OS native folder picker dialog; returns the chosen path or empty string if cancelled.
     pub fn pick_workspace_folder() -> String {
         #[cfg(not(target_arch = "wasm32"))]
