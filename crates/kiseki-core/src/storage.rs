@@ -29,13 +29,15 @@ impl SegmentId {
     }
 
     /// Packs a columnar `(archetype, chunk_idx, lane_idx)` slot into a tagged [`SegmentId`].
+    ///
+    /// Bit layout: `[31: columnar=1] [30..28: arch (3b)] [27..15: chunk (13b)] [14..0: lane (15b = 32,768)]`.
     #[inline]
     pub(crate) const fn from_columnar_slot(archetype: u8, chunk: u32, lane: u16) -> Self {
         Self(
             Self::COLUMNAR_BIT
                 | (((archetype as u32) & 0x7) << 28)
-                | ((chunk & 0xFFFF) << 12)
-                | ((lane as u32) & 0x0FFF),
+                | ((chunk & 0x1FFF) << 15)
+                | ((lane as u32) & 0x7FFF),
         )
     }
 
@@ -46,11 +48,16 @@ impl SegmentId {
             return None;
         }
         let arch = ((self.0 >> 28) & 0x7) as u8;
-        let chunk = ((self.0 >> 12) & 0xFFFF) as usize;
-        let lane = (self.0 & 0x0FFF) as usize;
+        let chunk = ((self.0 >> 15) & 0x1FFF) as usize;
+        let lane = (self.0 & 0x7FFF) as usize;
         Some((arch, chunk, lane))
     }
 }
+
+const _: () = assert!(
+    crate::columns::COLUMN_CHUNK_CAPACITY <= (1 << 15),
+    "COLUMN_CHUNK_CAPACITY must fit in SegmentId's 15-bit lane field"
+);
 
 /// Opaque handle identifying an immutable transform anchor in [`AnchorTable`].
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

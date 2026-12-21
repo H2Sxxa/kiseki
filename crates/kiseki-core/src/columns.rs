@@ -15,7 +15,7 @@ pub const COLUMN_CHUNK_CAPACITY: usize = 32_768;
 ///
 /// Material programs are referenced via 4-byte [`AppearanceId`] handles rather than
 /// stored inline, keeping position evaluation and culling free of 80-byte material structs.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ChunkMeta {
     /// Canonical [`UnitId`] back-reference.
     pub unit_id: Vec<u32>,
@@ -31,6 +31,26 @@ pub struct ChunkMeta {
     pub bounce_count: Vec<u32>,
     /// Event-baked trigger generation.
     pub trigger_generation: Vec<u32>,
+    /// Minimum `t_start` across all lanes in this chunk (for `O(1)` whole-chunk time culling).
+    pub min_t_start: f64,
+    /// Maximum `t_end` across all lanes in this chunk (for `O(1)` whole-chunk time culling).
+    pub max_t_end: f64,
+}
+
+impl Default for ChunkMeta {
+    fn default() -> Self {
+        Self {
+            unit_id: Vec::new(),
+            t_start: Vec::new(),
+            t_end: Vec::new(),
+            radius: Vec::new(),
+            appearance_id: Vec::new(),
+            bounce_count: Vec::new(),
+            trigger_generation: Vec::new(),
+            min_t_start: f64::INFINITY,
+            max_t_end: f64::NEG_INFINITY,
+        }
+    }
 }
 
 impl ChunkMeta {
@@ -49,6 +69,12 @@ impl ChunkMeta {
         self.appearance_id.push(appearance_id);
         self.bounce_count.push(header.bounce_count);
         self.trigger_generation.push(header.trigger_generation);
+        if t_start < self.min_t_start {
+            self.min_t_start = t_start;
+        }
+        if t_end > self.max_t_end {
+            self.max_t_end = t_end;
+        }
     }
 
     /// Returns the number of entries in this chunk.
@@ -375,6 +401,9 @@ impl<'a> ColumnChunkRef<'a> {
         let t = ctx.timestamp;
         let meta = self.meta();
         let n = meta.len();
+        if n == 0 || t < meta.min_t_start || t >= meta.max_t_end {
+            return;
+        }
 
         let mut tx = [0.0f64; TILE_SIZE];
         let mut ty = [0.0f64; TILE_SIZE];

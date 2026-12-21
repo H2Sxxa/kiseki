@@ -127,7 +127,8 @@ impl SpatialQueryScratch {
 #[derive(Clone, Debug)]
 pub struct SlidingSpatialHash {
     tiers: Vec<ScaleTier>,
-    entries: HashMap<UnitId, SpatialIndexEntry>,
+    entries: Vec<Option<SpatialIndexEntry>>,
+    active_count: usize,
     max_cells_per_axis_before_promote: f64,
 }
 
@@ -155,7 +156,8 @@ impl SlidingSpatialHash {
 
         Ok(Self {
             tiers,
-            entries: HashMap::new(),
+            entries: Vec::new(),
+            active_count: 0,
             max_cells_per_axis_before_promote: 2.0,
         })
     }
@@ -183,7 +185,8 @@ impl SlidingSpatialHash {
         aabb: Aabb3,
         window: TimeInterval,
     ) -> SpatialIndexEntry {
-        if self.entries.contains_key(&unit) {
+        let idx = unit.0 as usize;
+        if idx < self.entries.len() && self.entries[idx].is_some() {
             self.evict(unit);
         }
 
@@ -212,16 +215,22 @@ impl SlidingSpatialHash {
             cell_min,
             cell_max,
         };
-        self.entries.insert(unit, entry);
+        if idx >= self.entries.len() {
+            self.entries.resize(idx + 1, None);
+        }
+        self.entries[idx] = Some(entry);
+        self.active_count += 1;
         entry
     }
 
     /// Deterministically evicts `unit` by replaying its preserved cell range with `swap_remove`
     /// (`O(k)` per touched cell, where `k` is local cell density).
     pub fn evict(&mut self, unit: UnitId) -> bool {
-        let Some(entry) = self.entries.remove(&unit) else {
+        let idx = unit.0 as usize;
+        let Some(entry) = self.entries.get_mut(idx).and_then(Option::take) else {
             return false;
         };
+        self.active_count = self.active_count.saturating_sub(1);
         let tier = &mut self.tiers[entry.tier];
         for cx in entry.cell_min.x..=entry.cell_max.x {
             for cy in entry.cell_min.y..=entry.cell_max.y {
@@ -278,6 +287,16 @@ impl SlidingSpatialHash {
                 .min(world.units().t_kill[raw_idx]);
             if clipped_end < t_now {
                 self.evict(unit);
+                continue;
+            }
+
+            // Incremental fast-path: if this unit's preserved index entry still covers
+            // `[t_now, clipped_end]` on the same segment, skip eviction + AABB rebuild + re-insert.
+            if let Some(existing) = self.entries.get(raw_idx).and_then(|e| *e)
+                && existing.segment == seg_id
+                && existing.indexed_window.start() <= t_now
+                && existing.indexed_window.end() >= clipped_end
+            {
                 continue;
             }
 
@@ -372,17 +391,20 @@ impl SlidingSpatialHash {
     }
 
     /// Returns the preserved [`SpatialIndexEntry`] for `unit`, if currently indexed.
+    #[inline]
     pub fn entry(&self, unit: UnitId) -> Option<&SpatialIndexEntry> {
-        self.entries.get(&unit)
+        self.entries.get(unit.0 as usize).and_then(Option::as_ref)
     }
 
     /// Returns the number of currently indexed units.
+    #[inline]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.active_count
     }
 
     /// Returns `true` if no units are currently indexed.
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.active_count == 0
     }
 }

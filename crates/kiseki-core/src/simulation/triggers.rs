@@ -1,5 +1,8 @@
 //! Deterministic chronological evaluation of declarative [`TriggerRule`] combinators.
 
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+
 use kiseki_ir::{
     AppearancePatch, LifecycleAction, ProximityKind, TagFilter, TrajectoryPrimitive, TriggerPatch,
     TriggerRule, Vec3,
@@ -77,6 +80,34 @@ struct PendingTriggerEvent {
     fired_rule: Option<usize>,
 }
 
+/// Min-heap wrapper ordering [`PendingTriggerEvent`] chronologically by `(t, unit)` ascending.
+struct MinPendingEvent(PendingTriggerEvent);
+
+impl PartialEq for MinPendingEvent {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.t.to_bits() == other.0.t.to_bits() && self.0.unit == other.0.unit
+    }
+}
+
+impl Eq for MinPendingEvent {}
+
+impl PartialOrd for MinPendingEvent {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MinPendingEvent {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Reverse ordering so `BinaryHeap` pops the smallest `(t, unit)` first.
+        other
+            .0
+            .t
+            .total_cmp(&self.0.t)
+            .then_with(|| other.0.unit.cmp(&self.0.unit))
+    }
+}
+
 struct UnitEvalWindow {
     unit: UnitId,
     t_birth: SimTime,
@@ -110,38 +141,63 @@ impl SimulationWorld {
         let mut trigger_units: Vec<UnitId> = self.unit_triggers.keys().copied().collect();
         trigger_units.sort_unstable();
 
+        // Populate min-heap with each unit's earliest candidate event: O(U log U) total
+        // instead of re-scanning all units after every single event (O(U * E)).
+        let mut heap: BinaryHeap<MinPendingEvent> = BinaryHeap::with_capacity(trigger_units.len());
+        for &unit in &trigger_units {
+            if let Some(ev) = self.earliest_event_for_unit(unit, t_horizon, env, barrier, cfg)? {
+                heap.push(MinPendingEvent(ev));
+            }
+        }
+
         let mut total_fired = 0usize;
         let max_passes = trigger_units.len().saturating_mul(16).max(16);
 
-        for _ in 0..max_passes {
-            let mut next_event: Option<PendingTriggerEvent> = None;
-
-            for &unit in &trigger_units {
-                let Some(win) = self.unit_tail_window(unit, t_horizon)? else {
-                    continue;
-                };
-                let rules = self.unit_triggers.get(&unit).cloned().unwrap_or_default();
-                for (rule_idx, rule) in rules.into_iter().enumerate() {
-                    let candidate =
-                        self.evaluate_single_rule(&win, rule_idx, rule, env, barrier, cfg)?;
-                    if let Some(ev) = candidate
-                        && next_event
-                            .as_ref()
-                            .is_none_or(|best| (ev.t, ev.unit) < (best.t, best.unit))
-                    {
-                        next_event = Some(ev);
-                    }
-                }
-            }
-
-            let Some(ev) = next_event else {
+        while total_fired < max_passes {
+            let Some(MinPendingEvent(ev)) = heap.pop() else {
                 break;
             };
+            let affected_unit = ev.unit;
             self.apply_trigger_event(ev, env, replay)?;
             total_fired += 1;
+
+            if let Some(next_ev) =
+                self.earliest_event_for_unit(affected_unit, t_horizon, env, barrier, cfg)?
+            {
+                heap.push(MinPendingEvent(next_ev));
+            }
         }
 
         Ok(total_fired)
+    }
+
+    fn earliest_event_for_unit<E: EnvironmentField>(
+        &self,
+        unit: UnitId,
+        t_horizon: SimTime,
+        env: &E,
+        barrier: &mut WallBarrier,
+        cfg: &AdvancementConfig,
+    ) -> Result<Option<PendingTriggerEvent>, CoreError> {
+        let Some(win) = self.unit_tail_window(unit, t_horizon)? else {
+            return Ok(None);
+        };
+        let Some(rules) = self.unit_triggers.get(&unit) else {
+            return Ok(None);
+        };
+        let mut best: Option<PendingTriggerEvent> = None;
+        for (rule_idx, rule) in rules.iter().enumerate() {
+            let candidate =
+                self.evaluate_single_rule(&win, rule_idx, rule.clone(), env, barrier, cfg)?;
+            if let Some(ev) = candidate
+                && best
+                    .as_ref()
+                    .is_none_or(|cur| (ev.t, ev.unit) < (cur.t, cur.unit))
+            {
+                best = Some(ev);
+            }
+        }
+        Ok(best)
     }
 
     fn unit_tail_window(
