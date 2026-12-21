@@ -1,11 +1,11 @@
 //! Inline parameter inlay hint labels for `.dmk` and `.world` positional primitives.
 //!
-//! Driven automatically from [`crate::catalog`] (`schemas/primitives.json`).
+//! Driven automatically from [`crate::catalog`].
 //! Emits zero-width (`start_col == end_col`) virtual inlay hints placed directly before each
 //! positional argument value so opening parentheses, commas, and spaces keep their native
 //! syntax highlighting and editing behavior.
 
-use crate::catalog::{PrimitiveSpec, catalog, find_call};
+use crate::catalog::{CallSpec, DMK_FIELD_HINTS, FieldHintSpec, find_call};
 use crate::tokens::LanguageKind;
 
 /// Zero-width inline parameter inlay hint placed immediately before a positional argument.
@@ -22,9 +22,8 @@ pub struct ParamHintSpan {
 }
 
 /// Computes zero-width inline parameter inlay hints for `.dmk` and `.world` positional
-/// primitive calls and colon-separated field lists from `schemas/primitives.json`.
+/// primitive calls and colon-separated field lists from the canonical DSL/World specs.
 pub fn param_hints(source: &str, lang: LanguageKind) -> Vec<ParamHintSpan> {
-    let cat = catalog();
     let mut out = Vec::new();
 
     for (line_idx, line) in source.lines().enumerate() {
@@ -33,7 +32,7 @@ pub fn param_hints(source: &str, lang: LanguageKind) -> Vec<ParamHintSpan> {
         let bytes = code.as_bytes();
         let len = bytes.len();
 
-        if lang == LanguageKind::Dmk && try_field_hints(line0, code, &cat.dmk_fields, &mut out) {
+        if lang == LanguageKind::Dmk && try_field_hints(line0, code, DMK_FIELD_HINTS, &mut out) {
             continue;
         }
 
@@ -48,7 +47,7 @@ pub fn param_hints(source: &str, lang: LanguageKind) -> Vec<ParamHintSpan> {
                 let word = &code[start..i];
                 if let Some(spec) = find_call(lang, word) {
                     let mut look = i;
-                    if spec.allow_colon {
+                    if spec.allow_colon() {
                         while look < len && (bytes[look] == b' ' || bytes[look] == b':') {
                             look += 1;
                         }
@@ -70,23 +69,20 @@ pub fn param_hints(source: &str, lang: LanguageKind) -> Vec<ParamHintSpan> {
 fn try_field_hints(
     line0: u32,
     code: &str,
-    fields: &[crate::catalog::FieldHintSpec],
+    fields: &[FieldHintSpec],
     out: &mut Vec<ParamHintSpan>,
 ) -> bool {
     let trimmed = code.trim_start();
     let offset = code.len() - trimmed.len();
     for field in fields {
-        let Some(rest) = trimmed.strip_prefix(field.name.as_str()) else {
+        let Some(rest) = trimmed.strip_prefix(field.name) else {
             continue;
         };
         if !rest.starts_with(':') {
             continue;
         }
         let after = offset + field.name.len() + 1;
-        match field.mode.as_str() {
-            "comma" => push_comma_field_hints(line0, code, after, &field.hints, out),
-            _ => {}
-        }
+        push_comma_field_hints(line0, code, after, field.hints, out);
         return true;
     }
     false
@@ -133,7 +129,7 @@ fn push_comma_field_hints(
     line0: u32,
     code: &str,
     after: usize,
-    labels: &[String],
+    labels: &[&str],
     out: &mut Vec<ParamHintSpan>,
 ) {
     if let Some(first) = labels.first() {
@@ -154,13 +150,13 @@ fn push_call_hints(
     line0: u32,
     code: &str,
     open_pos: usize,
-    spec: &PrimitiveSpec,
+    spec: &CallSpec,
     out: &mut Vec<ParamHintSpan>,
 ) {
     let bytes = code.as_bytes();
     let len = bytes.len();
-    if let Some(first_param) = spec.segments.first().and_then(|seg| seg.first()) {
-        push_inlay_after(line0, code, open_pos + 1, &first_param.hint, out);
+    if let Some(hint) = spec.positional_hint(0) {
+        push_inlay_after(line0, code, open_pos + 1, hint, out);
     }
     let mut depth = 1usize;
     let mut comp_idx = 1usize;
@@ -170,8 +166,8 @@ fn push_call_hints(
             b'(' | b'[' => depth += 1,
             b')' | b']' => depth -= 1,
             b',' if depth == 1 => {
-                if let Some(param) = spec.segments.first().and_then(|seg| seg.get(comp_idx)) {
-                    push_inlay_after(line0, code, j + 1, &param.hint, out);
+                if let Some(hint) = spec.positional_hint(comp_idx) {
+                    push_inlay_after(line0, code, j + 1, hint, out);
                 }
                 comp_idx += 1;
             }

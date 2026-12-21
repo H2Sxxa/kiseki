@@ -710,9 +710,10 @@ fn catalog_completion_items(
     pad: &str,
 ) -> Vec<CompletionItem> {
     calls_by_category(lang, category)
+        .into_iter()
         .map(|spec| {
             snippet_item(
-                &spec.name,
+                spec.name(),
                 &spec.display_signature(),
                 &spec.completion_snippet(pad),
                 &spec.completion_documentation(),

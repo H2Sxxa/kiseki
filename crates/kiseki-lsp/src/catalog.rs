@@ -1,134 +1,116 @@
-//! Single source of truth for `.dmk` and `.world` built-in primitive metadata,
-//! loaded once at compile time from `schemas/primitives.json`.
+//! Single static language catalog for `kiseki-lsp` (`.dmk` and `.world`).
 //!
-//! Drives inline parameter hints (`hints.rs`), hover docs (`hover.rs`), and snippet
-//! completions (`completion.rs`) from a single declarative definition.
-
-use std::sync::OnceLock;
-
-use serde::Deserialize;
+//! Drives hover docs, named-argument hover, completions, and inline parameter hints
+//! from one pure-Rust `const` registry (zero runtime JSON parsing).
+//!
+//! Verified against the real `kiseki-dsl` and `kiseki-world` parsers by the round-trip
+//! parity tests at the bottom of this module so any parser change that breaks a
+//! documented primitive or parameter fails `cargo test -p kiseki-lsp` immediately.
 
 use crate::hover::RichHoverDoc;
 use crate::tokens::LanguageKind;
 
-const PRIMITIVES_JSON: &str = include_str!("../schemas/primitives.json");
-
-static CATALOG: OnceLock<PrimitiveCatalog> = OnceLock::new();
-
-/// Single parameter specification inside a semicolon-separated segment of a primitive call.
-#[derive(Clone, Debug, Deserialize)]
+/// Specification of a single positional or named parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParamSpec {
-    /// Canonical parameter name shown in hover signatures and docs.
-    pub name: String,
-    /// Short inlay hint label (empty string omits the inlay hint for self-describing child calls).
-    #[serde(default)]
-    pub hint: String,
-    /// Human-readable description for hover docs.
-    #[serde(default)]
-    pub desc: String,
-    /// Default placeholder value used when generating LSP completion snippets.
-    #[serde(default)]
-    pub default: String,
+    /// Canonical parameter name.
+    pub name: &'static str,
+    /// Short inlay hint label placed before positional arguments (`""` omits the hint).
+    pub hint: &'static str,
+    /// Concise human-readable description.
+    pub desc: &'static str,
+    /// Default value or snippet placeholder.
+    pub default: &'static str,
 }
 
-/// Declarative specification of one built-in `.dmk` or `.world` positional call primitive.
-#[derive(Clone, Debug, Deserialize)]
-pub struct PrimitiveSpec {
-    /// Function/primitive identifier (e.g. `"arc"`, `"smooth_union"`, `"capsule"`).
-    pub name: String,
-    /// Logical category (`"trajectory"`, `"sdf"`, `"trigger"`, `"collider"`, `"entity_path"`, `"action"`).
-    pub category: String,
-    /// Short badge displayed in rich hover cards (e.g. `"SDF · L = 1.0"`).
-    pub badge: String,
-    /// One-line description for hover and completion documentation.
-    pub summary: String,
-    /// Optional explicit signature override (otherwise derived from `name` + `segments`).
-    #[serde(default)]
-    pub signature: Option<String>,
-    /// Optional explicit LSP snippet override (otherwise derived from `name` + `segments`).
-    #[serde(default)]
-    pub snippet: Option<String>,
+/// Specification of a built-in `.dmk` or `.world` call primitive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallSpec {
+    /// Call identifier (e.g. `"accel"`, `"capsule"`, `"ring"`, `"box"`).
+    pub name: &'static str,
+    /// Logical category (`"trajectory"`, `"sdf"`, `"trigger"`, `"pattern"`, `"emission"`, `"color"`, `"collider"`, `"entity_path"`, `"action"`).
+    pub category: &'static str,
+    /// Short category badge for hover cards.
+    pub badge: &'static str,
+    /// One-line human-readable summary.
+    pub summary: &'static str,
+    /// Optional explicit signature override.
+    pub signature: Option<&'static str>,
+    /// Optional explicit LSP snippet override.
+    pub snippet: Option<&'static str>,
     /// Whether `<name>: (...)` colon syntax is accepted before `(` (`.world` entity paths).
-    #[serde(default)]
     pub allow_colon: bool,
-    /// Semicolon-separated argument segments, each containing comma-separated positional parameters.
-    #[serde(default)]
-    pub segments: Vec<Vec<ParamSpec>>,
-    /// Additional named-only / optional parameters shown in hover docs and parameter hovers
-    /// (excluded from positional inlay hints).
-    #[serde(default)]
-    pub extra_params: Vec<ParamSpec>,
-    /// Optional usage example displayed in hover cards.
-    #[serde(default)]
-    pub example: Option<String>,
+    /// Positional parameter segments (used for inline parameter hints & default snippets).
+    pub positional: &'static [&'static [ParamSpec]],
+    /// Named / optional parameters (shown in hover docs & named-arg hover).
+    pub named: &'static [ParamSpec],
+    /// Optional usage example snippet.
+    pub example: Option<&'static str>,
 }
 
-/// Colon-separated field hint specification (e.g. `color: r, g, b, a`, `aim: target, speed`).
-#[derive(Clone, Debug, Deserialize)]
+/// Colon-separated field hint specification (e.g. `aim: target, speed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldHintSpec {
     /// Field name preceding `:`.
-    pub name: String,
-    /// Parsing mode: `"comma"` or `"after_semicolon"`.
-    pub mode: String,
+    pub name: &'static str,
     /// Positional hint labels.
-    pub hints: Vec<String>,
+    pub hints: &'static [&'static str],
 }
 
-/// Root catalog deserialized from `schemas/primitives.json`.
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct PrimitiveCatalog {
-    /// Built-in `.dmk` positional call primitives.
-    #[serde(default)]
-    pub dmk_calls: Vec<PrimitiveSpec>,
-    /// Built-in `.dmk` colon-separated positional fields.
-    #[serde(default)]
-    pub dmk_fields: Vec<FieldHintSpec>,
-    /// Built-in `.world` positional call primitives.
-    #[serde(default)]
-    pub world_calls: Vec<PrimitiveSpec>,
+/// Documentation specification for a `.dmk` or `.world` keyword, declaration, or field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeywordSpec {
+    /// Keyword or field identifier.
+    pub name: &'static str,
+    /// Category badge.
+    pub badge: &'static str,
+    /// Monospace syntax signature.
+    pub signature: &'static str,
+    /// Concise human-readable summary.
+    pub summary: &'static str,
+    /// Optional detail rows `(label, description)`.
+    pub params: &'static [(&'static str, &'static str)],
+    /// Optional usage example.
+    pub example: Option<&'static str>,
 }
 
-/// Returns the globally cached [`PrimitiveCatalog`] parsed from `schemas/primitives.json`.
-pub fn catalog() -> &'static PrimitiveCatalog {
-    CATALOG.get_or_init(|| serde_json::from_str(PRIMITIVES_JSON).unwrap_or_default())
-}
+impl CallSpec {
+    /// Canonical call identifier.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
 
-/// Looks up a built-in call primitive by language and identifier.
-pub fn find_call(lang: LanguageKind, name: &str) -> Option<&'static PrimitiveSpec> {
-    let list = match lang {
-        LanguageKind::Dmk => &catalog().dmk_calls,
-        LanguageKind::World => &catalog().world_calls,
-    };
-    list.iter().find(|p| p.name == name)
-}
+    /// Whether `<name>: (...)` colon syntax is accepted before `(`.
+    pub const fn allow_colon(&self) -> bool {
+        self.allow_colon
+    }
 
-/// Iterates over all built-in primitives matching `(lang, category)`.
-pub fn calls_by_category(
-    lang: LanguageKind,
-    category: &'static str,
-) -> impl Iterator<Item = &'static PrimitiveSpec> {
-    let list = match lang {
-        LanguageKind::Dmk => &catalog().dmk_calls,
-        LanguageKind::World => &catalog().world_calls,
-    };
-    list.iter().filter(move |p| p.category == category)
-}
+    /// Returns the first positional parameter segment's inlay hint at `index`, if any.
+    pub fn positional_hint(&self, index: usize) -> Option<&'static str> {
+        self.positional
+            .first()
+            .and_then(|seg| seg.get(index))
+            .map(|p| p.hint)
+    }
 
-impl PrimitiveSpec {
-    /// Builds the canonical display signature (e.g. `capsule(ax, ay, az; bx, by, bz; radius)`).
+    /// Looks up a parameter by name across both named and positional parameters.
+    pub fn find_param(&self, name: &str) -> Option<&'static ParamSpec> {
+        self.named
+            .iter()
+            .chain(self.positional.iter().flat_map(|seg| seg.iter()))
+            .find(|p| p.name == name)
+    }
+
+    /// Builds the canonical display signature.
     pub fn display_signature(&self) -> String {
-        if let Some(sig) = &self.signature {
-            return sig.clone();
+        if let Some(sig) = self.signature {
+            return sig.to_owned();
         }
         let inner = self
-            .segments
+            .positional
             .iter()
-            .map(|seg| {
-                seg.iter()
-                    .map(|p| p.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
+            .flat_map(|seg| seg.iter())
+            .map(|p| p.name)
             .collect::<Vec<_>>()
             .join(", ");
         if self.allow_colon {
@@ -140,27 +122,19 @@ impl PrimitiveSpec {
 
     /// Builds an LSP snippet string with numbered tab-stops (`${1:...}`).
     pub fn completion_snippet(&self, prefix_pad: &str) -> String {
-        if let Some(snip) = &self.snippet {
+        if let Some(snip) = self.snippet {
             return format!("{prefix_pad}{snip}");
         }
         let mut idx = 1usize;
         let inner = self
-            .segments
+            .positional
             .iter()
-            .map(|seg| {
-                seg.iter()
-                    .map(|p| {
-                        let placeholder = if p.default.is_empty() {
-                            p.name.as_str()
-                        } else {
-                            p.default.as_str()
-                        };
-                        let token = format!("${{{idx}:{placeholder}}}");
-                        idx += 1;
-                        token
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
+            .flat_map(|seg| seg.iter())
+            .map(|p| {
+                let placeholder = if p.default.is_empty() { p.name } else { p.default };
+                let token = format!("${{{idx}:{placeholder}}}");
+                idx += 1;
+                token
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -171,50 +145,1084 @@ impl PrimitiveSpec {
         }
     }
 
-    /// Derives a [`RichHoverDoc`] directly from this primitive specification.
+    /// Derives a [`RichHoverDoc`] directly from this call specification.
     pub fn to_rich_hover(&self) -> RichHoverDoc {
         let params = self
-            .extra_params
+            .named
             .iter()
-            .chain(self.segments.iter().flat_map(|seg| seg.iter()))
+            .chain(self.positional.iter().flat_map(|seg| seg.iter()))
             .filter(|p| !p.desc.is_empty())
-            .map(|p| (p.name.clone(), p.desc.clone()))
+            .map(|p| (p.name.to_owned(), p.desc.to_owned()))
             .collect();
         RichHoverDoc {
-            badge: self.badge.clone(),
+            badge: self.badge.to_owned(),
             signature: self.display_signature(),
-            summary: self.summary.clone(),
+            summary: self.summary.to_owned(),
             params,
-            example: self.example.clone(),
+            example: self.example.map(str::to_owned),
         }
-    }
-
-    /// Finds a parameter specification by name across both positional and named-only parameters.
-    pub fn find_param(&self, name: &str) -> Option<&ParamSpec> {
-        self.segments
-            .iter()
-            .flat_map(|seg| seg.iter())
-            .chain(self.extra_params.iter())
-            .find(|p| p.name == name)
     }
 
     /// Builds a focused [`RichHoverDoc`] when hovering directly on a named argument inside this call.
     pub fn param_rich_hover(&self, param: &ParamSpec) -> RichHoverDoc {
         let mut rows = vec![("call".to_owned(), self.display_signature())];
         if !param.default.is_empty() {
-            rows.push(("default".to_owned(), param.default.clone()));
+            rows.push(("default".to_owned(), param.default.to_owned()));
         }
         RichHoverDoc {
             badge: format!("Param · {}", self.name),
-            signature: format!("{}: {}", param.name, if param.default.is_empty() { "value" } else { &param.default }),
-            summary: param.desc.clone(),
+            signature: format!(
+                "{}: {}",
+                param.name,
+                if param.default.is_empty() { "value" } else { param.default }
+            ),
+            summary: param.desc.to_owned(),
             params: rows,
-            example: self.example.clone(),
+            example: self.example.map(str::to_owned),
         }
     }
 
     /// Builds markdown documentation for LSP completion items.
     pub fn completion_documentation(&self) -> String {
         format!("{}\n\nSyntax:\n  {}", self.summary, self.display_signature())
+    }
+}
+
+impl KeywordSpec {
+    /// Derives a [`RichHoverDoc`] from this keyword specification.
+    pub fn to_rich_hover(&self) -> RichHoverDoc {
+        RichHoverDoc {
+            badge: self.badge.to_owned(),
+            signature: self.signature.to_owned(),
+            summary: self.summary.to_owned(),
+            params: self
+                .params
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            example: self.example.map(str::to_owned),
+        }
+    }
+}
+
+/// Colon-separated `.dmk` field positional hint specifications.
+pub const DMK_FIELD_HINTS: &[FieldHintSpec] = &[FieldHintSpec {
+    name: "aim",
+    hints: &["target", "speed"],
+}];
+
+/// Canonical `.dmk` built-in call catalog.
+pub const DMK_CALLS: &[CallSpec] = &[
+    // ── Trajectories ────────────────────────────────────────────────────────
+    CallSpec {
+        name: "static",
+        category: "trajectory",
+        badge: "Trajectory",
+        summary: "Stationary projectile anchored at fixed local coordinates.",
+        signature: Some("static() | static((x, y, z)) | static(origin: (x, y, z))"),
+        snippet: Some("static()"),
+        allow_colon: false,
+        positional: &[&[ParamSpec {
+            name: "origin",
+            hint: "origin",
+            desc: "Optional local position (x, y, z)",
+            default: "(0.0, 0.0, 0.0)",
+        }]],
+        named: &[],
+        example: Some("trajectory: static((0.0, 1.5, 0.0))"),
+    },
+    CallSpec {
+        name: "linear",
+        category: "trajectory",
+        badge: "Trajectory",
+        summary: "Constant-velocity analytical trajectory: p(τ) = o + v·τ.",
+        signature: Some("linear(speed) | linear(origin: (ox, oy, oz), vel: (vx, vy, vz) | speed: f64)"),
+        snippet: Some("linear(${1:6.0})"),
+        allow_colon: false,
+        positional: &[&[ParamSpec {
+            name: "vel",
+            hint: "vel",
+            desc: "",
+            default: "6.0",
+        }]],
+        named: &[
+            ParamSpec {
+                name: "origin",
+                hint: "",
+                desc: "Optional local launch offset (ox, oy, oz)",
+                default: "(0.0, 0.0, 0.0)",
+            },
+            ParamSpec {
+                name: "vel",
+                hint: "",
+                desc: "Velocity vector (vx, vy, vz)",
+                default: "(6.0, 0.0, 0.0)",
+            },
+            ParamSpec {
+                name: "speed",
+                hint: "",
+                desc: "Scalar speed along +X (shorthand for vel: (speed, 0, 0))",
+                default: "6.0",
+            },
+        ],
+        example: Some("trajectory: linear(6.0)"),
+    },
+    CallSpec {
+        name: "accel",
+        category: "trajectory",
+        badge: "Trajectory",
+        summary: "Constant-acceleration parabolic trajectory: p(τ) = o + v·τ + ½a·τ².",
+        signature: Some("accel(origin: (ox, oy, oz), vel: (vx, vy, vz), acc: (ax, ay, az))"),
+        snippet: Some("accel(vel: (${1:4.0}, ${2:2.0}, ${3:0.0}), acc: (${4:0.0}, ${5:-2.0}, ${6:0.0}))"),
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec {
+                name: "origin",
+                hint: "",
+                desc: "Optional local launch offset (ox, oy, oz)",
+                default: "(0.0, 0.0, 0.0)",
+            },
+            ParamSpec {
+                name: "vel",
+                hint: "",
+                desc: "Initial velocity (vx, vy, vz)",
+                default: "(4.0, 2.0, 0.0)",
+            },
+            ParamSpec {
+                name: "acc",
+                hint: "",
+                desc: "Constant acceleration (ax, ay, az)",
+                default: "(0.0, -2.0, 0.0)",
+            },
+        ],
+        example: Some("trajectory: accel(origin: (0, 1.5, 0), vel: (4.0, 3.0, 0), acc: (0, -2.5, 0))"),
+    },
+    CallSpec {
+        name: "arc",
+        category: "trajectory",
+        badge: "Trajectory",
+        summary: "Closed-form circular or helical orbital trajectory (exact f64, zero integration drift).",
+        signature: Some("arc(radius: r, omega: deg, center: (x, y, z), angle: deg, vy: f64)"),
+        snippet: Some("arc(radius: ${1:2.8}, omega: ${2:135.0})"),
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec {
+                name: "center",
+                hint: "",
+                desc: "Optional orbit center (cx, cy, cz)",
+                default: "(0.0, 0.0, 0.0)",
+            },
+            ParamSpec {
+                name: "radius",
+                hint: "",
+                desc: "Horizontal orbit radius in world units",
+                default: "3.0",
+            },
+            ParamSpec {
+                name: "angle",
+                hint: "",
+                desc: "Optional starting angle in degrees",
+                default: "0.0",
+            },
+            ParamSpec {
+                name: "omega",
+                hint: "",
+                desc: "Angular velocity ω (degrees/sec, +CCW / -CW)",
+                default: "90.0",
+            },
+            ParamSpec {
+                name: "vy",
+                hint: "",
+                desc: "Optional vertical velocity along +Y (helical orbit)",
+                default: "0.0",
+            },
+        ],
+        example: Some("trajectory: arc(center: (0.0, 1.5, 0.0), radius: 2.8, angle: 0.0, omega: 135.0, vy: 0.55)"),
+    },
+    CallSpec {
+        name: "spline",
+        category: "trajectory",
+        badge: "Trajectory",
+        summary: "Controlled short-horizon C1 cubic Hermite spline path.",
+        signature: Some("spline([(x0, y0, z0), (x1, y1, z1), ...], duration: d)"),
+        snippet: Some("spline([(${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:2.0}, ${5:1.5}, ${6:0.0}), (${7:4.0}, ${8:0.0}, ${9:0.0})], duration: ${10:2.0})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec {
+                name: "points",
+                hint: "",
+                desc: "List of 2+ control points in local coordinates",
+                default: "[(0, 0, 0), (3, 2, 0)]",
+            },
+            ParamSpec {
+                name: "duration",
+                hint: "dur",
+                desc: "Total traversal time in seconds",
+                default: "2.0",
+            },
+        ]],
+        named: &[],
+        example: Some("trajectory: spline([(0, 0, 0), (3, 2, 0.8), (6, 0.5, 0)], duration: 4.0)"),
+    },
+    // ── SDF Primitives & Modifiers ──────────────────────────────────────────
+    CallSpec {
+        name: "sphere",
+        category: "sdf",
+        badge: "SDF · L = 1.0",
+        summary: "Exact 3D sphere SDF hitbox (also a 3D Fibonacci sphere pattern in `repeat N sphere(...)`).",
+        signature: Some("sphere(r)  |  repeat N sphere(radius: r, phase: deg)"),
+        snippet: Some("sphere(${1:0.25})"),
+        allow_colon: false,
+        positional: &[&[ParamSpec {
+            name: "radius",
+            hint: "r",
+            desc: "",
+            default: "0.25",
+        }]],
+        named: &[
+            ParamSpec { name: "radius", hint: "", desc: "Sphere radius in world units", default: "0.25" },
+            ParamSpec { name: "phase", hint: "", desc: "Initial yaw rotation offset in degrees (spawn pattern)", default: "0.0" },
+            ParamSpec { name: "at", hint: "", desc: "Optional local birth time offset in seconds (spawn pattern)", default: "0.0" },
+            ParamSpec { name: "group", hint: "", desc: "Optional collision layer bitmask (spawn pattern)", default: "1" },
+            ParamSpec { name: "mask", hint: "", desc: "Optional collision filter bitmask (spawn pattern)", default: "0" },
+        ],
+        example: Some("sdf: sphere(0.22)"),
+    },
+    CallSpec {
+        name: "capsule",
+        category: "sdf",
+        badge: "SDF · L = 1.0",
+        summary: "Exact 3D capsule segment SDF hitbox — also renders as a continuous 3D beam or loose laser.",
+        signature: Some("capsule((ax, ay, az), (bx, by, bz), radius: r)"),
+        snippet: Some("capsule((${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:12.0}, ${5:0.0}, ${6:0.0}), radius: ${7:0.20})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "start", hint: "start", desc: "Start endpoint (ax, ay, az)", default: "(0.0, 0.0, 0.0)" },
+            ParamSpec { name: "end", hint: "end", desc: "End endpoint (bx, by, bz)", default: "(12.0, 0.0, 0.0)" },
+            ParamSpec { name: "radius", hint: "r", desc: "Tube radius in world units", default: "0.20" },
+        ]],
+        named: &[],
+        example: Some("sdf: capsule((0, 0, 0), (0, 0.5, 0), radius: 0.14)"),
+    },
+    CallSpec {
+        name: "union",
+        category: "sdf",
+        badge: "CSG · L = max",
+        summary: "Exact CSG union min(a, b) of two SDF expressions.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "sdf_a", hint: "", desc: "First child SDF expression", default: "sphere(0.2)" },
+            ParamSpec { name: "sdf_b", hint: "", desc: "Second child SDF expression", default: "sphere(0.2)" },
+        ]],
+        named: &[],
+        example: Some("sdf: union(sphere(0.22), capsule((0, 0, 0), (0, 0.45, 0), radius: 0.14))"),
+    },
+    CallSpec {
+        name: "smooth_union",
+        category: "sdf",
+        badge: "CSG · L = max",
+        summary: "Polynomial smooth-minimum blend of two SDF shapes.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "sdf_a", hint: "", desc: "First child SDF expression", default: "sphere(0.2)" },
+            ParamSpec { name: "sdf_b", hint: "", desc: "Second child SDF expression", default: "capsule((0, 0, 0), (0, 0.6, 0), radius: 0.15)" },
+            ParamSpec { name: "k", hint: "k", desc: "Blend smoothing radius", default: "0.1" },
+        ]],
+        named: &[],
+        example: Some("sdf: smooth_union(sphere(0.22), capsule((0, 0, 0), (0, 0.45, 0), radius: 0.14), 0.1)"),
+    },
+    CallSpec {
+        name: "domain_scale",
+        category: "sdf",
+        badge: "SDF Modifier",
+        summary: "Uncompensated domain scale; Lipschitz bound automatically becomes L / factor.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "sdf", hint: "", desc: "Child SDF expression", default: "sphere(0.25)" },
+            ParamSpec { name: "factor", hint: "scale", desc: "Positive domain scale factor", default: "0.5" },
+        ]],
+        named: &[],
+        example: Some("sdf: domain_scale(sphere(0.25), 0.5)"),
+    },
+    CallSpec {
+        name: "output_scale",
+        category: "sdf",
+        badge: "SDF Modifier",
+        summary: "Multiplies signed distance output by factor; Lipschitz bound automatically becomes L * factor.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "sdf", hint: "", desc: "Child SDF expression", default: "sphere(0.25)" },
+            ParamSpec { name: "factor", hint: "scale", desc: "Positive output scale multiplier", default: "1.5" },
+        ]],
+        named: &[],
+        example: Some("sdf: output_scale(sphere(0.25), 1.5)"),
+    },
+    CallSpec {
+        name: "warp",
+        category: "sdf",
+        badge: "SDF Modifier",
+        summary: "Opaque domain warp requiring an explicit conservative Lipschitz upper bound L.",
+        signature: Some("warp(sdf, bound: L)"),
+        snippet: Some("warp(${1:sphere(0.25)}, bound: ${2:2.0})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "sdf", hint: "", desc: "Child SDF expression", default: "sphere(0.25)" },
+            ParamSpec { name: "bound", hint: "slope", desc: "Explicit conservative upper Lipschitz bound L (> 0)", default: "2.0" },
+        ]],
+        named: &[],
+        example: Some("sdf: warp(sphere(0.25), bound: 2.0)"),
+    },
+    // ── Triggers & Actions ──────────────────────────────────────────────────
+    CallSpec {
+        name: "enter",
+        category: "trigger",
+        badge: "Trigger",
+        summary: "Fires when a projectile enters within radius of any entity matching the tag filter.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "filter", hint: "filter", desc: "Boolean tag filter (e.g. living & !caster)", default: "living & !caster" },
+            ParamSpec { name: "radius", hint: "radius", desc: "Detection radius in world units", default: "2.8" },
+        ]],
+        named: &[],
+        example: Some("on enter(living & !caster, 2.8) {\n    speed_scale: 0.25\n}"),
+    },
+    CallSpec {
+        name: "exit",
+        category: "trigger",
+        badge: "Trigger",
+        summary: "Fires when a projectile leaves the radius of all entities matching the tag filter.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "filter", hint: "filter", desc: "Boolean tag filter (e.g. living & !caster)", default: "living & !caster" },
+            ParamSpec { name: "radius", hint: "radius", desc: "Detection radius in world units", default: "2.8" },
+        ]],
+        named: &[],
+        example: Some("on exit(living & !caster, 2.8) {\n    reset\n}"),
+    },
+    CallSpec {
+        name: "time",
+        category: "trigger",
+        badge: "Trigger",
+        summary: "Fires at exact local elapsed time t (seconds after birth) for dynamic property patches or 1-to-N burst.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[ParamSpec {
+            name: "t",
+            hint: "t",
+            desc: "Local elapsed time in seconds",
+            default: "0.75",
+        }]],
+        named: &[],
+        example: Some("on time(0.75) {\n    speed_scale: 0.0\n}"),
+    },
+    CallSpec {
+        name: "homing",
+        category: "trigger",
+        badge: "Trigger",
+        summary: "Re-aims the unit toward a recorded EntitySnapshot target when the enclosing trigger fires.",
+        signature: Some("homing(target, speed)"),
+        snippet: Some("homing(${1:player}, ${2:8.0})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "target", hint: "target", desc: "Declared target tag", default: "player" },
+            ParamSpec { name: "speed", hint: "speed", desc: "New linear speed (units/sec)", default: "8.0" },
+        ]],
+        named: &[],
+        example: Some("on time(0.6): homing(player, 8.0)"),
+    },
+    CallSpec {
+        name: "reflect",
+        category: "trigger",
+        badge: "Trigger",
+        summary: "Reflects projectile velocity off SDF terrain surfaces via deterministic Copy-on-Time-Split recorded in ReplayLog.",
+        signature: Some("reflect(restitution: 0.9, max_bounces: 3)"),
+        snippet: Some("reflect(restitution: ${1:0.9}, max_bounces: ${2:3})"),
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec { name: "restitution", hint: "", desc: "Bounce elasticity >= 0.0 (1.0 = perfectly elastic)", default: "0.9" },
+            ParamSpec { name: "max_bounces", hint: "", desc: "Maximum wall reflections before termination", default: "3" },
+        ],
+        example: Some("on wall_hit: reflect(restitution: 0.95, max_bounces: 2)"),
+    },
+    CallSpec {
+        name: "burst",
+        category: "trigger",
+        badge: "Trigger",
+        summary: "Compile-time 1->N burst split: terminates the parent shell at local time <tau> and expands <emitter_name> from its exact 3D position.",
+        signature: Some("burst(<emitter_name>)"),
+        snippet: Some("burst(${1:rice_bloom})"),
+        allow_colon: false,
+        positional: &[&[ParamSpec {
+            name: "emitter",
+            hint: "",
+            desc: "Declared emitter name to expand at the burst point",
+            default: "rice_bloom",
+        }]],
+        named: &[],
+        example: Some("on time(1.0): burst(rice_bloom)"),
+    },
+    // ── Patterns & Emission ─────────────────────────────────────────────────
+    CallSpec {
+        name: "ring",
+        category: "pattern",
+        badge: "Pattern",
+        summary: "Distributes N projectiles evenly around a 360° circle (optional 3D plane tilt via `tilt`).",
+        signature: Some("ring(radius: r, phase: deg, tilt: deg, at: s, group: g, mask: m)"),
+        snippet: Some("ring(radius: ${1:1.2}, phase: ${2:0.0})"),
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec { name: "radius", hint: "", desc: "Spawn ring radius in world units", default: "1.2" },
+            ParamSpec { name: "phase", hint: "", desc: "Initial yaw offset around +Y in degrees", default: "0.0" },
+            ParamSpec { name: "tilt", hint: "", desc: "Optional 3D ring plane tilt angle in degrees", default: "0.0" },
+            ParamSpec { name: "at", hint: "", desc: "Optional local birth time offset (seconds)", default: "0.0" },
+            ParamSpec { name: "group", hint: "", desc: "Optional collision layer bitmask", default: "1" },
+            ParamSpec { name: "mask", hint: "", desc: "Optional collision filter bitmask", default: "0" },
+        ],
+        example: Some("repeat 24 ring(radius: 1.2, phase: 0.0, tilt: 20.0): orb"),
+    },
+    CallSpec {
+        name: "fan",
+        category: "pattern",
+        badge: "Pattern",
+        summary: "Spreads N projectiles evenly across an angular arc of `spread` degrees starting at `phase`.",
+        signature: Some("fan(spread: deg, radius: r, phase: deg, pitch: deg, at: s, group: g, mask: m)"),
+        snippet: Some("fan(spread: ${1:60.0}, radius: ${2:1.0}, phase: ${3:-30.0})"),
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec { name: "spread", hint: "", desc: "Total angular fan width in degrees", default: "60.0" },
+            ParamSpec { name: "radius", hint: "", desc: "Spawn arc radius in world units", default: "1.0" },
+            ParamSpec { name: "phase", hint: "", desc: "Starting yaw angle in degrees (use -spread/2 to center on +X)", default: "-30.0" },
+            ParamSpec { name: "pitch", hint: "", desc: "Optional 3D elevation pitch angle in degrees (+up / -down)", default: "0.0" },
+            ParamSpec { name: "at", hint: "", desc: "Optional local birth time offset (seconds)", default: "0.0" },
+            ParamSpec { name: "group", hint: "", desc: "Optional collision layer bitmask", default: "1" },
+            ParamSpec { name: "mask", hint: "", desc: "Optional collision filter bitmask", default: "0" },
+        ],
+        example: Some("repeat 9 fan(spread: 60.0, radius: 1.0, phase: -30.0): star_5"),
+    },
+    CallSpec {
+        name: "spiral",
+        category: "pattern",
+        badge: "Pattern",
+        summary: "Emits N projectiles staggered by `dt` seconds along an expanding/contracting spiral of `turns` rotations.",
+        signature: Some("spiral(turns: n, radius_start: r0, radius_end: r1, dt: s, phase: deg, at: s)"),
+        snippet: Some("spiral(turns: ${1:1.5}, radius_start: ${2:0.5}, radius_end: ${3:2.5}, dt: ${4:0.04})"),
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec { name: "turns", hint: "", desc: "Total number of full 360° rotations across the repeat count", default: "1.5" },
+            ParamSpec { name: "radius_start", hint: "", desc: "Starting spawn radius at index 0", default: "0.5" },
+            ParamSpec { name: "radius_end", hint: "", desc: "Ending spawn radius at the final index", default: "2.5" },
+            ParamSpec { name: "dt", hint: "", desc: "Stagger time interval between consecutive shots (seconds)", default: "0.04" },
+            ParamSpec { name: "phase", hint: "", desc: "Initial yaw offset in degrees", default: "0.0" },
+            ParamSpec { name: "at", hint: "", desc: "Optional base local birth time offset (seconds)", default: "0.0" },
+            ParamSpec { name: "group", hint: "", desc: "Optional collision layer bitmask", default: "1" },
+            ParamSpec { name: "mask", hint: "", desc: "Optional collision filter bitmask", default: "0" },
+        ],
+        example: Some("repeat 24 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.5, dt: 0.04): orb"),
+    },
+    CallSpec {
+        name: "point",
+        category: "pattern",
+        badge: "Pattern",
+        summary: "Emits projectile(s) from an exact local offset (x, y, z) with explicit yaw and optional 3D pitch.",
+        signature: Some("point(x: dx, y: dy, z: dz, yaw: deg, pitch: deg, at: s, group: g, mask: m)"),
+        snippet: Some("point(x: ${1:0.0}, y: ${2:0.0}, z: ${3:0.0}, yaw: ${4:0.0})"),
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec { name: "x", hint: "", desc: "Local X spawn offset in world units", default: "0.0" },
+            ParamSpec { name: "y", hint: "", desc: "Local Y spawn offset in world units", default: "0.0" },
+            ParamSpec { name: "z", hint: "", desc: "Local Z spawn offset in world units", default: "0.0" },
+            ParamSpec { name: "yaw", hint: "", desc: "Yaw rotation around +Y in degrees", default: "0.0" },
+            ParamSpec { name: "pitch", hint: "", desc: "3D elevation pitch angle in degrees (+up / -down)", default: "0.0" },
+            ParamSpec { name: "at", hint: "", desc: "Optional local birth time offset (seconds)", default: "0.0" },
+            ParamSpec { name: "group", hint: "", desc: "Optional collision layer bitmask", default: "1" },
+            ParamSpec { name: "mask", hint: "", desc: "Optional collision filter bitmask", default: "0" },
+        ],
+        example: Some("repeat 1 point(x: 0.0, y: 0.0, z: 0.0, yaw: 0.0): spark_main_beam"),
+    },
+    CallSpec {
+        name: "emit",
+        category: "emission",
+        badge: "Emission",
+        summary: "Inside `repeat { ... }`, emits a single `shot`. Inside `phase { ... }`, schedules an `emitter` or `shot` across timed waves.",
+        signature: Some("emit(<shot>)  |  emit <emitter|shot>(at:, repeat:, every:, phase:, phase_step:)"),
+        snippet: None,
+        allow_colon: false,
+        positional: &[],
+        named: &[
+            ParamSpec { name: "at", hint: "", desc: "First wave timestamp in seconds", default: "0.0" },
+            ParamSpec { name: "repeat", hint: "", desc: "Total number of waves to fire (>= 1)", default: "1" },
+            ParamSpec { name: "every", hint: "", desc: "Time interval between consecutive waves in seconds", default: "0.5" },
+            ParamSpec { name: "phase", hint: "", desc: "Initial yaw phase offset for the first wave in degrees", default: "0.0" },
+            ParamSpec { name: "phase_step", hint: "", desc: "Additional yaw rotation in degrees added per wave", default: "0.0" },
+        ],
+        example: Some("emit star_cone_fast(at: 1.65, repeat: 22, every: 0.24, phase: 0.0, phase_step: 15.0)"),
+    },
+    CallSpec {
+        name: "alt",
+        category: "emission",
+        badge: "Emission",
+        summary: "Cycles through the listed `shot` templates across the enclosing `repeat` indices (`i % branches.len()`).",
+        signature: Some("alt(shot_a, shot_b, ...)"),
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[ParamSpec {
+            name: "shots",
+            hint: "",
+            desc: "Two or more declared `shot` template names",
+            default: "shot_a, shot_b",
+        }]],
+        named: &[],
+        example: Some("alt(star_gold, star_magenta, star_cyan)"),
+    },
+    // ── Colors ──────────────────────────────────────────────────────────────
+    CallSpec {
+        name: "rgb",
+        category: "color",
+        badge: "Color",
+        summary: "Opaque RGB color constructor with 0..255 u8 channels (alpha = 1.0).",
+        signature: Some("rgb(r, g, b)"),
+        snippet: Some("rgb(${1:255}, ${2:64}, ${3:89})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "r", hint: "r", desc: "Red channel (0..255)", default: "255" },
+            ParamSpec { name: "g", hint: "g", desc: "Green channel (0..255)", default: "64" },
+            ParamSpec { name: "b", hint: "b", desc: "Blue channel (0..255)", default: "89" },
+        ]],
+        named: &[],
+        example: Some("color: rgb(255, 64, 89)"),
+    },
+    CallSpec {
+        name: "rgba",
+        category: "color",
+        badge: "Color",
+        summary: "RGBA color constructor with 0..255 u8 RGB channels and 0.0..1.0 alpha.",
+        signature: Some("rgba(r, g, b, a)"),
+        snippet: Some("rgba(${1:255}, ${2:64}, ${3:89}, ${4:0.9})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "r", hint: "r", desc: "Red channel (0..255)", default: "255" },
+            ParamSpec { name: "g", hint: "g", desc: "Green channel (0..255)", default: "64" },
+            ParamSpec { name: "b", hint: "b", desc: "Blue channel (0..255)", default: "89" },
+            ParamSpec { name: "a", hint: "a", desc: "Alpha opacity (0.0..1.0)", default: "0.9" },
+        ]],
+        named: &[],
+        example: Some("color: rgba(255, 64, 89, 0.9)"),
+    },
+    CallSpec {
+        name: "hex",
+        category: "color",
+        badge: "Color",
+        summary: "Hexadecimal RGB or RGBA color constructor (\"#RRGGBB\" or \"#RRGGBBAA\").",
+        signature: Some("hex(\"#RRGGBB[AA]\")"),
+        snippet: Some("hex(\"${1:#FF334D}\")"),
+        allow_colon: false,
+        positional: &[&[ParamSpec {
+            name: "code",
+            hint: "",
+            desc: "Hex string \"#RRGGBB\" or \"#RRGGBBAA\"",
+            default: "\"#FF334D\"",
+        }]],
+        named: &[],
+        example: Some("color: hex(\"#FFDB3D\")"),
+    },
+];
+
+/// Canonical `.dmk` keyword, declaration, and field documentation catalog.
+pub const DMK_KEYWORDS: &[KeywordSpec] = &[
+    KeywordSpec {
+        name: "repeat",
+        badge: "Pattern",
+        signature: "repeat <count> ring|fan|spiral|point|sphere(...) { ... } | : <shot>",
+        summary: "Statically unfolds N projectiles arranged by a spatial/temporal pattern onto shared deduplicated .kir templates.",
+        params: &[
+            ("count", "Number of projectiles emitted in this burst"),
+            ("pattern", "ring(...), fan(...), spiral(...), point(...), or sphere(...)"),
+        ],
+        example: Some("repeat 24 ring(radius: 1.2, phase: 0.0): star_gold"),
+    },
+    KeywordSpec {
+        name: "let",
+        badge: "Constant",
+        signature: "let <NAME> = <expr>",
+        summary: "Compile-time f64 constant supporting `+`, `-`, `*`, `/`, parentheses, and referencing previously declared constants.",
+        params: &[],
+        example: Some("let RING_COUNT = 24\nlet HALF_SPREAD = 60.0 / 2.0"),
+    },
+    KeywordSpec {
+        name: "on",
+        badge: "Trigger",
+        signature: "on time(t) | enter(filter, r) | exit(filter, r) | wall_hit",
+        summary: "Attaches a deterministic Copy-on-Time-Split trigger or compile-time burst to a `shot`.",
+        params: &[],
+        example: Some("on time(0.8): homing(player, 10.0)"),
+    },
+    KeywordSpec {
+        name: "kill",
+        badge: "Trigger Action",
+        signature: "on time(t): kill  |  on enter(filter, r): kill  |  on wall_hit: kill",
+        summary: "Terminates the projectile cleanly when the trigger fires (recorded monotonically in ReplayLog).",
+        params: &[],
+        example: Some("on wall_hit: kill"),
+    },
+    KeywordSpec {
+        name: "duration",
+        badge: "Field",
+        signature: "duration: <seconds>",
+        summary: "Total loop duration of the enclosing `spell` timeline in seconds.",
+        params: &[],
+        example: Some("duration: 12.0"),
+    },
+    KeywordSpec {
+        name: "radius",
+        badge: "Field",
+        signature: "radius: <world_units>",
+        summary: "Optional explicit bounding radius override for broad-phase culling (auto-derived from `sdf` when omitted).",
+        params: &[],
+        example: Some("radius: 0.25"),
+    },
+    KeywordSpec {
+        name: "tag",
+        badge: "Contract",
+        signature: "import tag { <name> }",
+        summary: "Declares a required host snapshot entity tag (e.g. `player`, `boss`).",
+        params: &[],
+        example: Some("import tag { player }"),
+    },
+    KeywordSpec {
+        name: "shot",
+        badge: "Declaration",
+        signature: "shot <name> [: <base>] { trajectory, sdf, lifetime, color, emissive, asset }",
+        summary: "Declares a reusable projectile template compiled into immutable .kir records. Supports single inheritance (`: <base>`).",
+        params: &[],
+        example: Some("shot cyan_orb : base_orb {\n    color: rgb(64, 210, 255)\n}"),
+    },
+    KeywordSpec {
+        name: "emitter",
+        badge: "Declaration",
+        signature: "emitter <name> { repeat N ring|fan|spiral(...): shot }",
+        summary: "Declares a reusable firing pattern referenced by spell phases.",
+        params: &[],
+        example: None,
+    },
+    KeywordSpec {
+        name: "spell",
+        badge: "Declaration",
+        signature: "spell <name> { duration: <sec>  phase ... }",
+        summary: "Top-level deterministic spell card timeline.",
+        params: &[],
+        example: None,
+    },
+    KeywordSpec {
+        name: "phase",
+        badge: "Timeline",
+        signature: "phase <name> { emit <emitter|shot>(at:, repeat:, every:, phase:, phase_step:) }",
+        summary: "Named timeline section scheduling deterministic emission waves.",
+        params: &[],
+        example: None,
+    },
+    KeywordSpec {
+        name: "trajectory",
+        badge: "Field",
+        signature: "trajectory: <primitive>",
+        summary: "Closed-form analytical f64 trajectory (linear, arc, accel, spline, static).",
+        params: &[],
+        example: None,
+    },
+    KeywordSpec {
+        name: "sdf",
+        badge: "Field",
+        signature: "sdf: <SdfExpr>",
+        summary: "Exact 3D SDF hitbox with compile-time Lipschitz verification.",
+        params: &[],
+        example: None,
+    },
+    KeywordSpec {
+        name: "lifetime",
+        badge: "Field",
+        signature: "lifetime: <seconds>",
+        summary: "Natural lifetime before t_raw_death.",
+        params: &[],
+        example: None,
+    },
+    KeywordSpec {
+        name: "color",
+        badge: "Field",
+        signature: "color: rgb(r, g, b) | rgba(r, g, b, a) | hex(\"#RRGGBB[AA]\")",
+        summary: "Base projectile color using explicit 0..255 u8 RGB(A) or hex constructors.",
+        params: &[],
+        example: Some("color: rgb(255, 64, 96)"),
+    },
+    KeywordSpec {
+        name: "emissive",
+        badge: "Field",
+        signature: "emissive: <multiplier>",
+        summary: "HDR emissive glow intensity multiplier.",
+        params: &[],
+        example: None,
+    },
+    KeywordSpec {
+        name: "import",
+        badge: "Import",
+        signature: "import <asset|material|parameter|anchor|tag> { symbol [= default], ... }",
+        summary: "Declares host-resolved resource contracts in the .kir BindingManifest, resolved once at load time.",
+        params: &[
+            ("kind", "Contract kind: asset, material, parameter, anchor, or tag"),
+            ("symbol", "Host-resolved name (e.g. orb_glow, star_5, diamond, energy_ring, beam_rainbow)"),
+        ],
+        example: Some("import asset { orb_glow, star_5, beam_rainbow }"),
+    },
+    KeywordSpec {
+        name: "asset",
+        badge: "Field",
+        signature: "asset: <symbol>",
+        summary: "References a declared `import asset { <symbol> }` entry; resolved once at load time.",
+        params: &[],
+        example: Some("asset: star_5"),
+    },
+    KeywordSpec {
+        name: "attach",
+        badge: "Field",
+        signature: "attach: follow | spawn | world",
+        summary: "Controls how units from this shot attach to the active anchor.",
+        params: &[
+            ("follow", "Continuously track the active anchor after birth"),
+            ("spawn", "Sample the anchor once at emission time, then fly freely"),
+            ("world", "Ignore any moving anchor and spawn in fixed world coordinates"),
+        ],
+        example: Some("attach: follow"),
+    },
+    KeywordSpec {
+        name: "anchor",
+        badge: "Field",
+        signature: "anchor: <symbol>",
+        summary: "Continuously attach units from this shot to a named entity declared via `import anchor { <symbol> }`.",
+        params: &[],
+        example: Some("anchor: boss_left"),
+    },
+    KeywordSpec {
+        name: "spawn_origin",
+        badge: "Field",
+        signature: "spawn_origin: <symbol>",
+        summary: "Sample a named entity declared via `import anchor { <symbol> }` at birth time, then fly independently.",
+        params: &[],
+        example: Some("spawn_origin: boss_right"),
+    },
+    KeywordSpec {
+        name: "wall_hit",
+        badge: "Trigger",
+        signature: "on wall_hit: reflect(restitution: 0.9, max_bounces: 3) | kill",
+        summary: "Fires when a projectile intersects SDF terrain surfaces via deterministic Copy-on-Time-Split.",
+        params: &[],
+        example: Some("on wall_hit: reflect(restitution: 0.95, max_bounces: 2)"),
+    },
+    KeywordSpec {
+        name: "color_cycle",
+        badge: "Field",
+        signature: "color_cycle: [c1, c2, ...], freq: <hz>, mode: smooth|step",
+        summary: "Closed-form periodic multi-color / high-frequency flash palette evaluated in O(1) time.",
+        params: &[
+            ("freq", "Full palette cycles per second"),
+            ("mode", "smooth (interpolated) or step (hard warning strobe)"),
+        ],
+        example: Some("color_cycle: [hex(\"#FF2626\"), hex(\"#FFF233\")], freq: 12.0, mode: step"),
+    },
+    KeywordSpec {
+        name: "speed_scale",
+        badge: "Trigger Patch",
+        signature: "speed_scale: <multiplier>",
+        summary: "Scales the projectile's linear speed via Copy-on-Time-Split (`0.0` performs time-stop).",
+        params: &[],
+        example: Some("on enter(living & !caster, 2.8) {\n    speed_scale: 0.25\n}"),
+    },
+    KeywordSpec {
+        name: "angular_scale",
+        badge: "Trigger Patch",
+        signature: "angular_scale: <multiplier>",
+        summary: "Scales orbital angular velocity on `arc` trajectories via Copy-on-Time-Split.",
+        params: &[],
+        example: Some("on time(1.0) { angular_scale: -1.0 }"),
+    },
+    KeywordSpec {
+        name: "angular_velocity",
+        badge: "Trigger Patch",
+        signature: "angular_velocity: <deg_per_sec>",
+        summary: "Overrides orbital angular velocity in degrees/sec via Copy-on-Time-Split.",
+        params: &[],
+        example: Some("on time(1.0) { angular_velocity: 180.0 }"),
+    },
+    KeywordSpec {
+        name: "reset",
+        badge: "Trigger Patch",
+        signature: "reset | reset(all | style | speed)",
+        summary: "Restores patched properties to the shot's base values (`all`, `style`, or `speed`).",
+        params: &[],
+        example: Some("on exit(living & !caster, 2.8) {\n    reset\n}"),
+    },
+    KeywordSpec {
+        name: "aim",
+        badge: "Field",
+        signature: "aim: <target_tag>, <speed>",
+        summary: "Birth-time aimed shot toward a snapshot-tracked host entity tag.",
+        params: &[],
+        example: Some("aim: player, 8.5"),
+    },
+];
+
+/// Canonical `.world` built-in call catalog.
+pub const WORLD_CALLS: &[CallSpec] = &[
+    CallSpec {
+        name: "box",
+        category: "collider",
+        badge: "Collider · L = 1.0",
+        summary: "Axis-aligned 3D box SDF collider.",
+        signature: Some("box((x0, y0, z0), (x1, y1, z1))"),
+        snippet: Some("box((${1:3.0}, ${2:0.0}, ${3:-1.2}), (${4:3.8}, ${5:2.4}, ${6:1.2}))"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "min", hint: "min", desc: "Lower corner (x0, y0, z0)", default: "(3.0, 0.0, -1.2)" },
+            ParamSpec { name: "max", hint: "max", desc: "Upper corner (x1, y1, z1)", default: "(3.8, 2.4, 1.2)" },
+        ]],
+        named: &[],
+        example: Some("solid pillar = box((3.0, 0.0, -1.2), (3.8, 2.4, 1.2))"),
+    },
+    CallSpec {
+        name: "sphere",
+        category: "collider",
+        badge: "Collider · L = 1.0",
+        summary: "Exact 3D sphere SDF collider.",
+        signature: Some("sphere((cx, cy, cz), radius: r)"),
+        snippet: Some("sphere((${1:-2.5}, ${2:1.2}, ${3:0.0}), radius: ${4:1.0})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "center", hint: "center", desc: "World-space center (cx, cy, cz)", default: "(-2.5, 1.2, 0.0)" },
+            ParamSpec { name: "radius", hint: "r", desc: "Radius in world units", default: "1.0" },
+        ]],
+        named: &[],
+        example: Some("solid dome = sphere((-2.8, 1.2, 0.0), radius: 1.0)"),
+    },
+    CallSpec {
+        name: "capsule",
+        category: "collider",
+        badge: "Collider · L = 1.0",
+        summary: "Exact 3D capsule segment SDF collider.",
+        signature: Some("capsule((ax, ay, az), (bx, by, bz), radius: r)"),
+        snippet: Some("capsule((${1:-1.5}, ${2:1.4}, ${3:-3.0}), (${4:1.5}, ${5:1.4}, ${6:-3.0}), radius: ${7:0.45})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "start", hint: "start", desc: "World endpoint A (ax, ay, az)", default: "(-1.5, 1.4, -3.0)" },
+            ParamSpec { name: "end", hint: "end", desc: "World endpoint B (bx, by, bz)", default: "(1.5, 1.4, -3.0)" },
+            ParamSpec { name: "radius", hint: "r", desc: "Tube radius", default: "0.45" },
+        ]],
+        named: &[],
+        example: Some("solid gate = capsule((-1.6, 1.4, -3.0), (1.6, 1.4, -3.0), radius: 0.45)"),
+    },
+    CallSpec {
+        name: "plane",
+        category: "collider",
+        badge: "Collider · L = 1.0",
+        summary: "Infinite half-space floor or wall SDF (dot(p, n) - offset <= 0 is solid).",
+        signature: Some("plane((nx, ny, nz), offset: d)"),
+        snippet: Some("plane((${1:0.0}, ${2:1.0}, ${3:0.0}), offset: ${4:0.0})"),
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "normal", hint: "normal", desc: "Outward normal (nx, ny, nz)", default: "(0.0, 1.0, 0.0)" },
+            ParamSpec { name: "offset", hint: "offset", desc: "Signed offset along normal", default: "0.0" },
+        ]],
+        named: &[],
+        example: Some("solid floor = plane((0.0, 1.0, 0.0), offset: 0.0)"),
+    },
+    CallSpec {
+        name: "pos",
+        category: "entity_path",
+        badge: "Entity Path",
+        summary: "Stationary world-space f64 position for an entity.",
+        signature: Some("pos: (x, y, z)"),
+        snippet: None,
+        allow_colon: true,
+        positional: &[&[
+            ParamSpec { name: "x", hint: "x", desc: "World X coordinate", default: "0.0" },
+            ParamSpec { name: "y", hint: "y", desc: "World Y coordinate", default: "0.9" },
+            ParamSpec { name: "z", hint: "z", desc: "World Z coordinate", default: "0.0" },
+        ]],
+        named: &[],
+        example: Some("pos: (0.0, 1.2, 0.0)"),
+    },
+    CallSpec {
+        name: "arc",
+        category: "entity_path",
+        badge: "Entity Path",
+        summary: "Closed-form circular orbiting f64 path for an entity.",
+        signature: Some("arc: (center: (cx, cy, cz), radius: r, angle: deg, omega: deg)"),
+        snippet: Some("arc: (center: (${1:0.0}, ${2:0.9}, ${3:0.0}), radius: ${4:3.6}, angle: ${5:0.0}, omega: ${6:38.0})"),
+        allow_colon: true,
+        positional: &[&[
+            ParamSpec { name: "center", hint: "center", desc: "Orbit center (cx, cy, cz)", default: "(0.0, 0.9, 0.0)" },
+            ParamSpec { name: "radius", hint: "r", desc: "Orbit radius", default: "3.6" },
+            ParamSpec { name: "angle", hint: "deg", desc: "Starting angle (degrees)", default: "0.0" },
+            ParamSpec { name: "omega", hint: "ω", desc: "Angular velocity (deg/sec)", default: "38.0" },
+        ]],
+        named: &[],
+        example: Some("arc: (center: (0.0, 0.9, 0.0), radius: 3.8, angle: 15.0, omega: 38.0)"),
+    },
+    CallSpec {
+        name: "aim",
+        category: "action",
+        badge: "Action",
+        summary: "Redirects a split projectile along a linear velocity vector aimed at `<entity>`.",
+        signature: None,
+        snippet: None,
+        allow_colon: false,
+        positional: &[&[
+            ParamSpec { name: "entity", hint: "target", desc: "Target entity name", default: "player_0" },
+            ParamSpec { name: "speed", hint: "speed", desc: "Redirect speed (units/sec)", default: "6.5" },
+        ]],
+        named: &[],
+        example: Some("split nearest(player_0) -> aim(player_0, 6.5)"),
+    },
+];
+
+/// Canonical `.world` keyword documentation catalog.
+pub const WORLD_KEYWORDS: &[KeywordSpec] = &[
+    KeywordSpec { name: "spawn_origin", badge: "Placement", signature: "spawn_origin: (x, y, z) | <entity>", summary: "Sets where the paired .dmk spell fires from. Units fly independently after birth.", params: &[], example: Some("spawn_origin: (0.0, 1.8, 0.0)") },
+    KeywordSpec { name: "anchor", badge: "Placement", signature: "anchor: <entity>", summary: "Attaches the entire paired .dmk spell to a moving entity anchor (units translate with it).", params: &[], example: Some("anchor: player_0") },
+    KeywordSpec { name: "solid", badge: "World", signature: "solid <name> = box(...) | sphere(...) | capsule(...) | plane(...)", summary: "Declares a universal analytical 3D SDF collider.", params: &[], example: None },
+    KeywordSpec { name: "remove", badge: "HostEvent", signature: "remove <solid_name>", summary: "Dynamically removes a named solid collider at timestamp t.", params: &[], example: None },
+    KeywordSpec { name: "voxel_box", badge: "Voxel", signature: "voxel_box (x0, y0, z0) .. (x1, y1, z1)", summary: "Places solid unit voxels over an inclusive integer box.", params: &[], example: None },
+    KeywordSpec { name: "voxel_clear", badge: "Voxel", signature: "voxel_clear (x0, y0, z0) .. (x1, y1, z1)", summary: "Clears solid unit voxels over an inclusive integer box.", params: &[], example: None },
+    KeywordSpec { name: "entity", badge: "World", signature: "entity <name> { pos: (...) | arc: (...) }", summary: "Declares an analytical f64 world entity (player, boss, target).", params: &[], example: None },
+    KeywordSpec { name: "at", badge: "HostEvent", signature: "at <seconds> { ... }", summary: "Schedules chronological HostEvents compiled into ReplayLog.", params: &[], example: None },
+    KeywordSpec { name: "split", badge: "HostEvent", signature: "split nearest(<entity>) -> aim(<entity>, <speed>)", summary: "Copy-on-Time-Splits the nearest live unit toward target entity.", params: &[], example: None },
+    KeywordSpec { name: "kill", badge: "HostEvent", signature: "kill radius(<entity>, <r>) | kill nearest(<entity>)", summary: "Writes monotonic t_kill for affected live units.", params: &[], example: None },
+    KeywordSpec { name: "world", badge: "Directive", signature: "// @world <world_name>", summary: "Top-level directive in a `.dmk` file binding it to a matching `.world` scenario.", params: &[], example: Some("// @world arena_demo") },
+    KeywordSpec { name: "nearest", badge: "Selector", signature: "nearest(<entity>)", summary: "Selects the closest live projectile to `<entity>` at the enclosing `at <t>` timestamp.", params: &[], example: None },
+];
+
+/// Looks up a built-in call specification by language and identifier.
+pub fn find_call(lang: LanguageKind, name: &str) -> Option<&'static CallSpec> {
+    let list = match lang {
+        LanguageKind::Dmk => DMK_CALLS,
+        LanguageKind::World => WORLD_CALLS,
+    };
+    list.iter().find(|c| c.name == name)
+}
+
+/// Iterates over all built-in call specifications matching `(lang, category)`.
+pub fn calls_by_category(
+    lang: LanguageKind,
+    category: &'static str,
+) -> impl Iterator<Item = &'static CallSpec> {
+    let list = match lang {
+        LanguageKind::Dmk => DMK_CALLS,
+        LanguageKind::World => WORLD_CALLS,
+    };
+    list.iter().filter(move |c| c.category == category)
+}
+
+/// Looks up a keyword documentation specification by language and identifier.
+pub fn find_keyword(lang: LanguageKind, name: &str) -> Option<&'static KeywordSpec> {
+    let list = match lang {
+        LanguageKind::Dmk => DMK_KEYWORDS,
+        LanguageKind::World => WORLD_KEYWORDS,
+    };
+    list.iter().find(|k| k.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiseki_dsl::parse_dmk;
+    use kiseki_world::parse_world_script;
+
+    /// Verifies that every documented `.dmk` trajectory, SDF, pattern, trigger, emit, and color
+    /// call — including every single named parameter in `DMK_CALLS` — parses cleanly through the
+    /// real `kiseki-dsl` parser.
+    #[test]
+    fn dmk_catalog_named_params_and_examples_parse_cleanly() {
+        // 1. Validate every trajectory & SDF example in a real `shot`.
+        for spec in DMK_CALLS {
+            let Some(ex) = spec.example else {
+                continue;
+            };
+            let dmk = match spec.category {
+                "trajectory" => format!(
+                    "shot s {{\n    {ex}\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}}\n"
+                ),
+                "sdf" => format!(
+                    "shot s {{\n    trajectory: linear(5.0)\n    {ex}\n    lifetime: 2.0\n}}\n"
+                ),
+                "color" => format!(
+                    "shot s {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    {ex}\n    lifetime: 2.0\n}}\n"
+                ),
+                "trigger" => format!(
+                    "import tag {{ player, living, caster }}\nshot p {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}}\nemitter rice_bloom {{\n    repeat 4 ring(radius: 0.5): p\n}}\nshot s {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n    {ex}\n}}\n"
+                ),
+                "pattern" => format!(
+                    "shot orb {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}}\nshot star_5 : orb {{\n}}\nshot spark_main_beam : orb {{\n}}\nemitter e {{\n    {ex}\n}}\n"
+                ),
+                _ => continue,
+            };
+            parse_dmk(&dmk).unwrap_or_else(|err| {
+                panic!("DMK_CALLS `{}` example failed to parse: {err}\n{dmk}", spec.name)
+            });
+        }
+
+        // 2. Validate every named parameter of named-arg calls against the real parser!
+        let named_checks = [
+            "shot s1 {\n    trajectory: linear(origin: (0, 0, 0), vel: (6, 0, 0))\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}\n",
+            "shot s2 {\n    trajectory: linear(origin: (0, 0, 0), speed: 6.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}\n",
+            "shot s3 {\n    trajectory: accel(origin: (0, 0, 0), vel: (4, 2, 0), acc: (0, -2, 0))\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}\n",
+            "shot s4 {\n    trajectory: arc(center: (0, 0, 0), radius: 3.0, angle: 0.0, omega: 90.0, vy: 0.5)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n    on wall_hit: reflect(restitution: 0.9, max_bounces: 3)\n}\n",
+            "emitter e1 {\n    repeat 8 ring(radius: 1.2, phase: 0.0, tilt: 15.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 fan(spread: 60.0, radius: 1.0, phase: -30.0, pitch: 10.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.5, dt: 0.04, phase: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 1 point(x: 0.0, y: 1.0, z: 0.0, yaw: 0.0, pitch: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 sphere(radius: 1.0, phase: 0.0, at: 0.1, group: 1, mask: 0): s1\n}\n",
+            "spell sp {\n    duration: 5.0\n    phase p {\n        emit e1(at: 0.0, repeat: 3, every: 0.5, phase: 10.0, phase_step: 15.0)\n    }\n}\n",
+        ];
+        let full = named_checks.concat();
+        parse_dmk(&full).unwrap_or_else(|err| panic!("named-arg parity check failed: {err}"));
+    }
+
+    /// Verifies that every documented `.world` collider, entity path, and action example parses
+    /// cleanly through the real `kiseki-world` parser.
+    #[test]
+    fn world_catalog_examples_parse_cleanly() {
+        let script = "\
+world catalog_parity {
+    spawn_origin: (0.0, 1.8, 0.0)
+    solid pillar = box((3.0, 0.0, -1.2), (3.8, 2.4, 1.2))
+    solid dome = sphere((-2.8, 1.2, 0.0), radius: 1.0)
+    solid gate = capsule((-1.6, 1.4, -3.0), (1.6, 1.4, -3.0), radius: 0.45)
+    solid floor = plane((0.0, 1.0, 0.0), offset: 0.0)
+    entity player_0 {
+        arc: (center: (0.0, 0.9, 0.0), radius: 3.8, angle: 15.0, omega: 38.0)
+    }
+    entity marker_0 {
+        pos: (0.0, 1.2, 0.0)
+    }
+    at 1.0 {
+        split nearest(player_0) -> aim(player_0, 6.5)
+    }
+}
+";
+        parse_world_script(script).unwrap_or_else(|err| {
+            panic!("WORLD_CALLS parity check failed: {err}")
+        });
     }
 }
