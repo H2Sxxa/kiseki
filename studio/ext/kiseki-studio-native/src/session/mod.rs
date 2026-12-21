@@ -222,6 +222,8 @@ pub struct StudioSession {
     pub auto_orbit: bool,
     /// Whether the 3D analytical ground grid is drawn.
     pub show_grid: bool,
+    /// Whether the center spell emitter origin anchor crosshair is rendered.
+    pub show_emitter: bool,
     /// Built-in bullet rendering style (`Mesh3d` vs `Billboard2d`).
     pub render_style: RenderStyle,
     pub acceleration_mode: AccelerationMode,
@@ -346,6 +348,7 @@ impl StudioSession {
             playback_speed: 1.0,
             auto_orbit: true,
             show_grid: true,
+            show_emitter: true,
             render_style: RenderStyle::Mesh3d,
             acceleration_mode: AccelerationMode::Auto,
             renderer_status: None,
@@ -1091,6 +1094,21 @@ impl StudioSession {
     /// Returns the active camera distance LOD thresholds.
     pub fn lod_thresholds(&self) -> LodThresholds {
         self.lod_thresholds
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn export_world_clone(&self) -> SimulationWorld {
+        self.world.clone()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn export_compiled_world_clone(&self) -> CompiledWorld {
+        self.compiled_world.clone()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn export_advancement(&self) -> AdvancementConfig {
+        self.advancement
     }
 }
 

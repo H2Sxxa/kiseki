@@ -16,6 +16,7 @@ pub(crate) struct LineVertex {
 
 pub(crate) struct SceneOverlays<'a> {
     pub(crate) show_grid: bool,
+    pub(crate) show_emitter: bool,
     pub(crate) show_target: bool,
     pub(crate) entities: &'a [(String, [f64; 3])],
     pub(crate) show_terrain: bool,
@@ -32,7 +33,9 @@ pub(crate) fn build_scene_lines(
     if overlays.show_grid {
         push_ground_grid(out, cam);
     }
-    push_emitter_gizmo(out, cam, overlays.emitter_origin);
+    if overlays.show_emitter {
+        push_emitter_gizmo(out, cam, overlays.emitter_origin);
+    }
     if overlays.show_terrain {
         push_terrain_wireframes(out, cam, overlays.solids, overlays.blocks);
     }

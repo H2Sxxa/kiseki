@@ -70,12 +70,13 @@ impl GpuDrivenPipeline {
         device: &wgpu::Device,
         out_instance_buf: &wgpu::Buffer,
         max_instances: usize,
+        max_segments: usize,
         mesh_ranges: &[MeshRange; BulletMeshKind::COUNT],
     ) -> Self {
         let limits = device.limits();
         let max_seg_by_limit =
             (limits.max_storage_buffer_binding_size as usize) / size_of::<GpuSegmentAbi>();
-        let segment_capacity = MAX_GPU_SEGMENTS.min(max_seg_by_limit).max(1024);
+        let segment_capacity = max_segments.min(MAX_GPU_SEGMENTS).min(max_seg_by_limit).max(64);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("kiseki-gpu-driven-wgsl"),

@@ -5,6 +5,7 @@ import {
   isPlaying,
   refreshStudioState,
   renderStyle,
+  showEmitterEnabled,
   showGridEnabled,
   showTargetEnabled,
   showTerrainEnabled,
@@ -51,6 +52,11 @@ export function toggleVoxelTerrain() {
 
 export function toggleWorldGrid() {
   setShowGrid(!showGridEnabled());
+}
+
+export function toggleEmitterAnchor() {
+  KisekiStudio.setShowEmitter(!showEmitterEnabled());
+  refreshStudioState();
 }
 
 export function setAutoOrbit(enabled: boolean) {

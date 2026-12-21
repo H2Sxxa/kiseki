@@ -4,3 +4,4 @@ export * from "./lspClient";
 export * from "./preferencesStore";
 export * from "./kernelStore";
 export * from "./playbackStore";
+export * from "./exportStore";

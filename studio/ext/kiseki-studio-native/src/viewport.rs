@@ -25,17 +25,17 @@ use crate::session::{
     SharedSession,
 };
 
-const MAX_INSTANCES: usize = 65_536;
+pub(crate) const MAX_INSTANCES: usize = 65_536;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct CameraUniform {
-    view_proj: [[f32; 4]; 4],
+pub(crate) struct CameraUniform {
+    pub view_proj: [[f32; 4]; 4],
     /// `[right.x, right.y, right.z, sim_time]`
-    cam_right: [f32; 4],
+    pub cam_right: [f32; 4],
     /// `[up.x, up.y, up.z, precomputed_basis_flag]` (`> 0` when GPU compute precomputed 3D bases).
-    cam_up: [f32; 4],
+    pub cam_up: [f32; 4],
 }
 
 enum FrameSource {
@@ -56,6 +56,7 @@ struct FrameSnapshot {
     sim_time: f64,
     source: FrameSource,
     show_grid: bool,
+    show_emitter: bool,
     show_target: bool,
     entities: Vec<(String, [f64; 3])>,
     show_terrain: bool,
@@ -67,30 +68,30 @@ struct FrameSnapshot {
     use_mesh3d: bool,
 }
 
-struct GpuResources {
-    compute_supported: bool,
-    last_path: Option<InstancePath>,
-    gpu_driven: Option<GpuDrivenPipeline>,
-    gpu_segments_eligible_rev: u64,
-    gpu_segments_eligible: bool,
-    format: wgpu::TextureFormat,
-    depth_size: (u32, u32),
-    depth_view: wgpu::TextureView,
-    hdr_bloom: HdrBloomPost,
-    camera_buf: wgpu::Buffer,
-    camera_bind_group: wgpu::BindGroup,
-    pipeline_layout: wgpu::PipelineLayout,
-    billboard_pipeline: wgpu::RenderPipeline,
-    mesh_core_pipeline: wgpu::RenderPipeline,
-    mesh_shell_pipeline: wgpu::RenderPipeline,
-    mesh_capsule_pipeline: wgpu::RenderPipeline,
-    mesh_vb: wgpu::Buffer,
-    mesh_ib: wgpu::Buffer,
-    mesh_ranges: [MeshRange; BulletMeshKind::COUNT],
-    shader_revision: u64,
-    line_pipeline: wgpu::RenderPipeline,
-    instance_buf: wgpu::Buffer,
-    line_buf: wgpu::Buffer,
+pub(crate) struct GpuResources {
+    pub compute_supported: bool,
+    pub last_path: Option<InstancePath>,
+    pub gpu_driven: Option<GpuDrivenPipeline>,
+    pub gpu_segments_eligible_rev: u64,
+    pub gpu_segments_eligible: bool,
+    pub format: wgpu::TextureFormat,
+    pub depth_size: (u32, u32),
+    pub depth_view: wgpu::TextureView,
+    pub hdr_bloom: HdrBloomPost,
+    pub camera_buf: wgpu::Buffer,
+    pub camera_bind_group: wgpu::BindGroup,
+    pub pipeline_layout: wgpu::PipelineLayout,
+    pub billboard_pipeline: wgpu::RenderPipeline,
+    pub mesh_core_pipeline: wgpu::RenderPipeline,
+    pub mesh_shell_pipeline: wgpu::RenderPipeline,
+    pub mesh_capsule_pipeline: wgpu::RenderPipeline,
+    pub mesh_vb: wgpu::Buffer,
+    pub mesh_ib: wgpu::Buffer,
+    pub mesh_ranges: [MeshRange; BulletMeshKind::COUNT],
+    pub shader_revision: u64,
+    pub line_pipeline: wgpu::RenderPipeline,
+    pub instance_buf: wgpu::Buffer,
+    pub line_buf: wgpu::Buffer,
 }
 
 /// Live `wgpu` 3D viewport renderer bound to `nsh`'s [`nsh_core::element::GpuView`].
@@ -275,7 +276,7 @@ impl KisekiViewportRenderer {
         })
     }
 
-    fn build_resources(
+    pub(crate) fn build_resources(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         width: u32,
@@ -446,8 +447,15 @@ impl KisekiViewportRenderer {
             mapped_at_creation: false,
         });
 
-        let gpu_driven = enable_compute
-            .then(|| GpuDrivenPipeline::new(device, &instance_buf, MAX_INSTANCES, &mesh_lib.ranges));
+        let gpu_driven = enable_compute.then(|| {
+            GpuDrivenPipeline::new(
+                device,
+                &instance_buf,
+                MAX_INSTANCES,
+                crate::gpu_driven::MAX_GPU_SEGMENTS,
+                &mesh_lib.ranges,
+            )
+        });
 
         let line_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kiseki-studio-line-buf"),
@@ -567,6 +575,7 @@ impl KisekiViewportRenderer {
             sim_time: session.sim_time,
             source,
             show_grid: session.show_grid,
+            show_emitter: session.show_emitter,
             show_target: session.show_target,
             entities: session.evaluated_entities(),
             show_terrain: session.show_terrain,
@@ -624,7 +633,7 @@ impl KisekiViewportRenderer {
         }
     }
 
-    fn partition_instances(
+    pub(crate) fn partition_instances(
         buckets: &mut [Vec<u32>; BulletMeshKind::COUNT + 3],
         draw_order: &mut Vec<u32>,
         src: &[ExportInstanceAbi],
@@ -678,6 +687,9 @@ impl GpuRenderer for KisekiViewportRenderer {
     }
 
     fn render(&mut self, frame: &mut GpuFrame<'_>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::exporter::register_shared_gpu(frame.device(), frame.queue());
+
         let width = frame.width().max(1);
         let height = frame.height().max(1);
         let Some(snap) = self.snapshot_frame(width as f64 / height as f64, frame.format()) else {
@@ -692,6 +704,7 @@ impl GpuRenderer for KisekiViewportRenderer {
             &snap.camera,
             &SceneOverlays {
                 show_grid: snap.show_grid,
+                show_emitter: snap.show_emitter,
                 show_target: snap.show_target,
                 entities: &snap.entities,
                 show_terrain: snap.show_terrain,
@@ -889,7 +902,7 @@ fn mesh_kind_for_instance(inst: &ExportInstanceAbi) -> Option<BulletMeshKind> {
     BulletMeshKind::from_atlas((inst.material_meta[2] + 0.5).max(0.0) as u32)
 }
 
-fn encode_mesh3d_indirect<'a>(
+pub(crate) fn encode_mesh3d_indirect<'a>(
     rpass: &mut wgpu::RenderPass<'a>,
     res: &'a GpuResources,
     indirect_buf: &'a wgpu::Buffer,
@@ -924,7 +937,7 @@ fn encode_mesh3d_indirect<'a>(
     rpass.draw_indexed_indirect(indirect_buf, (BulletMeshKind::Capsule as u64) * 20);
 }
 
-fn encode_mesh3d_passes<'a>(
+pub(crate) fn encode_mesh3d_passes<'a>(
     rpass: &mut wgpu::RenderPass<'a>,
     res: &'a GpuResources,
     mesh_draw_ranges: &[(u32, u32); BulletMeshKind::COUNT],
@@ -990,7 +1003,7 @@ fn is_volumetric_beam(inst: &ExportInstanceAbi) -> bool {
     inst.shape_extent[3] > 0.0 && atlas != 4 && atlas != 7
 }
 
-fn pack_camera_uniform(camera: &CameraSnapshot, sim_time: f64) -> CameraUniform {
+pub(crate) fn pack_camera_uniform(camera: &CameraSnapshot, sim_time: f64) -> CameraUniform {
     let f = camera.forward;
     let r = camera.right;
     let u = camera.up;

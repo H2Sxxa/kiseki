@@ -8,6 +8,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod bridge;
+#[cfg(not(target_arch = "wasm32"))]
+mod exporter;
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(target_arch = "wasm32")]
@@ -261,6 +263,7 @@ struct StudioSnapshotDto {
     playback_speed: f64,
     auto_orbit: bool,
     show_grid: bool,
+    show_emitter: bool,
     render_style: &'static str,
     orbit_distance: f64,
     show_target: bool,
@@ -386,6 +389,7 @@ impl KisekiStudio {
             playback_speed: guard.playback_speed,
             auto_orbit: guard.auto_orbit,
             show_grid: guard.show_grid,
+            show_emitter: guard.show_emitter,
             render_style: guard.render_style.as_str(),
             orbit_distance: guard.orbit_distance,
             show_target: guard.show_target,
@@ -788,6 +792,13 @@ impl KisekiStudio {
         persist_studio_config(None).err().unwrap_or_default()
     }
 
+    /// Toggles the center spell emitter origin anchor gizmo in the viewport and exports.
+    pub fn set_show_emitter(enabled: bool) {
+        if let Ok(mut guard) = shared_session().lock() {
+            guard.show_emitter = enabled;
+        }
+    }
+
     /// Applies the new compute policy on the next frame without restarting playback.
     pub fn set_acceleration_mode(mode: String) -> String {
         let mode = match mode.as_str() {
@@ -1069,5 +1080,54 @@ impl KisekiStudio {
             _ => Vec::new(),
         };
         serde_json::to_string(&spans).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    /// Returns the current offline video export status and FFmpeg availability as JSON.
+    pub fn export_status_json(reprobe: bool, ffmpeg_path: String) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let status = exporter::current_status(reprobe, &ffmpeg_path);
+            serde_json::to_string(&status).unwrap_or_else(|_| "{}".to_owned())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (reprobe, ffmpeg_path);
+            r#"{"running":false,"done":false,"cancelled":false,"currentFrame":0,"totalFrames":0,"elapsedSecs":0,"outputPath":"","error":"","ffmpegAvailable":false,"ffmpegVersion":""}"#.to_owned()
+        }
+    }
+
+    /// Opens the OS save file/folder dialog for offline video or PNG sequence export.
+    pub fn pick_export_destination(format: String, default_stem: String) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            exporter::pick_export_destination(&format, &default_stem)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (format, default_stem);
+            String::new()
+        }
+    }
+
+    /// Starts a background offline headless `wgpu` export job from a JSON [`exporter::ExportRequest`].
+    pub fn start_video_export(request_json: String) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match serde_json::from_str::<exporter::ExportRequest>(&request_json) {
+                Ok(req) => exporter::start_export(shared_session(), req),
+                Err(err) => format!("invalid export request JSON: {err}"),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = request_json;
+            "Offline video export is only supported on desktop".to_owned()
+        }
+    }
+
+    /// Requests cancellation of an active background video export job.
+    pub fn cancel_video_export() {
+        #[cfg(not(target_arch = "wasm32"))]
+        exporter::cancel_export();
     }
 }

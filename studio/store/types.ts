@@ -83,6 +83,7 @@ export interface StudioSnapshot {
   playbackSpeed: number;
   autoOrbit: boolean;
   showGrid: boolean;
+  showEmitter: boolean;
   renderStyle: RenderStyle;
   accelerationMode: AccelerationMode;
   rendererStatus: RendererStatus | null;
@@ -207,6 +208,7 @@ export const DEFAULT_SNAPSHOT: StudioSnapshot = {
   playbackSpeed: 1.0,
   autoOrbit: true,
   showGrid: true,
+  showEmitter: true,
   renderStyle: "3d",
   accelerationMode: "auto",
   rendererStatus: null,

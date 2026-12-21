@@ -1,8 +1,11 @@
-import { createMotion, Scroll, signal, Text, View } from "nsh";
+import { createMotion, platform, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import {
   Badge,
   Button,
+  ButtonGroup,
+  ButtonGroupItem,
   Card,
   Divider,
   Icon,
@@ -14,9 +17,11 @@ import {
 import {
   BOLT,
   CATEGORY,
+  CHECK,
   CHEVRON_LEFT,
   CHEVRON_RIGHT,
   CLOSE,
+  DOWNLOAD,
   HISTORY,
   MENU,
   MY_LOCATION,
@@ -24,25 +29,54 @@ import {
   PLAY_ARROW,
   PUBLIC,
   RADAR,
+  REFRESH,
   SCHEDULE,
   SWAP_HORIZ,
   TURN_SHARP_RIGHT,
   VIEW_IN_AR,
 } from "nsh-m3/icons/outlined";
 import {
+  activeDmkIndex,
+  autoOrbitEnabled,
+  cancelVideoExport,
+  type ExportCameraMotion,
+  type ExportCameraPreset,
+  type ExportFormat,
+  exportStatus,
   isExecWidgetVisible,
   isSandboxWidgetVisible,
   isTimelineVisible,
   jumpToTime,
   openActiveWorldFile,
+  pickExportDestination,
+  refreshExportStatus,
   replayMarkers,
+  spellDuration,
+  startVideoExport,
   toggleExecWidget,
   toggleSandboxWidget,
   toggleTimelineDock,
+  workspaceFiles,
 } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING, StudioSwitch } from "../ui";
+import { M3_MOTION, M3_SPRING, StudioSwitch, studioTokens } from "../ui";
 
-type MenuView = "menu" | "replay";
+type MenuView = "menu" | "replay" | "export";
+
+const RES_PRESETS = [
+  { label: "720p", width: 1280, height: 720 },
+  { label: "1080p", width: 1920, height: 1080 },
+  { label: "1440p", width: 2560, height: 1440 },
+  { label: "4K", width: 3840, height: 2160 },
+] as const;
+
+const FORMAT_OPTIONS: { id: ExportFormat; label: string }[] = [
+  { id: "mp4", label: "MP4" },
+  { id: "webm", label: "WebM" },
+  { id: "gif", label: "GIF" },
+  { id: "png_seq", label: "PNG Seq" },
+];
+
+const ORBIT_SPEEDS = [12, 18, 30] as const;
 
 interface GroupedReplayEntry {
   t: number;
@@ -97,10 +131,50 @@ function groupReplayMarkers(markers: { t: number; kind: string }[]): GroupedRepl
 export function PlayerMenuPopover() {
   const open = signal(false);
   const view = signal<MenuView>("menu");
+  const exportFormat = signal<ExportFormat>("mp4");
+  const resIndex = signal(1); // 1080p default
+  const exportFps = signal<30 | 60>(60);
+  const camPreset = signal<ExportCameraPreset>("current");
+  const camMotion = signal<ExportCameraMotion>("static");
+  const orbitDeg = signal<number>(18);
+  const ffmpegPath = signal("");
 
   const closeMenu = () => {
     open.set(false);
     view.set("menu");
+  };
+
+  const openExportView = () => {
+    camMotion.set(autoOrbitEnabled() ? "orbit" : "static");
+    const st = refreshExportStatus(true, ffmpegPath());
+    if (!st.ffmpegAvailable && exportFormat() !== "png_seq") {
+      exportFormat.set("png_seq");
+    }
+    view.set("export");
+  };
+
+  const beginExport = () => {
+    const fmt = exportFormat();
+    const res = RES_PRESETS[resIndex()];
+    const activeDmk = workspaceFiles()[activeDmkIndex()];
+    const stem = activeDmk
+      ? activeDmk.name.replace(/\.[^.]+$/, "")
+      : "kiseki_spell";
+    const dest = pickExportDestination(fmt, stem);
+    if (!dest) return;
+    startVideoExport({
+      outputPath: dest,
+      width: res.width,
+      height: res.height,
+      fps: exportFps(),
+      format: fmt,
+      cameraPreset: camPreset(),
+      cameraMotion: camMotion(),
+      orbitDegPerSec: orbitDeg(),
+      startTime: 0,
+      endTime: Math.max(spellDuration(), 0.5),
+      ffmpegPath: ffmpegPath().trim(),
+    });
   };
 
   const toggleMenu = () => {
@@ -256,6 +330,316 @@ export function PlayerMenuPopover() {
           );
         }
 
+        if (view() === "export") {
+          const exportMotion = createMotion({
+            enter: M3_MOTION.menuEnter,
+            spring: M3_SPRING.fastSpatial,
+          });
+          return (
+            <Card
+              variant="elevated"
+              containerColor="surfaceContainer"
+              shape="extraLarge"
+              elevation="level3"
+              style={{
+                width: 312,
+                maxWidth: "100%",
+                padding: 14,
+                gap: 10,
+                ...exportMotion.style,
+              }}
+            >
+              {/* Export Header */}
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <View
+                  onPress={() => view.set("menu")}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    paddingRight: 4,
+                  }}
+                >
+                  <Icon
+                    source={CHEVRON_LEFT}
+                    size={18}
+                    class="text-m3-on-surface-variant"
+                  />
+                  <Icon source={DOWNLOAD} size={16} class="text-m3-primary" />
+                  <Text
+                    class="text-m3-on-surface"
+                    style={{ fontSize: 13, fontWeight: "600" }}
+                  >
+                    {() => t("export.title")}
+                  </Text>
+                </View>
+
+                <IconButton
+                  accessibilityLabel="Probe FFmpeg"
+                  variant="text"
+                  size={26}
+                  onPress={() => refreshExportStatus(true, ffmpegPath())}
+                >
+                  <Icon source={REFRESH} size={15} />
+                </IconButton>
+              </View>
+
+              <Divider />
+
+              {() => {
+                const st = exportStatus();
+                const res = RES_PRESETS[resIndex()];
+                const dur = Math.max(spellDuration(), 0.5);
+                const estFrames = Math.max(1, Math.ceil(dur * exportFps()));
+                const pct =
+                  st.totalFrames > 0
+                    ? Math.min(100, Math.round((st.currentFrame / st.totalFrames) * 100))
+                    : 0;
+
+                return (
+                  <View style={{ gap: 10 }}>
+                    {/* FFmpeg status pill */}
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        paddingTop: 5,
+                        paddingBottom: 5,
+                        borderRadius: 8,
+                        backgroundColor: studioTokens().surface.dim,
+                      }}
+                    >
+                      <Icon
+                        source={st.ffmpegAvailable ? CHECK : CLOSE}
+                        size={14}
+                        class={st.ffmpegAvailable ? "text-m3-primary" : "text-m3-error"}
+                      />
+                      <Text
+                        class="text-m3-on-surface-variant"
+                        style={{ fontSize: 11, flex: 1 }}
+                      >
+                        {st.ffmpegAvailable
+                          ? t("export.ffmpegReady")
+                          : t("export.ffmpegMissing")}
+                      </Text>
+                    </View>
+
+                    {!st.ffmpegAvailable ? (
+                      <Input
+                        value={ffmpegPath()}
+                        placeholder={t("export.ffmpegPathPlaceholder")}
+                        onChange={({ value }) => ffmpegPath.set(value)}
+                        onSubmit={() => refreshExportStatus(true, ffmpegPath())}
+                        style={{
+                          height: 28,
+                          fontSize: 11.5,
+                          color: studioTokens().text.primary,
+                          backgroundColor: studioTokens().surface.dim,
+                          borderRadius: 6,
+                          paddingLeft: 8,
+                          paddingRight: 8,
+                        }}
+                      />
+                    ) : null}
+
+                    {/* Format */}
+                    <View style={{ gap: 4 }}>
+                      <Text
+                        class="text-m3-on-surface-variant"
+                        style={{ fontSize: 11, fontWeight: "600" }}
+                      >
+                        {t("export.format")}
+                      </Text>
+                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                        {FORMAT_OPTIONS.map((opt) => (
+                          <ButtonGroupItem
+                            label={opt.label}
+                            selected={exportFormat() === opt.id}
+                            disabled={st.running || (!st.ffmpegAvailable && opt.id !== "png_seq")}
+                            onPress={() => exportFormat.set(opt.id)}
+                            style={{ flex: 1 }}
+                          />
+                        ))}
+                      </ButtonGroup>
+                    </View>
+
+                    {/* Resolution */}
+                    <View style={{ gap: 4 }}>
+                      <Text
+                        class="text-m3-on-surface-variant"
+                        style={{ fontSize: 11, fontWeight: "600" }}
+                      >
+                        {`${t("export.resolution")} · ${res.width}×${res.height}`}
+                      </Text>
+                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                        {RES_PRESETS.map((p, idx) => (
+                          <ButtonGroupItem
+                            label={p.label}
+                            selected={resIndex() === idx}
+                            disabled={st.running}
+                            onPress={() => resIndex.set(idx)}
+                            style={{ flex: 1 }}
+                          />
+                        ))}
+                      </ButtonGroup>
+                    </View>
+
+                    {/* FPS + Camera Motion */}
+                    <View style={{ flexDirection: "row", gap: 8 }}>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Text
+                          class="text-m3-on-surface-variant"
+                          style={{ fontSize: 11, fontWeight: "600" }}
+                        >
+                          {t("export.fps")}
+                        </Text>
+                        <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                          {([30, 60] as const).map((f) => (
+                            <ButtonGroupItem
+                              label={`${f}`}
+                              selected={exportFps() === f}
+                              disabled={st.running}
+                              onPress={() => exportFps.set(f)}
+                              style={{ flex: 1 }}
+                            />
+                          ))}
+                        </ButtonGroup>
+                      </View>
+
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <Text
+                          class="text-m3-on-surface-variant"
+                          style={{ fontSize: 11, fontWeight: "600" }}
+                        >
+                          {t("export.cameraMotion")}
+                        </Text>
+                        <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                          <ButtonGroupItem
+                            label={t("export.motionStatic")}
+                            selected={camMotion() === "static"}
+                            disabled={st.running}
+                            onPress={() => camMotion.set("static")}
+                            style={{ flex: 1 }}
+                          />
+                          <ButtonGroupItem
+                            label={t("export.motionOrbit")}
+                            selected={camMotion() === "orbit"}
+                            disabled={st.running}
+                            onPress={() => camMotion.set("orbit")}
+                            style={{ flex: 1 }}
+                          />
+                        </ButtonGroup>
+                      </View>
+                    </View>
+
+                    {camMotion() === "orbit" ? (
+                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                        {ORBIT_SPEEDS.map((spd) => (
+                          <ButtonGroupItem
+                            label={`${spd}°/s`}
+                            selected={orbitDeg() === spd}
+                            disabled={st.running}
+                            onPress={() => orbitDeg.set(spd)}
+                            style={{ flex: 1 }}
+                          />
+                        ))}
+                      </ButtonGroup>
+                    ) : null}
+
+                    {/* Camera Preset */}
+                    <View style={{ gap: 4 }}>
+                      <Text
+                        class="text-m3-on-surface-variant"
+                        style={{ fontSize: 11, fontWeight: "600" }}
+                      >
+                        {t("export.cameraPreset")}
+                      </Text>
+                      <ButtonGroup variant="connected" style={{ width: "100%" }}>
+                        {(
+                          [
+                            ["current", t("export.cameraCurrent")],
+                            ["top", t("export.cameraTop")],
+                            ["persp", t("export.cameraPersp")],
+                            ["side", t("export.cameraSide")],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <ButtonGroupItem
+                            label={label}
+                            selected={camPreset() === id}
+                            disabled={st.running}
+                            onPress={() => camPreset.set(id)}
+                            style={{ flex: 1 }}
+                          />
+                        ))}
+                      </ButtonGroup>
+                    </View>
+
+                    {/* Progress or Start Button */}
+                    {st.running ? (
+                      <View style={{ gap: 6 }}>
+                        <Text
+                          class="text-m3-on-surface"
+                          style={{ fontSize: 11.5, fontWeight: "500" }}
+                        >
+                          {`${t("export.rendering")} ${st.currentFrame} / ${st.totalFrames} (${pct}%)`}
+                        </Text>
+                        <View
+                          style={{
+                            height: 6,
+                            borderRadius: 3,
+                            overflow: "hidden",
+                            backgroundColor: studioTokens().surface.dim,
+                          }}
+                        >
+                          <View
+                            class="bg-m3-primary"
+                            style={{
+                              width: `${pct}%`,
+                              height: 6,
+                            }}
+                          />
+                        </View>
+                        <Button
+                          label={t("export.cancelButton")}
+                          variant="tonal"
+                          size={32}
+                          onPress={cancelVideoExport}
+                        />
+                      </View>
+                    ) : (
+                      <View style={{ gap: 4 }}>
+                        <Text
+                          class="text-m3-on-surface-variant"
+                          style={{ fontSize: 11 }}
+                        >
+                          {`0.0s – ${dur.toFixed(1)}s · ${estFrames} frames`}
+                        </Text>
+                        <Button
+                          leadingIcon={<Icon source={DOWNLOAD} size={16} />}
+                          label={t("export.startButton")}
+                          variant="filled"
+                          size={34}
+                          onPress={beginExport}
+                        />
+                      </View>
+                    )}
+                  </View>
+                );
+              }}
+            </Card>
+          );
+        }
+
         const menuMotion = createMotion({
           enter: M3_MOTION.menuEnter,
           spring: M3_SPRING.fastSpatial,
@@ -334,6 +718,27 @@ export function PlayerMenuPopover() {
                 }
                 onPress={() => view.set("replay")}
               />
+              {platform.os !== "web" ? (
+                <ListItem
+                  headline={t("export.title")}
+                  supportingText={t("export.subtitle")}
+                  leading={
+                    <Icon
+                      source={DOWNLOAD}
+                      size={18}
+                      class="text-m3-primary"
+                    />
+                  }
+                  trailing={
+                    <Icon
+                      source={CHEVRON_RIGHT}
+                      size={17}
+                      class="text-m3-on-surface-variant"
+                    />
+                  }
+                  onPress={openExportView}
+                />
+              ) : null}
             </List>
           </Card>
         );

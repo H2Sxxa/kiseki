@@ -21,9 +21,11 @@ import {
   focusCameraOnEmitter,
   renderStyle,
   setCameraPreset,
+  showEmitterEnabled,
   showGridEnabled,
   showTargetEnabled,
   showTerrainEnabled,
+  toggleEmitterAnchor,
   toggleHomingTarget,
   toggleRenderStyle,
   toggleVoxelTerrain,
@@ -75,6 +77,17 @@ export function SandboxToolbar() {
           onPress={toggleWorldGrid}
         >
           <Icon source={GRID_ON} size={17} />
+        </IconButton>
+      </Tooltip>
+      <Tooltip text={t("playerMenu.emitterAnchor")} placement="bottom">
+        <IconButton
+          accessibilityLabel={t("playerMenu.emitterAnchor")}
+          variant="tonal"
+          size={32}
+          selected={showEmitterEnabled()}
+          onPress={toggleEmitterAnchor}
+        >
+          <Icon source={CENTER_FOCUS_STRONG} size={17} />
         </IconButton>
       </Tooltip>
 
