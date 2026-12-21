@@ -12,6 +12,9 @@
           { "name": "vel", "hint": "vel", "desc": "Scalar speed or velocity tuple (vx, vy, vz)", "default": "6.0" }
         ]
       ],
+      "extra_params": [
+        { "name": "origin", "desc": "Optional local launch offset (ox, oy, oz)", "default": "(0.0, 0.0, 0.0)" }
+      ],
       "example": "trajectory: linear(6.0)"
     },
     {
@@ -19,13 +22,16 @@
       "category": "trajectory",
       "badge": "Trajectory",
       "summary": "Constant-acceleration parabolic trajectory: p(τ) = o + v·τ + ½a·τ².",
-      "signature": "accel(vel: (vx, vy, vz), acc: (ax, ay, az))",
+      "signature": "accel(origin: (ox, oy, oz), vel: (vx, vy, vz), acc: (ax, ay, az))",
       "snippet": "accel(vel: (${1:4.0}, ${2:2.0}, ${3:0.0}), acc: (${4:0.0}, ${5:-2.0}, ${6:0.0}))",
       "segments": [
         [
           { "name": "vel", "hint": "vel", "desc": "Initial velocity (vx, vy, vz)", "default": "(4.0, 2.0, 0.0)" },
           { "name": "acc", "hint": "acc", "desc": "Constant acceleration (ax, ay, az)", "default": "(0.0, -2.0, 0.0)" }
         ]
+      ],
+      "extra_params": [
+        { "name": "origin", "desc": "Optional local launch offset (ox, oy, oz)", "default": "(0.0, 0.0, 0.0)" }
       ],
       "example": "trajectory: accel(origin: (0, 1.5, 0), vel: (4.0, 3.0, 0), acc: (0, -2.5, 0))"
     },
@@ -55,6 +61,11 @@
           { "name": "radius", "hint": "r", "desc": "Horizontal orbit radius in world units", "default": "3.0" },
           { "name": "omega", "hint": "ω", "desc": "Angular velocity ω (degrees/sec, +CCW / -CW)", "default": "90.0" }
         ]
+      ],
+      "extra_params": [
+        { "name": "center", "desc": "Optional orbit center (cx, cy, cz)", "default": "(0.0, 0.0, 0.0)" },
+        { "name": "angle", "desc": "Optional starting angle in degrees", "default": "0.0" },
+        { "name": "vy", "desc": "Optional vertical velocity along +Y (helical orbit)", "default": "0.0" }
       ],
       "example": "trajectory: arc(center: (0.0, 1.5, 0.0), radius: 2.8, angle: 0.0, omega: 135.0, vy: 0.55)"
     },
@@ -262,10 +273,11 @@
       "name": "homing",
       "category": "trigger",
       "badge": "Trigger",
-      "summary": "Re-aims the unit toward a recorded EntitySnapshot target at local elapsed time tau after birth.",
+      "summary": "Re-aims the unit toward a recorded EntitySnapshot target when the enclosing trigger fires.",
+      "signature": "homing(target, speed)",
+      "snippet": "homing(${1:player}, ${2:8.0})",
       "segments": [
         [
-          { "name": "tau", "hint": "tau", "desc": "Local elapsed time in seconds", "default": "0.6" },
           { "name": "target", "hint": "target", "desc": "Declared target tag", "default": "player" },
           { "name": "speed", "hint": "speed", "desc": "New linear speed (units/sec)", "default": "8.0" }
         ]

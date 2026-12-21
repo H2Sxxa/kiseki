@@ -12,6 +12,7 @@
   "nav.fileTree": "File Tree",
   "nav.editor": "Code Editor",
   "nav.player": "3D Player",
+  "nav.docs": "Documentation",
   "nav.theme": "Toggle Theme",
   "nav.settings": "Settings",
   "fileTree.explorer": "Explorer",
@@ -171,5 +172,19 @@
   "settings.kernel.kirLabel": "KIR Schema",
   "settings.kernel.filesLabel": "Workspace Files",
   "settings.kernel.lipschitzLabel": "SDF Lipschitz Bound",
-  "settings.kernel.eventsLabel": "ReplayLog Events"
+  "settings.kernel.eventsLabel": "ReplayLog Events",
+  "docs.title": "Documentation",
+  "docs.back": "Back to Studio",
+  "docs.backWelcome": "Back to Welcome",
+  "docs.searchPlaceholder": "Filter sections or keywords…",
+  "docs.noMatches": "No matching sections for \"%{query}\".",
+  "docs.cat.spells": ".dmk Syntax Reference",
+  "docs.cat.danmaku": "Danmaku Recipes & Atlas",
+  "docs.cat.worlds": ".world Script Reference",
+  "docs.cat.rendering": "Rendering & WGSL",
+  "docs.cat.workflow": "AI Authoring Workflow",
+  "docs.copy": "Copy",
+  "docs.copied": "Copied",
+  "docs.copyFailed": "Copy failed",
+  "docs.tryInStudio": "Try in Studio"
 }

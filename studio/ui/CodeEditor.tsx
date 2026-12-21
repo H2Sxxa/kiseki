@@ -50,7 +50,9 @@ interface HoverCardState {
 export function CodeEditor(props: CodeEditorProps) {
   const fontSize = () => props.fontSize ?? 12;
   const lineHeight = () => Math.round(fontSize() * 1.58);
+  const scrollX = signal(0);
   const scrollY = signal(0);
+  const editorWidth = signal(420);
   const editorHeight = signal(480);
   const hoverCard = signal<HoverCardState | null>(null);
   const findOpen = signal(false);
@@ -106,6 +108,7 @@ export function CodeEditor(props: CodeEditorProps) {
   return (
     <View
       onLayout={({ bounds }) => {
+        editorWidth.set(bounds.size.width);
         editorHeight.set(bounds.size.height);
       }}
       onKeyDown={(e) => {
@@ -118,7 +121,7 @@ export function CodeEditor(props: CodeEditorProps) {
         if (hoverAnchor) {
           const dx = e.pagePosition.x - hoverAnchor.x;
           const dy = e.pagePosition.y - hoverAnchor.y;
-          if (dx * dx + dy * dy > 16 * 16) {
+          if (dx * dx + dy * dy > 24 * 24) {
             dismissHover();
           }
         }
@@ -199,8 +202,11 @@ export function CodeEditor(props: CodeEditorProps) {
           dismissHover();
         }}
         onScroll={({ offset }) => {
-          if (Math.abs(offset.y - scrollY()) > 1) {
-            scrollY.set(offset.y);
+          const movedY = Math.abs(offset.y - scrollY()) > 1;
+          const movedX = Math.abs(offset.x - scrollX()) > 1;
+          if (movedY || movedX) {
+            if (movedY) scrollY.set(offset.y);
+            if (movedX) scrollX.set(offset.x);
             dismissHover();
           }
         }}
@@ -483,31 +489,53 @@ export function CodeEditor(props: CodeEditorProps) {
         const card = hoverCard();
         if (!card) return null;
         const lh = lineHeight();
+        const sx = scrollX();
         const sy = scrollY();
+        const ew = editorWidth();
+        const eh = editorHeight();
         const rowY = card.line * lh - sy;
         const gutterW = (props.lineNumbers ?? true) ? 50 : 14;
+        const cardWidth = Math.min(400, Math.max(220, ew - 24));
+        const rawLeft = Math.round(gutterW + card.col * fontSize() * 0.6 - sx);
         const left = Math.max(
           10,
-          Math.min(Math.round(gutterW + card.col * fontSize() * 0.58), 160),
+          Math.min(rawLeft, Math.max(10, ew - cardWidth - 12)),
         );
+        const approxCharsPerLine = Math.max(24, Math.floor((cardWidth - 36) / 6.6));
+        const sigLines = card.doc
+          ? Math.max(1, Math.ceil(card.doc.signature.length / (approxCharsPerLine - 10)))
+          : 0;
+        const summaryLines = card.doc
+          ? Math.max(1, Math.ceil(card.doc.summary.length / approxCharsPerLine))
+          : 0;
+        const exampleLines = card.doc?.example
+          ? card.doc.example
+              .split("\n")
+              .reduce(
+                (acc, l) => acc + Math.max(1, Math.ceil(l.length / approxCharsPerLine)),
+                0,
+              )
+          : 0;
         const estHeight =
-          64 +
-          (card.doc?.params.length ?? 0) * 18 +
-          (card.doc?.example ? 32 : 0) +
-          card.errors.length * 22;
-        const placeAbove = rowY + lh + estHeight > editorHeight() - 12;
-        const top = placeAbove
-          ? Math.max(8, rowY - estHeight - 6)
-          : rowY + lh + 6;
+          28 +
+          (card.doc ? sigLines * 17 + 16 + summaryLines * 17 + 14 : 0) +
+          (card.doc?.params.length ?? 0) * 24 +
+          (exampleLines > 0 ? exampleLines * 16 + 20 : 0) +
+          card.errors.length * 24;
+        const spaceBelow = eh - (rowY + lh + 6);
+        const spaceAbove = rowY - 6;
+        const placeAbove = spaceBelow < estHeight && spaceAbove > spaceBelow;
+        const verticalPos = placeAbove
+          ? { bottom: Math.max(8, eh - rowY + 6) }
+          : { top: Math.max(8, Math.min(rowY + lh + 6, Math.max(8, eh - estHeight - 8))) };
 
         return (
           <View
             style={{
               position: "absolute",
-              top,
+              ...verticalPos,
               left,
-              right: 12,
-              maxWidth: 420,
+              width: cardWidth,
               padding: 10,
               gap: 8,
               borderRadius: 9,
@@ -530,6 +558,7 @@ export function CodeEditor(props: CodeEditorProps) {
                   <Text
                     style={{
                       fontSize: 11,
+                      lineHeight: 16,
                       color: studioTokens().status.danger,
                     }}
                   >
@@ -545,7 +574,7 @@ export function CodeEditor(props: CodeEditorProps) {
                 <View
                   style={{
                     flexDirection: "row",
-                    alignItems: "center",
+                    alignItems: "flex-start",
                     justifyContent: "space-between",
                     gap: 8,
                     paddingTop: 5,
@@ -560,6 +589,8 @@ export function CodeEditor(props: CodeEditorProps) {
                     style={{
                       flex: 1,
                       fontSize: 11.5,
+                      lineHeight: 17,
+                      fontFamily: "monospace",
                       fontWeight: "600",
                       color: studioTokens().accent.primary,
                     }}
@@ -570,8 +601,8 @@ export function CodeEditor(props: CodeEditorProps) {
                     style={{
                       paddingLeft: 6,
                       paddingRight: 6,
-                      paddingTop: 1,
-                      paddingBottom: 1,
+                      paddingTop: 2,
+                      paddingBottom: 2,
                       borderRadius: 4,
                       backgroundColor: studioTokens().accent.primaryContainer,
                       flexShrink: 0,
@@ -593,6 +624,7 @@ export function CodeEditor(props: CodeEditorProps) {
                 <Text
                   style={{
                     fontSize: 11.5,
+                    lineHeight: 17,
                     color: studioTokens().text.primary,
                   }}
                 >
@@ -601,7 +633,7 @@ export function CodeEditor(props: CodeEditorProps) {
 
                 {/* Parameter Breakdown */}
                 {card.doc.params.length > 0 ? (
-                  <View style={{ gap: 3 }}>
+                  <View style={{ gap: 4 }}>
                     {card.doc.params.map((p) => (
                       <View
                         style={{
@@ -612,8 +644,11 @@ export function CodeEditor(props: CodeEditorProps) {
                       >
                         <Text
                           style={{
-                            width: 82,
+                            minWidth: 72,
+                            maxWidth: 112,
                             fontSize: 10.5,
+                            lineHeight: 16,
+                            fontFamily: "monospace",
                             fontWeight: "600",
                             color: studioTokens().accent.primary,
                           }}
@@ -624,6 +659,7 @@ export function CodeEditor(props: CodeEditorProps) {
                           style={{
                             flex: 1,
                             fontSize: 10.5,
+                            lineHeight: 16,
                             color: studioTokens().text.secondary,
                           }}
                         >
@@ -638,8 +674,8 @@ export function CodeEditor(props: CodeEditorProps) {
                 {card.doc.example ? (
                   <View
                     style={{
-                      paddingTop: 5,
-                      paddingBottom: 5,
+                      paddingTop: 6,
+                      paddingBottom: 6,
                       paddingLeft: 8,
                       paddingRight: 8,
                       borderRadius: 6,
@@ -649,6 +685,8 @@ export function CodeEditor(props: CodeEditorProps) {
                     <Text
                       style={{
                         fontSize: 10.5,
+                        lineHeight: 16,
+                        fontFamily: "monospace",
                         color: studioTokens().text.secondary,
                       }}
                     >

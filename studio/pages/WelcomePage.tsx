@@ -16,6 +16,7 @@ import {
   EXPLORE,
   FOLDER,
   FOLDER_OPEN,
+  MENU_BOOK,
   PLAY_ARROW,
   SETTINGS,
 } from "nsh-m3/icons/outlined";
@@ -47,6 +48,16 @@ export function WelcomePage() {
           paddingRight: 16,
         }}
       >
+        <Tooltip text={t("nav.docs")} placement="bottom">
+          <IconButton
+            accessibilityLabel={t("nav.docs")}
+            variant="text"
+            size={34}
+            onPress={() => navigateTo("docs")}
+          >
+            <Icon source={MENU_BOOK} size={18} />
+          </IconButton>
+        </Tooltip>
         <View
           onPressUp={() => {
             queueMicrotask(() => {

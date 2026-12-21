@@ -12,6 +12,7 @@
   "nav.fileTree": "文件树",
   "nav.editor": "代码编辑器",
   "nav.player": "3D 播放器",
+  "nav.docs": "文档与语法参考",
   "nav.theme": "切换明暗主题",
   "nav.settings": "设置",
   "fileTree.explorer": "资源管理器",
@@ -171,5 +172,19 @@
   "settings.kernel.kirLabel": "KIR 协议版本",
   "settings.kernel.filesLabel": "工作区文件数",
   "settings.kernel.lipschitzLabel": "SDF Lipschitz 上界",
-  "settings.kernel.eventsLabel": "ReplayLog 事件数"
+  "settings.kernel.eventsLabel": "ReplayLog 事件数",
+  "docs.title": "语法与参考文档",
+  "docs.back": "返回工作台",
+  "docs.backWelcome": "返回欢迎页",
+  "docs.searchPlaceholder": "筛选章节或关键字…",
+  "docs.noMatches": "当前文档中没有匹配「%{query}」的内容。",
+  "docs.cat.spells": ".dmk 语法大全",
+  "docs.cat.danmaku": "弹幕配方与图形表",
+  "docs.cat.worlds": ".world 场景语法",
+  "docs.cat.rendering": "渲染与着色器",
+  "docs.cat.workflow": "AI 协作工作流",
+  "docs.copy": "复制",
+  "docs.copied": "已复制",
+  "docs.copyFailed": "复制失败",
+  "docs.tryInStudio": "在工作台试用"
 }

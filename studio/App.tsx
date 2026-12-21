@@ -3,6 +3,7 @@ import { mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { Divider, ThemeProvider, ThemeReveal } from "nsh-m3";
 import { NavRail } from "./components/NavRail";
+import { DocsPage } from "./pages/DocsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StudioPage } from "./pages/StudioPage";
 import { WelcomePage } from "./pages/WelcomePage";
@@ -25,7 +26,7 @@ function App() {
       >
         {() => {
           const route = activeRoute();
-          if (route === "settings") {
+          if (route === "settings" || route === "docs") {
             return (
               <>
                 {hasWorkspace() ? (
@@ -34,7 +35,7 @@ function App() {
                     <Divider orientation="vertical" />
                   </>
                 ) : null}
-                <SettingsPage />
+                {route === "docs" ? <DocsPage /> : <SettingsPage />}
               </>
             );
           }

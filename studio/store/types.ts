@@ -41,8 +41,15 @@ export interface RendererStatus {
 }
 
 export type RenderStyle = "3d" | "2d";
-export type StudioRoute = "studio" | "settings";
+export type StudioRoute = "studio" | "docs" | "settings";
 export type ThemePreference = "dark" | "light" | "system";
+
+export type DocGuideId = "spells" | "danmaku" | "worlds" | "rendering" | "workflow";
+
+export interface DocGuide {
+  id: DocGuideId;
+  markdown: string;
+}
 
 export interface RecentWorkspace {
   name: string;

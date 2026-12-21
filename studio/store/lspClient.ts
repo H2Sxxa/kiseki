@@ -1,5 +1,6 @@
 import { KisekiStudio } from "kiseki-studio-native";
 import type {
+  DocGuide,
   LspCompletionItem,
   ParamHintSpan,
   RichHoverDoc,
@@ -47,6 +48,33 @@ export function getLspCompletions(
     return JSON.parse(
       KisekiStudio.completionsJson(line, column),
     ) as LspCompletionItem[];
+  } catch {
+    return [];
+  }
+}
+
+let _cachedGuides: DocGuide[] | null = null;
+
+/** Returns the built-in Kiseki reference guides embedded in `kiseki-studio-native`. */
+export function getBuiltinGuides(): DocGuide[] {
+  if (_cachedGuides !== null) return _cachedGuides;
+  try {
+    _cachedGuides = JSON.parse(KisekiStudio.guidesJson()) as DocGuide[];
+    return _cachedGuides;
+  } catch {
+    return [];
+  }
+}
+
+/** Fetches semantic highlight spans for a standalone `.dmk`, `.world`, or `.wgsl` code snippet. */
+export function highlightCodeSnippet(
+  source: string,
+  lang: string,
+): SemanticTokenSpan[] {
+  try {
+    return JSON.parse(
+      KisekiStudio.highlightSnippetJson(source, lang),
+    ) as SemanticTokenSpan[];
   } catch {
     return [];
   }

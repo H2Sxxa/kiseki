@@ -7,6 +7,7 @@ import {
   editorAutoSave,
   navigateTo,
   setEditorOpen,
+  setPlayerOpen,
 } from "./preferencesStore";
 import {
   DEFAULT_SNAPSHOT,
@@ -445,6 +446,22 @@ export function openActiveWorldFile() {
     setEditorOpen(true);
     navigateTo("studio");
   }
+}
+
+/** Creates a new `.dmk` or `.world` file from a Docs recipe and opens it in Studio. */
+export function openDocRecipeInStudio(lang: "dmk" | "world", source: string) {
+  if (!_hasWorkspace()) {
+    openDemoWorkspace();
+  }
+  if (lang === "dmk") {
+    createNewDmkFile();
+  } else {
+    createNewWorldFile();
+  }
+  updateDmkSource(source);
+  setEditorOpen(true);
+  setPlayerOpen(true);
+  navigateTo("studio");
 }
 
 export function setWorldOverride(worldIndex: number) {

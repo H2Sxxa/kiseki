@@ -1,8 +1,12 @@
-# Kiseki Danmaku Shapes, Colors & Classic Patterns
+# Kiseki Danmaku Shapes, Visual Craft & Complete Pattern Recipes
+
+Great 3D danmaku is **readable, volumetric, rhythmic, and layered** — not just a flat horizontal ring of identical white spheres.
+
+---
 
 ## 1. Built-in `@atlas` Asset Catalog (0..=13)
 
-Declare any of these in `import asset { ... }` in your `.dmk` file. Studio resolves them automatically:
+Declare any of these in `import asset { ... }` (no `= id` needed; Studio resolves them automatically):
 
 | Atlas ID | Symbol | 3D Mesh (`mesh3d`) | 2D SDF (`billboard`) | Best Used For |
 | :--- | :--- | :--- | :--- | :--- |
@@ -21,24 +25,149 @@ Declare any of these in `import asset { ... }` in your `.dmk` file. Studio resol
 | `12` | `heart` | 3D Sculpted Heart | Heart silhouette | Parent burst shells, slow heavy orbs |
 | `13` | `crescent` | 3D Curved Crescent | Crescent moon blade | Sweeping arcs, secondary burst rings |
 
-### Directional Alignment
-Shapes `9..=13` (`rice`, `amulet`, `butterfly`, `heart`, `crescent`) automatically orient nose-first along each bullet's instantaneous 3D velocity tangent exported by `kiseki-render`.
+**Directional Alignment**: `rice`, `amulet`, `butterfly`, `heart`, `crescent` automatically orient nose-first along each bullet's instantaneous 3D velocity tangent.
 
-## 2. Closed-Form Color Cycling (`color_cycle`)
+---
 
-Evaluated in `O(1)` at any timestamp `t` (fully scrubbable):
+## 2. Design Principles for Memorable 3D Spell Cards
 
+1. **Use True 3D Volume, Not Flat Planes**:
+   - Pair counter-tilted rings (`tilt: 55.0` and `tilt: -55.0`) to form an intersecting 3D gyro cage.
+   - Use `arc(radius: ..., omega: ..., vy: ...)` for ascending/descending double helices.
+   - Use `sphere(radius: ...)` for true 3D Fibonacci shells and spherical `burst(...)` fireworks.
+   - Use 3D `spline([...], duration: ...)` with alternating `+Z` / `-Z` and `+Y` arcs for blooming lotus petals or butterfly wings.
+2. **Layer Visual Hierarchy (3 Roles)**:
+   - **Primary threat / centerpiece** (high `emissive: 2.6..3.6`, large `sdf` or `capsule` beam, `beam_rainbow` / `heart` / `star_5`).
+   - **Rhythmic backdrop / weaving curtain** (medium `emissive: 1.8..2.2`, `alt(...)` contrasting 2 colors, `phase_step: 11.25..18.0` so waves weave cleanly).
+   - **Telegraph / accent dust** (`energy_ring` charge-up, thin `warning_beam` before a main cannon, `sparkle_4` trailing debris).
+3. **Color & Emissive Harmony**:
+   - Pick 2–3 cohesive hues (`hex("#1FE0FF")` cyan + `hex("#FA52D1")` magenta + `hex("#FFDB40")` gold).
+   - Reserve `color_cycle: [...], freq: 12.0, mode: step` + `emissive: 3.0` for **danger/warning transitions** (e.g. `on enter` proximity slowdown).
+4. **Multi-Act Pacing (`spell` -> `phase`)**:
+   - Structure a 10–15s loop into **3–4 overlapping acts**: Telegraph/Charge -> Opening -> Escalation -> Climax/Finale.
+   - Use `let` constants for shared speeds/counts and `shot variant : base` inheritance to keep `.dmk` concise and tunable.
+   - Parametric `EmitOp` supports up to **1,000,000** instances; for smooth 60 FPS live preview in Studio, aim for **500–15,000** simultaneously active units.
+
+---
+
+## 3. Ready-to-Use v1 Pattern Recipes
+
+### Recipe A: Sakuya Time-Stop & Color-Shift Gyro Rings
 ```dmk
-// Smooth rainbow / gradient blend at 1.2 Hz
-color_cycle: [rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)], freq: 1.2, mode: smooth
+import asset { amulet }
 
-// High-frequency warning strobe at 12 Hz
-color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step
+shot sakuya_amulet {
+    trajectory: linear(6.0)
+    sdf: sphere(0.22)
+    lifetime: 5.5
+    color: hex("#FF4059")
+    emissive: 1.9
+    asset: amulet
+    on time(0.75) {
+        speed_scale: 0.0
+        color: hex("#6BDBFF")
+        emissive: 2.7
+    }
+    on time(1.75) {
+        speed_scale: 1.65
+        color: hex("#FFEB73")
+        emissive: 2.2
+    }
+}
+
+emitter gyro_cage {
+    repeat 20 ring(radius: 0.7, phase: 0.0, tilt: 55.0): sakuya_amulet
+    repeat 20 ring(radius: 0.7, phase: 9.0, tilt: -55.0): sakuya_amulet
+}
 ```
 
-## 3. Classic Touhou Pattern Recipes
-- **Odd/Even Aimed Fan**: `repeat 5 fan(spread: 40.0, ...)` (odd: forces dodging sideways) or `repeat 4 fan(...)` (even: safe center gap) combined with `aim: player, <speed>`.
-- **Time-Stop Freeze & Dash (Sakuya)**: `on time(0.75) { speed_scale: 0.0; color: ... }` followed by `on time(1.75) { speed_scale: 1.65 }`.
-- **1-to-N Spherical Firework**: Launch slow `heart` shells via `sphere(...)`, then `on time(0.95): burst(child_sphere_emitter)`.
-- **Proximity Slowdown & Warning (Sentinel)**: `on enter(living & !caster, 2.8) { speed_scale: 0.24; color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step; emissive: 3.0 }` + `on exit(...) { reset }`.
-- **Master Spark Beam**: `sdf: capsule((0.0, 0.0, 0.0), (18.0, 0.0, 0.0), radius: 1.1)` with `asset: beam_rainbow` (or `beam_laser` / `beam_solid`).
+### Recipe B: 1-to-N 3D Spherical Fireworks (`burst`)
+```dmk
+import asset { heart, rice, crescent }
+
+shot bloom_rice {
+    trajectory: linear(6.2)
+    sdf: sphere(0.18)
+    lifetime: 3.4
+    color: hex("#59F2FF")
+    emissive: 2.0
+    asset: rice
+}
+
+shot bloom_crescent : bloom_rice {
+    trajectory: linear(4.8)
+    sdf: sphere(0.24)
+    color: hex("#FFD147")
+    emissive: 2.3
+    asset: crescent
+}
+
+emitter sphere_bloom {
+    repeat 24 sphere(radius: 0.18): alt(bloom_rice, bloom_crescent)
+}
+
+shot burst_heart {
+    trajectory: linear(4.8)
+    sdf: sphere(0.32)
+    lifetime: 3.0
+    color: hex("#FF478C")
+    emissive: 2.5
+    asset: heart
+    on time(0.95): burst(sphere_bloom)
+}
+```
+
+### Recipe C: Proximity Slowdown + Warning Strobe + `reset`
+```dmk
+import asset { orb_glow, star_5 }
+import tag { living, caster }
+
+shot sentinel_orb {
+    trajectory: linear(7.5)
+    sdf: sphere(0.22)
+    lifetime: 6.0
+    color: rgb(51, 217, 255)
+    color_cycle: [rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)], freq: 1.2, mode: smooth
+    emissive: 1.9
+    asset: orb_glow
+    on enter(living & !caster, 2.8) {
+        speed_scale: 0.24
+        color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step
+        emissive: 3.0
+    }
+    on exit(living & !caster, 2.8) {
+        reset
+    }
+}
+```
+
+### Recipe D: Volumetric Beam with Telegraph (`capsule` + direct `emit <shot>`)
+```dmk
+import asset { orb_glow, beam_rainbow }
+
+shot warning_line {
+    trajectory: static()
+    sdf: capsule((0, 0, 0), (40, 0, 0), radius: 0.12)
+    lifetime: 1.2
+    color: rgba(255, 245, 184, 0.85)
+    emissive: 2.8
+    asset: orb_glow
+}
+
+shot main_cannon {
+    trajectory: static()
+    sdf: capsule((0, 0, 0), (40, 0, 0), radius: 1.6)
+    lifetime: 4.0
+    color: rgb(255, 250, 240)
+    emissive: 3.6
+    asset: beam_rainbow
+}
+
+spell beam_demo {
+    duration: 6.0
+    phase blast {
+        emit warning_line(at: 0.0)
+        emit main_cannon(at: 1.2)
+    }
+}
+```

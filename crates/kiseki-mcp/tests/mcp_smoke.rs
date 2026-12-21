@@ -188,7 +188,7 @@ fn validate_and_inspect_real_sentinel_prism_spell_and_world() {
     )
     .expect("json");
     assert!(rep["totalSpawns"].as_u64().expect("totalSpawns") >= 192);
-    assert!(rep["splitUnits"].as_u64().expect("splitUnits") > 0);
+    assert!(rep["transitionedUnits"].as_u64().expect("transitionedUnits") > 0);
     assert_eq!(rep["samples"].as_array().expect("samples").len(), 3);
     assert!(rep["samples"][1]["activeUnits"].as_u64().expect("active") > 0);
 
@@ -345,4 +345,42 @@ fn streamable_http_body_and_in_process_backend() {
         server.handle_http_body("{not valid json"),
         HttpMcpResponse::BadRequest(_)
     ));
+}
+
+#[test]
+fn mcp_guides_dmk_recipes_and_world_examples_compile_cleanly() {
+    fn extract_fenced_blocks<'a>(md: &'a str, lang: &str) -> Vec<&'a str> {
+        let mut out = Vec::new();
+        let fence = format!("```{lang}");
+        let mut rest = md;
+        while let Some(start) = rest.find(&fence) {
+            let after_fence = &rest[start + fence.len()..];
+            let Some(nl) = after_fence.find('\n') else {
+                break;
+            };
+            let body_start = &after_fence[nl + 1..];
+            let Some(end) = body_start.find("```") else {
+                break;
+            };
+            out.push(&body_start[..end]);
+            rest = &body_start[end + 3..];
+        }
+        out
+    }
+
+    let danmaku_md = include_str!("../guides/danmaku.md");
+    let dmk_blocks = extract_fenced_blocks(danmaku_md, "dmk");
+    assert!(dmk_blocks.len() >= 4, "expected >= 4 complete .dmk recipes in danmaku.md");
+    for (idx, block) in dmk_blocks.iter().enumerate() {
+        kiseki_dsl::compile_dmk_to_program(block)
+            .unwrap_or_else(|e| panic!("danmaku.md recipe #{idx} failed to compile: {e}\n{block}"));
+    }
+
+    let worlds_md = include_str!("../guides/worlds.md");
+    let world_blocks = extract_fenced_blocks(worlds_md, "world");
+    assert!(!world_blocks.is_empty(), "expected >= 1 complete .world example in worlds.md");
+    for (idx, block) in world_blocks.iter().enumerate() {
+        kiseki_world::parse_world_script(block)
+            .unwrap_or_else(|e| panic!("worlds.md example #{idx} failed to parse: {e}\n{block}"));
+    }
 }

@@ -1,72 +1,92 @@
-# Kiseki `.dmk` Spell Card Authoring Guide
+# Kiseki `.dmk` v1 Spell Card Authoring Guide
 
-Kiseki is a deterministic, continuous-time 3D danmaku kernel. Every projectile trajectory is an immutable analytical curve (`f64` world coordinates and time) rather than per-tick Euler integration.
+Kiseki is a deterministic, continuous-time 3D danmaku kernel. Every projectile trajectory is an immutable closed-form curve (`f64` world coordinates and time) — no per-tick integration. Parametric `repeat` / `spell` waves compile to compact `EmitOp` bytecode (< 1 KB even at **1,000,000** instances).
 
-## 1. Decoupling Contract (`import` & `@world`)
+> **Strict v1 Syntax Rules**:
+> - **No semicolons (`;`)** anywhere in `.dmk`. Arguments are comma-separated; vectors are `(x, y, z)`; lists are `[...]`.
+> - **Explicit color constructors only**: `rgb(0..255, 0..255, 0..255)`, `rgba(0..255, 0..255, 0..255, 0.0..1.0)`, or `hex("#RRGGBB[AA]")`.
+> - **No raw `atlas:` IDs**: Always use `import asset { ... }` + `asset: <symbol>`.
+> - **Trigger blocks are newline-separated** (one statement per line inside `{ ... }`).
+> - Multi-line expressions inside `(...)` or `[...]` are supported automatically.
 
-A `.dmk` spell card **must never hardcode concrete `.world` entity names** like `player_0` or `boss_0`. Always declare abstract contracts at the top of the file:
+---
+
+## 1. Constants (`let`) & Decoupling Contracts (`import`, `@world`)
+
+A `.dmk` spell card **never hardcodes concrete `.world` entity names** (`player_0`, `boss_0`). Declare abstract contracts and compile-time constants at the top:
 
 ```dmk
 // Optional sibling world hint for Kiseki Studio:
 // @world sentinel_prism
 
-import asset {
-    orb_glow,
-    star_5,
-    amulet,
-}
+import asset { orb_glow, star_5, amulet }
+import anchor { boss_origin }
+import tag { living, caster, player }
 
-import anchor {
-    boss_origin,
-}
-
-import tag {
-    living,
-    caster,
-    player,
-}
+// Compile-time scalar constants & arithmetic (+, -, *, /, unary -, parentheses)
+let BASE_SPEED = 7.5
+let HALF_SPEED = BASE_SPEED / 2.0
+let RING_COUNT = 24
 ```
 
-- `import asset { ... }`: binds symbolic appearance names resolved by the host shader (`// @atlas <id> = <name>`).
-- `import anchor { ... }`: declares named spawn/follow anchors bound by `.world` entities at load time.
-- `import tag { ... }`: declares entity tags used in `aim:` and `on enter(...)` / `on exit(...)` sensor filters.
+- `import asset { ... }`: symbolic visual assets resolved by the host (`// @atlas <id> = <name>`). Optional fallback defaults (`orb_glow = 1`) are allowed only when needed, normally omit `= id`.
+- `import anchor { ... }`: named spawn/follow anchors bound by `.world` entities at load time.
+- `import tag { ... }`: entity tags used in `aim:` and `on enter(...)` / `on exit(...)` sensor filters.
 
-## 2. Defining `shot` Templates
+---
+
+## 2. Defining `shot` Templates & Inheritance (`shot child : base`)
 
 ```dmk
-shot my_bullet {
-    trajectory: linear(7.5)
+shot base_orb {
+    trajectory: linear(BASE_SPEED)
     sdf: sphere(0.22)
-    lifetime: 5.0
+    lifetime: 5.5
     color: rgb(64, 217, 255)
-    color_cycle: [rgb(51, 224, 255), rgb(250, 82, 209)], freq: 1.5, mode: smooth
+    color_cycle: [rgb(51, 224, 255), hex("#FA52D1")], freq: 1.5, mode: smooth
     emissive: 2.0
     asset: orb_glow
-    attach: spawn           // default | spawn | follow | world
-    // anchor: boss_origin  // optional named anchor from `import anchor`
-    // aim: player, 8.5     // optional birth-time aim toward closest tagged entity
+    attach: spawn               // spawn | follow | world (optional)
+    // anchor: boss_origin      // follow named anchor from `import anchor`
+    // spawn_origin: boss_origin // sample named anchor once at birth
+    // aim: player, 8.5         // birth-time aim toward closest tagged entity
+}
+
+// Inherit all fields, triggers, and bursts from `base_orb`, overriding only what differs:
+shot variant_star : base_orb {
+    sdf: sphere(0.24)
+    color: hex("#FF59C7")
+    asset: star_5
 }
 ```
 
 ### Supported `trajectory` Primitives
-- `static()` / `static((x, y, z))`
-- `linear(speed)` / `linear(origin: (x, y, z), vel: (vx, vy, vz))` — omit `origin` when inheriting `spawn_origin` from `.world`.
-- `accel(vel: (vx, vy, vz), acc: (ax, ay, az))` — parabolic fountains, gravity drops, accelerating dashes (optional `origin: (...)`).
-- `arc(radius: r, omega: deg, center: (cx, cy, cz), angle: deg, vy: f64)` — circular orbits and sweeping lasers.
-- `spline([(x0, y0, z0), (x1, y1, z1), ...], duration: d)` — controlled short-horizon smooth curves.
+- `static()` or `static((x, y, z))` or `static(origin: (x, y, z))`
+- `linear(speed)` — launches along local `+X` at `speed` from `(0, 0, 0)` (rotated by `ring`/`fan`/`sphere`/`spiral`).
+- `linear((vx, vy, vz))` or `linear(origin: (ox, oy, oz), vel: (vx, vy, vz))`
+- `accel(vel: (vx, vy, vz), acc: (ax, ay, az))` — optional `origin: (ox, oy, oz)` (defaults to `(0, 0, 0)`).
+- `arc(radius: r, omega: deg)` — optional `center: (cx, cy, cz)`, `angle: deg`, `vy: f64` (all default to `0.0`).
+- `spline([(x0, y0, z0), (x1, y1, z1), ...], duration: d)` — C1 cubic Hermite spline (max 64 segments).
 
-### Supported `sdf` Primitives
-- `sphere(radius)` — standard projectile hitbox.
-- `capsule((ax, ay, az), (bx, by, bz), radius: r)` — 3D beam / laser segment (automatically rendered as a 3D beam capsule).
-- `torus(major_r, minor_r)` — 3D energy ring.
-- `box(hx, hy, hz)` — oriented box hitbox.
+### Supported `sdf` Primitives & Combinators (Compile-Time Lipschitz Validated)
+- `sphere(radius)` or `sphere(radius: r)` — `L = 1.0`.
+- `capsule((ax, ay, az), (bx, by, bz), radius: r)` (or `capsule(start: (...), end: (...), radius: r)`) — `L = 1.0`; also renders as a continuous 3D volumetric beam / loose laser.
+- `union(a, b)` — exact CSG union.
+- `smooth_union(a, b, k)` — smooth minimum blend with radius `k`.
+- `domain_scale(child, factor)` — scales domain (`L / factor`).
+- `output_scale(child, factor)` — scales distance (`L * factor`).
+- `warp(child, bound: L)` — opaque warp; **requires** explicit conservative `bound: L`.
+
+*(Note: `box` and `torus` are `.world` / shader concepts, NOT `.dmk` `sdf:` primitives.)*
+
+---
 
 ## 3. Triggers & Dynamic Property Patches
 
-Triggers split a bullet into an immutable follow-up segment at the exact event timestamp (preserving deterministic scrubbing):
+Triggers split a bullet into a new immutable segment at the exact event timestamp (deterministic & scrubbable):
 
 ```dmk
-// Proximity sensor using boolean tag filter (`&`, `!`, `|`)
+// Proximity sensor (`&` and `!` / `not(...)` supported; no `|` operator)
 on enter(living & !caster, 2.8) {
     speed_scale: 0.24
     color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step
@@ -76,78 +96,90 @@ on exit(living & !caster, 2.8) {
     reset
 }
 
-// Timed state change (supports speed_scale: 0.0 time-stop & resume!)
+// Timed state change (speed_scale: 0.0 performs time-stop; non-zero resumes along heading)
 on time(0.75) {
     speed_scale: 0.0
-    color: 0.42, 0.86, 1.0, 1.0
+    color: hex("#6BDBFF")
     emissive: 2.7
 }
 on time(1.75) {
     speed_scale: 1.65
+    color: hex("#FFEB73")
 }
 
-// Compile-time 1-to-N burst into a child emitter (zero runtime overhead, max depth 4)
+// Wall bounce reflection (optional args: restitution, max_bounces)
+on wall_hit: reflect(restitution: 0.9, max_bounces: 3)
+
+// Compile-time 1-to-N burst (also valid inside `on time(t) { ... }` blocks; max depth 4)
 on time(0.95): burst(sphere_bloom)
+
+// Delayed homing re-aim (also valid inside `on time(t) { ... }` blocks)
+on time(0.6): homing(player, 9.0)
 ```
 
-Available patch fields inside `on enter(...)` / `on exit(...)` / `on time(t)`:
-- `speed_scale: <f64>` (0.0 freezes in place; subsequent non-zero `speed_scale` resumes along original heading)
-- `angular_scale: <f64>` / `angular_velocity: <deg/s>`
-- `accel: <ax, ay, az>`
-- `color: rgb(0..255, 0..255, 0..255)` / `rgba(0..255, 0..255, 0..255, 0.0..1.0)` / `hex("#RRGGBB[AA]")`
-- `color_cycle: [c1, c2, ...], freq: <hz>, mode: smooth|step`
-- `emissive: <f64>`
-- `reset` / `reset(all)` (restores base speed + style), `reset(style)`, `reset(speed)`
+Available statements inside `on enter(...)` / `on exit(...)` / `on time(t)` blocks (one per line):
+- `speed_scale: <f64>` (`0.0` freezes in place; subsequent `> 0` resumes along original heading)
+- `angular_scale: <f64>` / `angular_velocity: <deg/s>` (for `arc` trajectories)
+- `accel: (ax, ay, az)` (apply constant acceleration from split timestamp)
+- `color: rgb(...) | rgba(...) | hex(...)`
+- `color_cycle: [c1, c2, ...], freq: <hz>, mode: smooth|step` (2..4 stops)
+- `emissive: <f32>`
+- `reset` / `reset(all)` (restores base speed + style), `reset(style)` (visual only), `reset(speed)` (speed only)
 - `kill`
-- Inside `on time(t) { ... }`: also supports `burst(<emitter>)` and `homing(<tag>, <speed>)`
+- Inside `on time(t) { ... }` only: `burst(<emitter>)`, `homing(<tag>, <speed>)`
 
-## 4. Defining `emitter` Patterns (2D & True 3D)
+---
+
+## 4. Patterns & `emitter` Definitions (2D & True 3D)
+
+`repeat` supports both concise **single-line** (`: shot` / `: alt(...)`) and **block** (`{ emit(...) }`) forms:
 
 ```dmk
 emitter gyro_ring {
-    repeat 20 ring(radius: 0.7, phase: 0.0, tilt: 55.0, group: 1, mask: 2) {
-        alt(shot_a, shot_b)
-    }
+    repeat 20 ring(radius: 0.7, phase: 0.0, tilt: 55.0, group: 1, mask: 2): alt(shot_a, shot_b)
 }
 
 emitter aimed_fan {
-    repeat 5 fan(spread: 40.0, radius: 0.4, pitch: 12.0, group: 1, mask: 2) {
-        emit(aimed_shot)
-    }
+    repeat 5 fan(spread: 40.0, radius: 0.4, pitch: 12.0, group: 1, mask: 2): aimed_shot
 }
 
 emitter firework_shell {
-    repeat 24 sphere(radius: 0.2, phase: 0.0, group: 1, mask: 2) {
-        emit(child_shot)
-    }
+    repeat 24 sphere(radius: 0.2, phase: 0.0, group: 1, mask: 2): child_shot
 }
 
-emitter single_beam {
-    point(pitch: 0.0, group: 1, mask: 2) {
-        emit(laser_shot)
-    }
+emitter double_helix {
+    repeat 96 spiral(turns: 3.5, radius_start: 0.2, radius_end: 0.8, dt: 0.02, phase: 0.0): alt(gold, violet)
 }
 ```
 
-- `ring(radius, phase, [tilt], group, mask)`: planar or 3D tilted ring (`tilt` in degrees).
-- `fan(spread, radius, [pitch], group, mask)`: angular fan (works with `aim:` for odd/even aimed fans).
-- `sphere(radius, phase, group, mask)`: 3D Fibonacci spherical shell distribution.
-- `point([pitch], group, mask)`: single-shot emitter (ideal for lasers or parent burst shells).
-- Inside emitter body: `emit(shot_name)` or `alt(shot_a, shot_b, ...)` (cycles by index).
+All 5 patterns accept optional `at: <f64>` (local birth delay), `group: <u32>`, `mask: <u32>`:
+- `point(x: dx, y: dy, z: dz, yaw: deg, pitch: deg)` — single or stacked point emission.
+- `ring(radius: r, phase: deg, tilt: deg)` — horizontal or 3D tilted ring (`tilt` around X).
+- `fan(spread: deg, radius: r, phase: deg, pitch: deg)` — angular arc (`phase: -spread / 2` centers on `+X`; pairs with `aim:` for odd/even aimed fans).
+- `sphere(radius: r, phase: deg)` — uniform 3D Fibonacci spherical shell.
+- `spiral(turns: n, radius_start: r0, radius_end: r1, dt: s, phase: deg)` — time-staggered spiral stream.
+
+---
 
 ## 5. Scheduling in `spell` & `phase`
 
+Inside `phase`, `emit` accepts **either an `emitter` name OR a `shot` name directly** (no dummy 1-shot wrapper `emitter` needed!):
+
 ```dmk
 spell my_spell {
-    duration: 10.0
+    duration: 12.0
+
     phase act_one {
-        emit gyro_ring(at: 0.0, repeat: 6, every: 1.2, phase_step: 15.0)
-        emit aimed_fan(at: 0.5, repeat: 4, every: 1.5)
+        emit warning_beam(at: 0.0)                                        // direct shot!
+        emit gyro_ring(at: 0.5, repeat: 6, every: 1.0, phase: 0.0, phase_step: 15.0)
+        emit aimed_fan(at: 0.8, repeat: 4, every: 1.4)
     }
 }
 ```
 
+---
+
 ## 6. Common Pitfalls
-- **Doubled Y coordinate**: When `.world` defines `spawn_origin: boss_0` at `y = 0.9`, set `shot` trajectory origin to `(0.0, 0.0, 0.0)` unless you want an extra offset on top of `boss_0`.
-- **Missing `import` declarations**: Every `asset:`, `anchor:`, and `tag` used in `aim:`/`on enter`/`on exit` must be declared in `import`.
-- **Verify with `inspect_spell`**: Always run `inspect_spell` after authoring to confirm non-zero active units and trigger hits.
+- **Doubled Y coordinate**: When `.world` sets `spawn_origin: boss_0` at `y = 0.9`, omit `origin:` on `linear`/`accel` (defaults to `(0, 0, 0)`) unless you want an extra offset on top of `boss_0`.
+- **Missing `import`**: Every `asset:`, `anchor:`, and `tag` used in `aim:` / `on enter` / `on exit` / `homing` must be declared in `import`.
+- **Always validate & simulate**: Run `validate_dmk` then `inspect_spell` to verify 0 errors, non-zero active units, and trigger firings.

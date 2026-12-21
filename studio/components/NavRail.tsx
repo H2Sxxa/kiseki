@@ -5,6 +5,7 @@ import {
   ACCOUNT_TREE,
   CODE,
   EXPLORE,
+  MENU_BOOK,
   PLAY_ARROW,
   SETTINGS,
 } from "nsh-m3/icons/outlined";
@@ -105,6 +106,18 @@ export function NavRail() {
       </Tooltip>
 
       <View style={{ flex: 1 }} />
+
+      <Tooltip text={t("nav.docs")} placement="right">
+        <IconButton
+          accessibilityLabel={t("nav.docs")}
+          variant="tonal"
+          size={34}
+          selected={activeRoute() === "docs"}
+          onPress={() => navigateTo("docs")}
+        >
+          <Icon source={MENU_BOOK} size={18} />
+        </IconButton>
+      </Tooltip>
 
       <View
         onPressUp={() => {

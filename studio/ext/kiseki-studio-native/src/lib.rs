@@ -13,6 +13,7 @@ mod browser;
 #[cfg(target_arch = "wasm32")]
 use browser as bridge;
 mod config;
+mod docs;
 mod mesh3d;
 mod scene_lines;
 mod session;
@@ -1033,5 +1034,38 @@ impl KisekiStudio {
             example: doc.example,
         };
         serde_json::to_string(&dto).unwrap_or_default()
+    }
+
+    /// Returns all built-in Kiseki reference guides as a JSON array of `{ id, markdown }`.
+    pub fn guides_json() -> String {
+        let guides = docs::builtin_guides();
+        serde_json::to_string(&guides).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    /// Returns semantic highlight spans for a standalone code snippet (`dmk`, `world`, or `wgsl`).
+    pub fn highlight_snippet_json(source: String, lang: String) -> String {
+        let spans: Vec<SemanticTokenDto> = match lang.to_ascii_lowercase().as_str() {
+            "dmk" => semantic_tokens(&source, LanguageKind::Dmk)
+                .into_iter()
+                .map(|s| SemanticTokenDto {
+                    line: s.line,
+                    start_col: s.start_col,
+                    end_col: s.end_col,
+                    token: s.kind.as_str(),
+                })
+                .collect(),
+            "world" => semantic_tokens(&source, LanguageKind::World)
+                .into_iter()
+                .map(|s| SemanticTokenDto {
+                    line: s.line,
+                    start_col: s.start_col,
+                    end_col: s.end_col,
+                    token: s.kind.as_str(),
+                })
+                .collect(),
+            "wgsl" => wgsl::wgsl_semantic_tokens(&source),
+            _ => Vec::new(),
+        };
+        serde_json::to_string(&spans).unwrap_or_else(|_| "[]".to_owned())
     }
 }

@@ -54,6 +54,10 @@ pub struct PrimitiveSpec {
     /// Semicolon-separated argument segments, each containing comma-separated positional parameters.
     #[serde(default)]
     pub segments: Vec<Vec<ParamSpec>>,
+    /// Additional named-only / optional parameters shown in hover docs and parameter hovers
+    /// (excluded from positional inlay hints).
+    #[serde(default)]
+    pub extra_params: Vec<ParamSpec>,
     /// Optional usage example displayed in hover cards.
     #[serde(default)]
     pub example: Option<String>,
@@ -170,9 +174,9 @@ impl PrimitiveSpec {
     /// Derives a [`RichHoverDoc`] directly from this primitive specification.
     pub fn to_rich_hover(&self) -> RichHoverDoc {
         let params = self
-            .segments
+            .extra_params
             .iter()
-            .flat_map(|seg| seg.iter())
+            .chain(self.segments.iter().flat_map(|seg| seg.iter()))
             .filter(|p| !p.desc.is_empty())
             .map(|p| (p.name.clone(), p.desc.clone()))
             .collect();
@@ -181,6 +185,30 @@ impl PrimitiveSpec {
             signature: self.display_signature(),
             summary: self.summary.clone(),
             params,
+            example: self.example.clone(),
+        }
+    }
+
+    /// Finds a parameter specification by name across both positional and named-only parameters.
+    pub fn find_param(&self, name: &str) -> Option<&ParamSpec> {
+        self.segments
+            .iter()
+            .flat_map(|seg| seg.iter())
+            .chain(self.extra_params.iter())
+            .find(|p| p.name == name)
+    }
+
+    /// Builds a focused [`RichHoverDoc`] when hovering directly on a named argument inside this call.
+    pub fn param_rich_hover(&self, param: &ParamSpec) -> RichHoverDoc {
+        let mut rows = vec![("call".to_owned(), self.display_signature())];
+        if !param.default.is_empty() {
+            rows.push(("default".to_owned(), param.default.clone()));
+        }
+        RichHoverDoc {
+            badge: format!("Param · {}", self.name),
+            signature: format!("{}: {}", param.name, if param.default.is_empty() { "value" } else { &param.default }),
+            summary: param.desc.clone(),
+            params: rows,
             example: self.example.clone(),
         }
     }
