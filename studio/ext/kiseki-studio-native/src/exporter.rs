@@ -647,8 +647,8 @@ fn run_export_job(
         std::thread::yield_now();
     }
 
-    sink.finish()?;
-    Ok(false)
+    sink.finish(&CANCEL_FLAG)?;
+    Ok(CANCEL_FLAG.load(Ordering::Relaxed))
 }
 
 fn create_headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
@@ -786,10 +786,14 @@ impl ExportSink {
                 ]);
             }
             "gif" => {
-                cmd.args([
-                    "-vf",
-                    "split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3",
-                ]);
+                // Streaming per-frame palette (`stats_mode=single` + `new=1`) avoids buffering
+                // every raw 1080p frame in RAM (which hangs at 100% on global `palettegen`).
+                // Cap GIF rate to 20fps (exact 50ms GIF tick) and width <= 960px for crisp size.
+                let gif_fps = req.fps.min(20);
+                let vf = format!(
+                    "fps={gif_fps},scale='min(960,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=single[p];[s1][p]paletteuse=new=1:dither=bayer:bayer_scale=3"
+                );
+                cmd.args(["-vf", &vf]);
             }
             _ => {
                 cmd.args([
@@ -861,16 +865,38 @@ impl ExportSink {
         }
     }
 
-    fn finish(self) -> Result<(), String> {
+    fn finish(self, cancel: &AtomicBool) -> Result<(), String> {
         if let Self::Ffmpeg { mut child } = self {
             drop(child.stdin.take());
-            let out = child
-                .wait_with_output()
-                .map_err(|e| format!("Failed waiting for FFmpeg exit: {e}"))?;
-            if !out.status.success() {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            let stderr_handle = child.stderr.take().map(|mut err| {
+                std::thread::spawn(move || {
+                    let mut buf = String::new();
+                    let _ = std::io::Read::read_to_string(&mut err, &mut buf);
+                    buf
+                })
+            });
+
+            let status = loop {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok(());
+                }
+                match child.try_wait() {
+                    Ok(Some(st)) => break st,
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(40)),
+                    Err(e) => return Err(format!("Failed waiting for FFmpeg exit: {e}")),
+                }
+            };
+
+            let stderr = stderr_handle
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if !status.success() {
                 return Err(if stderr.is_empty() {
-                    format!("FFmpeg exited with status {}", out.status)
+                    format!("FFmpeg exited with status {status}")
                 } else {
                     format!("FFmpeg error: {stderr}")
                 });
