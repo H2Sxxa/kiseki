@@ -1,0 +1,34 @@
+// Kiseki Starter Spell Card — Hello Ring (入门示例)
+// A minimal, readable `.dmk` template: 1 constant, 2 shots, 1 emitter, 1 spell.
+// Try changing `RING_COUNT`, `SPEED`, or `hsv(...)` and save to see live updates!
+
+import asset { orb_glow, star_5 }
+
+let RING_COUNT = 16
+let SPEED = 6.5
+
+shot cyan_orb {
+    trajectory: linear(SPEED)
+    sdf: sphere(0.22)
+    lifetime: 4.5
+    color: hsv(195.0, 0.85, 1.0)
+    emissive: 2.2
+    asset: orb_glow
+}
+
+shot pink_star : cyan_orb {
+    color: hsv(325.0, 0.85, 1.0)
+    asset: star_5
+}
+
+emitter simple_ring {
+    repeat RING_COUNT ring(radius: 0.8, phase: 0.0): alt(cyan_orb, pink_star)
+}
+
+spell starter {
+    duration: 8.0
+
+    phase main {
+        emit simple_ring(at: 0.0, repeat: 6, every: 0.8, phase_step: 11.25)
+    }
+}

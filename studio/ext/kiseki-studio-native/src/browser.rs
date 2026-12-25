@@ -81,6 +81,7 @@ fn examples() -> Files {
         };
     }
     assets!(
+        "spells/starter.dmk",
         "spells/master_spark.dmk",
         "spells/sentinel_prism.dmk",
         "spells/touhou_phantasm.dmk",

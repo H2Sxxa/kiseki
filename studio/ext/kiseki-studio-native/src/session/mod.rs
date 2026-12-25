@@ -32,8 +32,8 @@ use workspace::discover_workspace_files;
 
 pub use workspace::{WorkspaceFileEntry, WorkspaceFileKind};
 
-/// Default bundled `.dmk` spell card used when `assets/spells/master_spark.dmk` is absent.
-pub const DEFAULT_DMK_SOURCE: &str = include_str!("../../../../../assets/spells/master_spark.dmk");
+/// Default bundled `.dmk` spell card used when `assets/spells/starter.dmk` is absent.
+pub const DEFAULT_DMK_SOURCE: &str = include_str!("../../../../../assets/spells/starter.dmk");
 
 /// Default bundled `.world` scenario used when `assets/worlds/arena_demo.world` is absent.
 pub const DEFAULT_WORLD_SOURCE: &str = include_str!("../../../../../assets/worlds/arena_demo.world");
@@ -296,11 +296,11 @@ impl StudioSession {
         };
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             files.push(WorkspaceFileEntry {
-                name: "master_spark.dmk".to_owned(),
-                rel_path: "spells/master_spark.dmk".to_owned(),
+                name: "starter.dmk".to_owned(),
+                rel_path: "spells/starter.dmk".to_owned(),
                 kind: WorkspaceFileKind::Dmk,
                 path: if has_workspace && !is_demo_workspace {
-                    Some(workspace_dir.join("spells").join("master_spark.dmk"))
+                    Some(workspace_dir.join("spells").join("starter.dmk"))
                 } else {
                     None
                 },
@@ -462,10 +462,10 @@ impl StudioSession {
         let mut files = discover_workspace_files(&canonical);
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             files.push(WorkspaceFileEntry {
-                name: "master_spark.dmk".to_owned(),
-                rel_path: "spells/master_spark.dmk".to_owned(),
+                name: "starter.dmk".to_owned(),
+                rel_path: "spells/starter.dmk".to_owned(),
                 kind: WorkspaceFileKind::Dmk,
-                path: Some(canonical.join("spells").join("master_spark.dmk")),
+                path: Some(canonical.join("spells").join("starter.dmk")),
                 content: DEFAULT_DMK_SOURCE.to_owned(),
                 dirty: true,
             });
@@ -482,7 +482,7 @@ impl StudioSession {
         fs::create_dir_all(dir.join("shaders")).map_err(|e| format!("create shaders/: {e}"))?;
         let existing = discover_workspace_files(&dir);
         if !existing.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
-            fs::write(dir.join("spells").join("master_spark.dmk"), DEFAULT_DMK_SOURCE)
+            fs::write(dir.join("spells").join("starter.dmk"), DEFAULT_DMK_SOURCE)
                 .map_err(|e| format!("write starter spell: {e}"))?;
         }
         if !existing.iter().any(|f| f.kind == WorkspaceFileKind::World) {
@@ -513,8 +513,8 @@ impl StudioSession {
 
         if !files.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             files.push(WorkspaceFileEntry {
-                name: "master_spark.dmk".to_owned(),
-                rel_path: "spells/master_spark.dmk".to_owned(),
+                name: "starter.dmk".to_owned(),
+                rel_path: "spells/starter.dmk".to_owned(),
                 kind: WorkspaceFileKind::Dmk,
                 path: None,
                 content: DEFAULT_DMK_SOURCE.to_owned(),

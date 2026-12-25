@@ -64,9 +64,9 @@ impl WorkspaceFileKind {
 /// A `.dmk`, `.world`, or `.wgsl` file managed in the studio workspace.
 #[derive(Clone, Debug)]
 pub struct WorkspaceFileEntry {
-    /// Display file name (e.g. `master_spark.dmk` or `arena_demo.world`).
+    /// Display file name (e.g. `starter.dmk` or `arena_demo.world`).
     pub name: String,
-    /// Workspace-relative POSIX path (e.g. `spells/master_spark.dmk`).
+    /// Workspace-relative POSIX path (e.g. `spells/starter.dmk`).
     pub rel_path: String,
     /// File kind (`dmk`, `world`, or `wgsl`).
     pub kind: WorkspaceFileKind,
@@ -475,10 +475,10 @@ impl StudioSession {
 
         if !scanned.iter().any(|f| f.kind == WorkspaceFileKind::Dmk) {
             scanned.push(WorkspaceFileEntry {
-                name: "master_spark.dmk".to_owned(),
-                rel_path: "spells/master_spark.dmk".to_owned(),
+                name: "starter.dmk".to_owned(),
+                rel_path: "spells/starter.dmk".to_owned(),
                 kind: WorkspaceFileKind::Dmk,
-                path: Some(self.workspace_dir.join("spells").join("master_spark.dmk")),
+                path: Some(self.workspace_dir.join("spells").join("starter.dmk")),
                 content: DEFAULT_DMK_SOURCE.to_owned(),
                 dirty: false,
             });

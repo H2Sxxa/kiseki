@@ -166,6 +166,7 @@ fn import_manifest_emits_and_rejects_legacy_bindings_syntax() {
 #[test]
 fn flagship_spell_assets_compile_cleanly() {
     let spells = [
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells/starter.dmk"),
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells/master_spark.dmk"),
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells/touhou_phantasm.dmk"),
         concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells/sentinel_prism.dmk"),
