@@ -1,6 +1,6 @@
 import { keymap, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
-import { Editor, Input } from "nsh/base";
+import { Editor } from "nsh/base";
 import type {
   EditorBlock,
   EditorCompletionItem,
@@ -10,18 +10,10 @@ import type {
   EditorRef,
   EditorSearchResult,
 } from "nsh/base";
-import { t } from "nsh/i18n";
-import { Button, Icon, IconButton } from "nsh-m3";
-import {
-  CHEVRON_RIGHT,
-  CLOSE,
-  ERROR,
-  EXPAND_LESS,
-  EXPAND_MORE,
-  FIND_REPLACE,
-  SWAP_HORIZ,
-} from "nsh-m3/icons/outlined";
+import { Icon } from "nsh-m3";
+import { ERROR } from "nsh-m3/icons/outlined";
 import type { RichHoverDoc } from "../store/studioStore";
+import { FindReplaceBar } from "./FindReplaceBar";
 import { studioTokens } from "./theme";
 
 export interface CodeEditorProps {
@@ -60,6 +52,8 @@ export function CodeEditor(props: CodeEditorProps) {
   const findQuery = signal("");
   const replaceText = signal("");
   const findCase = signal(false);
+  const findWholeWord = signal(false);
+  const findRegex = signal(false);
   const searchResult = signal<EditorSearchResult>({ count: 0, current: null });
   let hoverAnchor: { x: number; y: number } | null = null;
   let lastMouse: { x: number; y: number } | null = null;
@@ -150,7 +144,12 @@ export function CodeEditor(props: CodeEditorProps) {
         folding={false}
         search={
           findOpen() && findQuery().length > 0
-            ? { query: findQuery(), caseSensitive: findCase() }
+            ? {
+                query: findQuery(),
+                caseSensitive: findCase(),
+                wholeWord: findWholeWord(),
+                regex: findRegex(),
+              }
             : null
         }
         onSearchChange={({ result }) => {
@@ -290,197 +289,29 @@ export function CodeEditor(props: CodeEditorProps) {
       {/* Floating Ctrl+F / Ctrl+H Find & Replace Bar */}
       {() => {
         if (!findOpen()) return null;
-        const res = searchResult();
-        const matchLabel =
-          findQuery().length === 0
-            ? ""
-            : res.count > 0 && res.current != null
-              ? `${res.current + 1}/${res.count}`
-              : `${res.count}`;
         return (
-          <View
-            captureKeys={["escape", "enter", "shift+enter"]}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                closeFind();
-              } else if (e.key === "Enter" && findQuery().length > 0) {
-                editorRef?.run(e.modifiers.shift ? "findPrevious" : "findNext");
-              }
+          <FindReplaceBar
+            query={findQuery}
+            onQueryChange={(v) => findQuery.set(v)}
+            replaceText={replaceText}
+            onReplaceTextChange={(v) => replaceText.set(v)}
+            replaceOpen={replaceOpen}
+            onToggleReplace={() => replaceOpen.set(!replaceOpen())}
+            caseSensitive={findCase}
+            onToggleCaseSensitive={() => findCase.set(!findCase())}
+            wholeWord={findWholeWord}
+            onToggleWholeWord={() => findWholeWord.set(!findWholeWord())}
+            regex={findRegex}
+            onToggleRegex={() => findRegex.set(!findRegex())}
+            searchResult={searchResult}
+            onFindNext={() => editorRef?.run("findNext")}
+            onFindPrevious={() => editorRef?.run("findPrevious")}
+            onReplace={() => editorRef?.replace(replaceText())}
+            onReplaceAll={() => {
+              void editorRef?.replaceAll(replaceText());
             }}
-            style={{
-              position: "absolute",
-              top: 8,
-              right: 12,
-              flexDirection: "column",
-              gap: 4,
-              paddingTop: 5,
-              paddingBottom: 5,
-              paddingLeft: 6,
-              paddingRight: 6,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: studioTokens().surface.highest,
-              backgroundColor: studioTokens().surface.high,
-            }}
-          >
-            {/* Row 1: Find */}
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 4,
-              }}
-            >
-              <IconButton
-                accessibilityLabel={t("editor.replace")}
-                variant="text"
-                size={26}
-                onPress={() => replaceOpen.set(!replaceOpen())}
-              >
-                <Icon
-                  source={replaceOpen() ? EXPAND_MORE : CHEVRON_RIGHT}
-                  size={17}
-                />
-              </IconButton>
-              <Input
-                value={findQuery()}
-                placeholder={t("editor.findPlaceholder")}
-                autoFocus
-                selectTextOnFocus
-                submitBehavior="submit"
-                onChange={({ value }) => findQuery.set(value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    closeFind();
-                  } else if (e.key === "Enter" && findQuery().length > 0) {
-                    editorRef?.run(
-                      e.modifiers.shift ? "findPrevious" : "findNext",
-                    );
-                  }
-                }}
-                onSubmit={() => {
-                  if (findQuery().length > 0) editorRef?.run("findNext");
-                }}
-                style={{
-                  width: 156,
-                  height: 24,
-                  fontSize: 12,
-                  color: studioTokens().text.primary,
-                  backgroundColor: studioTokens().surface.dim,
-                  borderRadius: 5,
-                  paddingLeft: 7,
-                  paddingRight: 7,
-                }}
-              />
-              {matchLabel ? (
-                <Text
-                  style={{
-                    fontSize: 10.5,
-                    color: studioTokens().text.muted,
-                    marginLeft: 2,
-                    marginRight: 2,
-                  }}
-                >
-                  {matchLabel}
-                </Text>
-              ) : null}
-              <Button
-                label="Aa"
-                variant={findCase() ? "tonal" : "text"}
-                size={24}
-                onPress={() => findCase.set(!findCase())}
-              />
-              <IconButton
-                accessibilityLabel="Previous match (Shift+Enter / Shift+F3)"
-                variant="text"
-                size={26}
-                onPress={() => editorRef?.run("findPrevious")}
-              >
-                <Icon source={EXPAND_LESS} size={17} />
-              </IconButton>
-              <IconButton
-                accessibilityLabel="Next match (Enter / F3)"
-                variant="text"
-                size={26}
-                onPress={() => editorRef?.run("findNext")}
-              >
-                <Icon source={EXPAND_MORE} size={17} />
-              </IconButton>
-              <IconButton
-                accessibilityLabel="Close (Esc)"
-                variant="text"
-                size={26}
-                onPress={closeFind}
-              >
-                <Icon source={CLOSE} size={16} />
-              </IconButton>
-            </View>
-
-            {/* Row 2: Replace (toggled via Ctrl+H or chevron) */}
-            {replaceOpen() ? (
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  paddingLeft: 26,
-                }}
-              >
-                <Input
-                  value={replaceText()}
-                  placeholder={t("editor.replacePlaceholder")}
-                  submitBehavior="submit"
-                  onChange={({ value }) => replaceText.set(value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      closeFind();
-                    } else if (e.key === "Enter" && findQuery().length > 0) {
-                      editorRef?.replace(replaceText());
-                    }
-                  }}
-                  onSubmit={() => {
-                    if (findQuery().length > 0) {
-                      editorRef?.replace(replaceText());
-                    }
-                  }}
-                  style={{
-                    width: 156,
-                    height: 24,
-                    fontSize: 12,
-                    color: studioTokens().text.primary,
-                    backgroundColor: studioTokens().surface.dim,
-                    borderRadius: 5,
-                    paddingLeft: 7,
-                    paddingRight: 7,
-                  }}
-                />
-                <IconButton
-                  accessibilityLabel={t("editor.replace")}
-                  variant="text"
-                  size={26}
-                  onPress={() => {
-                    if (findQuery().length > 0) {
-                      editorRef?.replace(replaceText());
-                    }
-                  }}
-                >
-                  <Icon source={FIND_REPLACE} size={16} />
-                </IconButton>
-                <IconButton
-                  accessibilityLabel={t("editor.replaceAll")}
-                  variant="text"
-                  size={26}
-                  onPress={() => {
-                    if (findQuery().length > 0) {
-                      void editorRef?.replaceAll(replaceText());
-                    }
-                  }}
-                >
-                  <Icon source={SWAP_HORIZ} size={16} />
-                </IconButton>
-              </View>
-            ) : null}
-          </View>
+            onClose={closeFind}
+          />
         );
       }}
 

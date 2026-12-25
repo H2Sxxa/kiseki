@@ -20,6 +20,7 @@ import {
   Menu,
   MenuDivider,
   MenuItem,
+  Tooltip,
 } from "nsh-m3";
 import {
   ADD,
@@ -318,14 +319,19 @@ export function FileTreePanel() {
           placement="bottom"
           align="start"
           trigger={
-            <Button
-              variant="text"
-              size={30}
-              tooltip={workspacePath() || undefined}
-              leadingIcon={<Icon source={FOLDER} size={16} />}
-              trailingIcon={<Icon source={EXPAND_MORE} size={16} />}
-              label={workspaceName()}
-            />
+            <Tooltip
+              text={workspacePath()}
+              disabled={!workspacePath()}
+              placement="bottom"
+            >
+              <Button
+                variant="text"
+                size={30}
+                leadingIcon={<Icon source={FOLDER} size={16} />}
+                trailingIcon={<Icon source={EXPAND_MORE} size={16} />}
+                label={workspaceName()}
+              />
+            </Tooltip>
           }
         >
           {platform.os !== "web" ? (
@@ -361,7 +367,6 @@ export function FileTreePanel() {
                   <MenuItem
                     label={item.name}
                     trailingText={disambiguators.get(item.path) ?? undefined}
-                    tooltip={item.path}
                     role="menuitemradio"
                     checked={current === item.path}
                     leadingIcon={<Icon source={FOLDER} size={18} />}
