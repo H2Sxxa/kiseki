@@ -10,6 +10,7 @@ use kiseki_ir::{
 
 use crate::appearance::AppearanceProgram;
 use crate::error::CoreError;
+use crate::math::SimTime;
 use crate::simulation::{ProgramOrigin, SimulationWorld, eval_trajectory_velocity};
 use crate::storage::{
     AnchorId, AppearanceId, ColdPayload, SegmentHeader, SegmentRecord, UnitId,
@@ -44,6 +45,11 @@ impl HostBindings {
     /// Resolves a binding value from the host, falling back to an optional entry's explicit default.
     pub fn resolve(&self, kind: BindingKind, symbol: &str) -> Option<f64> {
         self.provided.get(&(kind, symbol.to_string())).copied()
+    }
+
+    /// Returns `true` if `tag` is declared as supported by this host capability set.
+    pub fn supports_tag(&self, tag: &str) -> bool {
+        self.supported_tags.contains(tag)
     }
 
     /// Atomically validates `manifest` against this host capability set.
@@ -115,7 +121,17 @@ impl SimulationWorld {
             self.resolve_template_bindings(&program, host_bindings)?;
         let origin_anchor = match origin {
             ProgramOrigin::AttachedAnchor(id) | ProgramOrigin::BirthSampledAnchor(id) => Some(id),
-            ProgramOrigin::WorldOrigin | ProgramOrigin::FixedOffset(_) => None,
+            ProgramOrigin::WorldOrigin
+            | ProgramOrigin::FixedOffset(_)
+            | ProgramOrigin::FixedPose { .. } => None,
+        };
+        let cast_pose = match origin {
+            ProgramOrigin::FixedPose {
+                origin,
+                yaw_rad,
+                pitch_rad,
+            } => Some((origin, yaw_rad, pitch_rad)),
+            _ => None,
         };
 
         let total_instances = program.total_instance_count()?;
@@ -172,7 +188,12 @@ impl SimulationWorld {
                     let pitched_mid = rotate_pitch_vec3(local_mid, spawn.pitch_rad);
                     let pitched_half = rotate_pitch_vec3(local_half, spawn.pitch_rad);
                     let rot_mid = rotate_yaw(pitched_mid, spawn.yaw_rad);
-                    let rot_half = rotate_yaw(pitched_half, spawn.yaw_rad);
+                    let mut rot_half = rotate_yaw(pitched_half, spawn.yaw_rad);
+                    if let Some((_, cyaw, cpitch)) = cast_pose
+                        && tpl.attach_mode != AttachMode::World
+                    {
+                        rot_half = rotate_pose_vec3(rot_half, cyaw, cpitch);
+                    }
                     let half_len = (rot_half.x * rot_half.x
                         + rot_half.y * rot_half.y
                         + rot_half.z * rot_half.z)
@@ -190,12 +211,19 @@ impl SimulationWorld {
                     (world_offset, tpl.bounding_radius, prep.base_appearance, app_id)
                 };
 
-            let trajectory = transform_trajectory(
+            let local_traj = transform_trajectory(
                 &tpl.trajectory,
                 final_offset,
                 spawn.yaw_rad,
                 spawn.pitch_rad,
             )?;
+            let trajectory = if let Some((c_origin, cyaw, cpitch)) = cast_pose
+                && tpl.attach_mode != AttachMode::World
+            {
+                apply_cast_pose_to_trajectory(&local_traj, c_origin, cyaw, cpitch)?
+            } else {
+                local_traj
+            };
             let t_raw_death = if tpl.lifetime.is_infinite() {
                 f64::INFINITY
             } else {
@@ -237,6 +265,7 @@ impl SimulationWorld {
             self.units.anchor.push(unit_anchor);
             self.units.collision_group.push(spawn.collision_group);
             self.units.collision_mask.push(spawn.collision_mask);
+            self.units.hit_policy.push(tpl.hit_policy);
             self.cold.push(ColdPayload::default());
 
             if prep.has_triggers {
@@ -272,6 +301,161 @@ impl SimulationWorld {
 
         Ok(spawned)
     }
+}
+
+/// Atomically validates `.kir` bytecode and streams unanchored, static-color segments
+/// into caller-initialized state `S` without allocating a [`SimulationWorld`].
+///
+/// Returns `Ok(None)` without invoking `init` or `visitor` when the program exceeds
+/// `max_segments` or requires runtime evaluation (`anchor_symbol` or `color_cycle`).
+pub fn stream_static_kir_segments<S, I, F>(
+    bytes: &[u8],
+    host_bindings: &HostBindings,
+    origin_offset: Vec3,
+    max_segments: usize,
+    init: I,
+    visitor: F,
+) -> Result<Option<S>, CoreError>
+where
+    I: FnOnce(usize) -> S,
+    F: FnMut(&mut S, SimTime, SimTime, TrajectoryPrimitive, SegmentHeader),
+{
+    stream_static_kir_segments_with_pose(
+        bytes,
+        host_bindings,
+        origin_offset,
+        0.0,
+        0.0,
+        max_segments,
+        init,
+        visitor,
+    )
+}
+
+/// Same as [`stream_static_kir_segments`], additionally orienting the entire cast rigidly by
+/// `(yaw_rad, pitch_rad)` before translating by `origin_offset` (matching [`ProgramOrigin::FixedPose`]).
+#[allow(clippy::too_many_arguments)]
+pub fn stream_static_kir_segments_with_pose<S, I, F>(
+    bytes: &[u8],
+    host_bindings: &HostBindings,
+    origin_offset: Vec3,
+    yaw_rad: f64,
+    pitch_rad: f64,
+    max_segments: usize,
+    init: I,
+    mut visitor: F,
+) -> Result<Option<S>, CoreError>
+where
+    I: FnOnce(usize) -> S,
+    F: FnMut(&mut S, SimTime, SimTime, TrajectoryPrimitive, SegmentHeader),
+{
+    let program = KirProgram::decode(bytes, CURRENT_SCHEMA_VERSION)?;
+    host_bindings.validate_manifest(&program.manifest)?;
+
+    let total_instances = program.total_instance_count()?;
+    if total_instances > max_segments {
+        return Ok(None);
+    }
+
+    if !program.burst_ops.is_empty() {
+        return Ok(None);
+    }
+
+    let mut prepared = Vec::with_capacity(program.templates.len());
+    for tpl in &program.templates {
+        if tpl.anchor_symbol.is_some()
+            || tpl.color_cycle.is_some()
+            || !tpl.triggers.is_empty()
+        {
+            return Ok(None);
+        }
+        let atlas_id = resolve_template_atlas(tpl, &program, host_bindings)?;
+        let mut base_appearance = AppearanceProgram::solid(tpl.color_rgba, tpl.emissive, atlas_id);
+        if let Some(env) = tpl.envelope
+            && !env.is_none()
+        {
+            base_appearance = base_appearance.with_envelope(env, tpl.lifetime);
+        }
+        let capsule = extract_capsule_geometry(tpl.sdf.node());
+        prepared.push((base_appearance, capsule));
+    }
+
+    let mut state = init(total_instances);
+    if total_instances == 0 {
+        return Ok(Some(state));
+    }
+
+    let has_rot = yaw_rad.abs() > 1e-12 || pitch_rad.abs() > 1e-12;
+
+    program.for_each_expanded_spawn::<CoreError, _>(|spawn| {
+        let tpl_idx = spawn.template_id as usize;
+        let tpl = &program.templates[tpl_idx];
+        let (base_appearance, capsule) = &prepared[tpl_idx];
+        let apply_pose = tpl.attach_mode != AttachMode::World;
+
+        let local_offset = if apply_pose && has_rot {
+            spawn.position_offset
+        } else if apply_pose {
+            spawn.position_offset + origin_offset
+        } else {
+            spawn.position_offset
+        };
+
+        let (final_offset, bounding_radius, appearance) =
+            if let Some((local_mid, local_half, tube_radius)) = *capsule {
+                let pitched_mid = rotate_pitch_vec3(local_mid, spawn.pitch_rad);
+                let pitched_half = rotate_pitch_vec3(local_half, spawn.pitch_rad);
+                let rot_mid = rotate_yaw(pitched_mid, spawn.yaw_rad);
+                let mut rot_half = rotate_yaw(pitched_half, spawn.yaw_rad);
+                if apply_pose && has_rot {
+                    rot_half = rotate_pose_vec3(rot_half, yaw_rad, pitch_rad);
+                }
+                let half_len = (rot_half.x * rot_half.x
+                    + rot_half.y * rot_half.y
+                    + rot_half.z * rot_half.z)
+                    .sqrt();
+                let app = base_appearance.with_capsule_extent(
+                    [rot_half.x as f32, rot_half.y as f32, rot_half.z as f32],
+                    tube_radius as f32,
+                );
+                (local_offset + rot_mid, half_len + tube_radius, app)
+            } else {
+                (local_offset, tpl.bounding_radius, *base_appearance)
+            };
+
+        let local_traj = transform_trajectory(
+            &tpl.trajectory,
+            final_offset,
+            spawn.yaw_rad,
+            spawn.pitch_rad,
+        )?;
+        let trajectory = if apply_pose && has_rot {
+            apply_cast_pose_to_trajectory(&local_traj, origin_offset, yaw_rad, pitch_rad)?
+        } else {
+            local_traj
+        };
+        let t_raw_death = if tpl.lifetime.is_infinite() {
+            f64::INFINITY
+        } else {
+            spawn.t_birth + tpl.lifetime
+        };
+        if t_raw_death <= spawn.t_birth {
+            return Ok(());
+        }
+        let header = SegmentHeader {
+            bounce_count: 0,
+            trigger_generation: 0,
+            bounding_radius,
+            appearance,
+        };
+        visitor(&mut state, spawn.t_birth, t_raw_death, trajectory, header);
+        Ok(())
+    })?;
+
+    Ok(Some(state))
+}
+
+impl SimulationWorld {
 
     fn resolve_template_bindings(
         &self,
@@ -317,7 +501,9 @@ impl SimulationWorld {
     ) -> Result<(Vec3, Option<AnchorId>), CoreError> {
         match attach_mode {
             AttachMode::Default => match origin {
-                ProgramOrigin::WorldOrigin => Ok((spawn.position_offset, None)),
+                ProgramOrigin::WorldOrigin | ProgramOrigin::FixedPose { .. } => {
+                    Ok((spawn.position_offset, None))
+                }
                 ProgramOrigin::FixedOffset(off) => Ok((spawn.position_offset + off, None)),
                 ProgramOrigin::AttachedAnchor(id) => Ok((spawn.position_offset, Some(id))),
                 ProgramOrigin::BirthSampledAnchor(id) => {
@@ -402,6 +588,64 @@ pub(crate) fn rotate_yaw(v: Vec3, yaw_rad: f64) -> Vec3 {
     Vec3::new(v.x * cos_y + v.z * sin_y, v.y, -v.x * sin_y + v.z * cos_y)
 }
 
+#[inline]
+fn rotate_pose_vec3(v: Vec3, yaw_rad: f64, pitch_rad: f64) -> Vec3 {
+    rotate_yaw(rotate_pitch_vec3(v, pitch_rad), yaw_rad)
+}
+
+fn apply_cast_pose_to_trajectory(
+    traj: &TrajectoryPrimitive,
+    origin_offset: Vec3,
+    yaw_rad: f64,
+    pitch_rad: f64,
+) -> Result<TrajectoryPrimitive, CoreError> {
+    let rot = |v: Vec3| rotate_pose_vec3(v, yaw_rad, pitch_rad);
+    match *traj {
+        TrajectoryPrimitive::Static { origin } => {
+            Ok(TrajectoryPrimitive::static_at(rot(origin) + origin_offset)?)
+        }
+        TrajectoryPrimitive::Linear { origin, velocity } => Ok(TrajectoryPrimitive::linear(
+            rot(origin) + origin_offset,
+            rot(velocity),
+        )?),
+        TrajectoryPrimitive::ConstantAcceleration {
+            origin,
+            velocity,
+            acceleration,
+        } => Ok(TrajectoryPrimitive::constant_acceleration(
+            rot(origin) + origin_offset,
+            rot(velocity),
+            rot(acceleration),
+        )?),
+        TrajectoryPrimitive::CircularArc {
+            center,
+            radius,
+            initial_angle,
+            angular_velocity,
+            axial_velocity,
+        } => Ok(TrajectoryPrimitive::circular_arc(
+            rot(center) + origin_offset,
+            radius,
+            initial_angle - yaw_rad,
+            angular_velocity,
+            axial_velocity,
+        )?),
+        TrajectoryPrimitive::CubicHermite {
+            p0,
+            v0,
+            p1,
+            v1,
+            duration,
+        } => Ok(TrajectoryPrimitive::cubic_hermite(
+            rot(p0) + origin_offset,
+            rot(v0),
+            rot(p1) + origin_offset,
+            rot(v1),
+            duration,
+        )?),
+    }
+}
+
 fn transform_trajectory(
     base: &TrajectoryPrimitive,
     offset: Vec3,
@@ -456,5 +700,106 @@ fn transform_trajectory(
             rotate_yaw(v1, yaw_rad),
             duration,
         )?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::SegmentId;
+    use kiseki_ir::{BranchSegment, EmitBranch, EmitOp, SpawnPattern};
+
+    #[test]
+    fn stream_static_kir_matches_world_load() {
+        let tpl = CurveTemplate {
+            trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(8.0, 0.0, 0.0))
+                .expect("valid linear"),
+            sdf: SdfNode::Primitive(SdfPrimitive::sphere(Vec3::ZERO, 0.2).expect("sphere"))
+                .validate()
+                .expect("sdf"),
+            bounding_radius: 0.2,
+            lifetime: 3.0,
+            color_rgba: [1.0, 0.5, 0.25, 1.0],
+            emissive: 2.0,
+            atlas_id: 3,
+            asset_symbol: None,
+            attach_mode: AttachMode::Default,
+            anchor_symbol: None,
+            triggers: Vec::new(),
+            color_cycle: None,
+            envelope: None,
+            hit_policy: kiseki_ir::HitPolicy::Despawn,
+        };
+        let op = EmitOp {
+            pattern: SpawnPattern::Ring {
+                radius: 2.0,
+                phase_deg: 0.0,
+                tilt_deg: 0.0,
+            },
+            count: 8,
+            wave_count: 2,
+            t_start: 0.5,
+            wave_dt: 1.0,
+            phase_step_deg: 15.0,
+            collision_group: 1,
+            collision_mask: 2,
+            branches: vec![EmitBranch {
+                segments: vec![BranchSegment {
+                    t_offset: 0.0,
+                    template_id: 0,
+                }],
+                bursts: Vec::new(),
+            }],
+        };
+        let kir = KirProgram::with_emit_ops(
+            vec![tpl],
+            Vec::new(),
+            vec![op],
+            Vec::new(),
+            BindingManifest::default(),
+        )
+        .encode()
+        .expect("encode kir");
+
+        let origin = Vec3::new(10.0, 20.0, 30.0);
+        let bindings = HostBindings::new();
+
+        // Exceeding max_segments returns Ok(None) without allocating.
+        let capped = stream_static_kir_segments(
+            &kir,
+            &bindings,
+            origin,
+            4,
+            Vec::<(SimTime, SimTime, TrajectoryPrimitive, SegmentHeader)>::with_capacity,
+            |out, s, e, t, h| out.push((s, e, t, h)),
+        )
+        .expect("capped ok");
+        assert!(capped.is_none());
+
+        let streamed = stream_static_kir_segments(
+            &kir,
+            &bindings,
+            origin,
+            64,
+            Vec::with_capacity,
+            |out, s, e, t, h| out.push((s, e, t, h)),
+        )
+        .expect("stream ok")
+        .expect("supported");
+
+        let mut world = SimulationWorld::new();
+        let units = world
+            .load_kir_program_with_origin(&kir, &bindings, ProgramOrigin::FixedOffset(origin))
+            .expect("world load");
+        assert_eq!(streamed.len(), units.len());
+
+        for (i, (t_start, t_end, traj, header)) in streamed.into_iter().enumerate() {
+            let seg_id = SegmentId(world.units().seg_offset[i]);
+            let rec = world.segment_record(seg_id).expect("seg record");
+            assert_eq!(t_start, rec.t_start);
+            assert_eq!(t_end, rec.t_end);
+            assert_eq!(traj, rec.trajectory);
+            assert_eq!(header, rec.header);
+        }
     }
 }

@@ -1,8 +1,8 @@
 //! Parser for `.dmk` `shot` declarations, `color_cycle`, tag filters, and triggers.
 
 use kiseki_ir::{
-    AppearancePatch, AttachMode, ColorCycle, ColorCycleMode, LifecycleAction, LifecycleEnvelope,
-    ProximityKind, TagFilter, TriggerPatch, TriggerRule,
+    AppearancePatch, AttachMode, ColorCycle, ColorCycleMode, HitPolicy, LifecycleAction,
+    LifecycleEnvelope, ProximityKind, TagFilter, TriggerPatch, TriggerRule,
 };
 
 use crate::ast::{SdfExpr, ShotDecl, TrajectoryExpr};
@@ -48,6 +48,7 @@ pub(crate) fn parse_shot_block(
     let mut triggers: Vec<TriggerRule> = inherited.map_or_else(Vec::new, |b| b.triggers.clone());
     let mut color_cycle: Option<ColorCycle> = inherited.and_then(|b| b.color_cycle);
     let mut envelope: Option<LifecycleEnvelope> = inherited.and_then(|b| b.envelope);
+    let mut hit_policy: HitPolicy = inherited.map_or(HitPolicy::Despawn, |b| b.hit_policy);
     let mut bursts: Vec<(f64, String)> = inherited.map_or_else(Vec::new, |b| b.bursts.clone());
 
     let mut idx = start_idx + 1;
@@ -84,6 +85,7 @@ pub(crate) fn parse_shot_block(
             "color" => color_rgba = parse_color(value, line_no, consts)?,
             "color_cycle" => color_cycle = Some(parse_color_cycle(value, line_no, consts)?),
             "envelope" => envelope = Some(parse_envelope(value, line_no, consts)?),
+            "hit" => hit_policy = parse_hit_policy(value, line_no)?,
             "emissive" => emissive = parse_f32(value, line_no, consts)?,
             "aim" => triggers.push(parse_aim_field(value, line_no, consts)?),
             "asset" => asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
@@ -170,6 +172,7 @@ pub(crate) fn parse_shot_block(
             triggers,
             color_cycle,
             envelope,
+            hit_policy,
             bursts,
         },
         idx,
@@ -232,6 +235,20 @@ fn parse_attach_mode(value: &str, line_no: usize) -> Result<AttachMode, DslError
             line: line_no,
             message: format!(
                 "unknown attach mode '{value}' (expected 'spawn', 'follow', or 'world')"
+            ),
+        }),
+    }
+}
+
+fn parse_hit_policy(value: &str, line_no: usize) -> Result<HitPolicy, DslError> {
+    match value {
+        "despawn" => Ok(HitPolicy::Despawn),
+        "pierce" => Ok(HitPolicy::Pierce),
+        "none" => Ok(HitPolicy::None),
+        _ => Err(DslError::Parse {
+            line: line_no,
+            message: format!(
+                "unknown hit policy '{value}' (expected 'despawn', 'pierce', or 'none')"
             ),
         }),
     }

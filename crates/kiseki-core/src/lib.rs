@@ -18,7 +18,8 @@ pub mod storage;
 pub use appearance::{AppearanceProgram, AppearanceState, eval_appearance, eval_appearance_program};
 pub use collision::{
     AdvancementConfig, ContactHit, EntityContact, EntityVolume, PairContact, WallBarrier,
-    WallHitCacheEntry, query_entity_contacts, resolve_pair_interactions, sweep_environment,
+    WallHitCacheEntry, query_entity_contacts, query_entity_contacts_direct,
+    resolve_pair_interactions, sweep_environment,
 };
 pub use columns::{
     COLUMN_CHUNK_CAPACITY, ChunkEvalContext, ChunkMeta, ChunkPositionScratch, ColumnChunkRef,
@@ -31,7 +32,8 @@ pub use environment::{
 };
 pub use error::CoreError;
 pub use kiseki_ir::{
-    AppearancePatch, AttachMode, BindingKind, ColorCycle, ColorCycleMode, LifecycleAction,
+    AppearancePatch, AttachMode, BindingKind, ColorCycle, ColorCycleMode, HitPolicy,
+    LifecycleAction,
     ProximityKind, TagFilter, TrajectoryPrimitive, TriggerPatch, TriggerRule, Vec3,
 };
 pub use math::SimTime;
@@ -41,7 +43,8 @@ pub use replay::{
 };
 pub use simulation::{
     ActiveUnitSample, HostBindings, ProgramHeader, ProgramOrigin, SequentialCursor,
-    SimulationWorld, SpawnUnitSpec, eval_trajectory_velocity,
+    SimulationWorld, SpawnUnitSpec, eval_trajectory_velocity, stream_static_kir_segments,
+    stream_static_kir_segments_with_pose,
 };
 pub use spatial::{CellCoord, SlidingSpatialHash, SpatialIndexEntry, SpatialQueryScratch};
 pub use storage::{

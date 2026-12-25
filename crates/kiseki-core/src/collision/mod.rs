@@ -3,7 +3,9 @@
 
 mod entity_contact;
 
-pub use entity_contact::{EntityContact, EntityVolume, query_entity_contacts};
+pub use entity_contact::{
+    EntityContact, EntityVolume, query_entity_contacts, query_entity_contacts_direct,
+};
 
 use std::collections::{HashMap, HashSet};
 

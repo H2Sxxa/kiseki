@@ -565,6 +565,7 @@ fn lower_shot_segments(
                         triggers: shot.triggers.clone(),
                         color_cycle: shot.color_cycle,
                         envelope: shot.envelope,
+                        hit_policy: shot.hit_policy,
                     },
                 ));
             }
@@ -588,6 +589,7 @@ fn lower_shot_segments(
                     triggers: shot.triggers.clone(),
                     color_cycle: shot.color_cycle,
                     envelope: shot.envelope,
+                    hit_policy: shot.hit_policy,
                 },
             )])
         }
@@ -703,6 +705,7 @@ fn hash_curve_template(tpl: &CurveTemplate) -> u64 {
     tpl.atlas_id.hash(&mut h);
     tpl.asset_symbol.hash(&mut h);
     tpl.attach_mode.hash(&mut h);
+    tpl.hit_policy.hash(&mut h);
     tpl.anchor_symbol.hash(&mut h);
     tpl.triggers.len().hash(&mut h);
     tpl.color_cycle.is_some().hash(&mut h);

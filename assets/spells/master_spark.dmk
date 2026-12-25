@@ -16,6 +16,7 @@ shot charge_ring_gold {
     color: rgb(255, 219, 61)
     emissive: 2.6
     asset: energy_ring
+    hit: none
 }
 
 shot charge_ring_cyan {
@@ -25,6 +26,7 @@ shot charge_ring_cyan {
     color: rgb(71, 240, 255)
     emissive: 2.4
     asset: energy_ring
+    hit: none
 }
 
 shot charge_mote {
@@ -34,6 +36,7 @@ shot charge_mote {
     color: rgb(255, 245, 166)
     emissive: 2.8
     asset: sparkle_4
+    hit: none
 }
 
 // Thin continuous warning beam spanning the full horizon before ignition
@@ -44,6 +47,7 @@ shot warning_beam {
     color: rgba(255, 245, 184, 0.88)
     emissive: 2.8
     asset: orb_glow
+    hit: none
 }
 
 // =============================================================================
@@ -57,6 +61,7 @@ shot spark_ramp_in {
     color: rgba(255, 242, 209, 0.95)
     emissive: 3.1
     asset: beam_rainbow
+    hit: pierce
 }
 
 shot spark_main_beam : spark_ramp_in {
@@ -80,6 +85,7 @@ shot spark_taper_thin {
     color: rgba(184, 230, 255, 0.78)
     emissive: 2.2
     asset: orb_glow
+    hit: none
 }
 
 shot spark_shock_ring {
@@ -89,6 +95,7 @@ shot spark_shock_ring {
     color: rgba(133, 235, 255, 0.82)
     emissive: 2.2
     asset: energy_ring
+    hit: none
 }
 
 shot loose_laser_cyan {
@@ -98,6 +105,7 @@ shot loose_laser_cyan {
     color: rgba(56, 235, 255, 0.96)
     emissive: 2.8
     asset: beam_laser
+    hit: pierce
 }
 
 shot loose_laser_magenta {
@@ -107,6 +115,7 @@ shot loose_laser_magenta {
     color: rgba(255, 71, 194, 0.96)
     emissive: 2.8
     asset: beam_laser
+    hit: pierce
 }
 
 // =============================================================================

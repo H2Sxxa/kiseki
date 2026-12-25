@@ -12,8 +12,8 @@ use crate::program::codec_triggers::{
     encode_trigger_rule,
 };
 use crate::program::{
-    AttachMode, BindingManifest, ColorCycle, CurveTemplate, EmitOp, KIR_HEADER_BYTES, KirProgram,
-    LifecycleEnvelope, SpawnInstance, TriggerRule,
+    AttachMode, BindingManifest, ColorCycle, CurveTemplate, EmitOp, HitPolicy, KIR_HEADER_BYTES,
+    KirProgram, LifecycleEnvelope, SpawnInstance, TriggerRule,
 };
 use crate::version::{ProgramHeader, SchemaVersion};
 
@@ -25,6 +25,7 @@ const TRAILER_TAG_TEMPLATE_COLOR_CYCLES: u8 = 5;
 const TRAILER_TAG_SPAWN_PITCHES: u8 = 6;
 const TRAILER_TAG_EMIT_OPS: u8 = 7;
 const TRAILER_TAG_TEMPLATE_ENVELOPES: u8 = 8;
+const TRAILER_TAG_TEMPLATE_HIT_POLICY: u8 = 9;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
@@ -52,6 +53,7 @@ impl KirProgram {
         encode_pitch_trailer(&mut out, &self.spawns)?;
         encode_emit_ops_trailer(&mut out, &self.emit_ops, &self.burst_ops, self.templates.len())?;
         encode_envelope_trailer(&mut out, &self.templates)?;
+        encode_hit_policy_trailer(&mut out, &self.templates)?;
 
         let payload_len =
             u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
@@ -332,6 +334,28 @@ fn encode_envelope_trailer(
     Ok(())
 }
 
+fn encode_hit_policy_trailer(
+    payload: &mut Vec<u8>,
+    templates: &[CurveTemplate],
+) -> Result<(), IrError> {
+    let overrides: Vec<(u32, HitPolicy)> = templates
+        .iter()
+        .enumerate()
+        .filter(|(_, tpl)| tpl.hit_policy != HitPolicy::Despawn)
+        .map(|(idx, tpl)| (idx as u32, tpl.hit_policy))
+        .collect();
+    if overrides.is_empty() {
+        return Ok(());
+    }
+    payload.push(TRAILER_TAG_TEMPLATE_HIT_POLICY);
+    write_u32(payload, overrides.len())?;
+    for (idx, policy) in overrides {
+        payload.extend_from_slice(&idx.to_le_bytes());
+        payload.push(policy as u8);
+    }
+    Ok(())
+}
+
 fn encode_pitch_trailer(payload: &mut Vec<u8>, spawns: &[SpawnInstance]) -> Result<(), IrError> {
     let count = spawns.iter().filter(|s| s.pitch_rad != 0.0).count();
     if count == 0 {
@@ -407,6 +431,7 @@ fn decode_templates(cursor: &mut ByteCursor<'_>) -> Result<Vec<CurveTemplate>, I
             triggers: Vec::new(),
             color_cycle: None,
             envelope: None,
+            hit_policy: HitPolicy::Despawn,
         });
     }
     Ok(templates)
@@ -456,7 +481,7 @@ fn decode_trailers(
     emit_ops: &mut Vec<EmitOp>,
     burst_ops: &mut Vec<EmitOp>,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 9];
+    let mut seen = [false; 10];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -484,6 +509,7 @@ fn decode_trailers(
                 *burst_ops = bursts;
             }
             TRAILER_TAG_TEMPLATE_ENVELOPES => decode_envelope_trailer(cursor, templates)?,
+            TRAILER_TAG_TEMPLATE_HIT_POLICY => decode_hit_policy_trailer(cursor, templates)?,
             _ => unreachable!(),
         }
     }
@@ -678,6 +704,32 @@ fn decode_envelope_trailer(
             expand,
             collapse,
         });
+    }
+    Ok(())
+}
+
+fn decode_hit_policy_trailer(
+    cursor: &mut ByteCursor<'_>,
+    templates: &mut [CurveTemplate],
+) -> Result<(), IrError> {
+    let count = cursor.read_u32()? as usize;
+    if count > templates.len() {
+        return Err(IrError::InvalidBytecode {
+            reason: "template hit_policy override count exceeds template count",
+        });
+    }
+    for _ in 0..count {
+        let idx = cursor.read_u32()? as usize;
+        let policy = HitPolicy::from_tag(cursor.read_u8()?)?;
+        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
+            reason: "decoded template hit_policy index out of range",
+        })?;
+        if tpl.hit_policy != HitPolicy::Despawn {
+            return Err(IrError::InvalidBytecode {
+                reason: "duplicate template hit_policy override",
+            });
+        }
+        tpl.hit_policy = policy;
     }
     Ok(())
 }

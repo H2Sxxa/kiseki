@@ -192,7 +192,10 @@ fn vs_capsule(
     if (tele_mix > 0.98) {
         profile = max(0.14, 0.028 / tube_r);
     } else if (atlas == 6u) {
-        profile = mix(0.42, 1.0, smoothstep(0.0, 0.09, along)) * (1.0 + 0.18 * along) * beam_w;
+        profile = mix(0.45, 1.0, smoothstep(0.0, 0.08, along))
+            * (1.0 + 0.16 * along)
+            * mix(1.0, 0.72, smoothstep(0.92, 1.0, along))
+            * beam_w;
     } else if (atlas == 7u) {
         profile = mix(0.18, 1.0, smoothstep(0.0, 0.32, along))
             * mix(1.0, 0.25, smoothstep(0.86, 1.0, along))
@@ -252,6 +255,12 @@ fn fs_core(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(core_rgb * alpha, alpha);
 }
 
+fn boost_vivid3d(c: vec3<f32>, gain: f32) -> vec3<f32> {
+    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let sat = mix(vec3<f32>(luma), c, 1.22);
+    return clamp(sat, vec3<f32>(0.0), vec3<f32>(1.0)) * gain;
+}
+
 @fragment
 fn fs_shell(in: VsOut) -> @location(0) vec4<f32> {
     let fade = clamp(1.0 - in.dissolve, 0.0, 1.0);
@@ -259,25 +268,25 @@ fn fs_shell(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.world_normal);
     let v = normalize(in.view_dir);
     let ndotv = abs(dot(n, v));
-    let vivid = in.color.rgb * clamp(in.emissive, 1.05, 1.55);
+    let vivid = boost_vivid3d(in.color.rgb, clamp(in.emissive, 1.08, 1.55));
 
     if (atlas == 1u) {
         // Luminous light orb (`orb_glow` / 光玉・大玉): wide, airy colored aura wrapping the soft core.
-        let aura = pow(1.0 - ndotv, 1.15) * 0.85 + 0.22;
+        let aura = pow(1.0 - ndotv, 1.20) * 0.88 + 0.18;
         let vis = in.color.a * fade;
-        let rgb = vivid * aura * 0.85 * vis;
-        let alpha = clamp(aura * 0.38 * vis, 0.0, 0.65);
+        let rgb = vivid * aura * 0.88 * vis;
+        let alpha = clamp(aura * 0.42 * vis, 0.0, 0.70);
         return vec4<f32>(rgb, alpha);
     }
 
-    // Classic Touhou 3D cel-glowing silhouette rim:
-    // transparent over the front center (keeps the snow-white core razor-sharp)
-    // and vivid, semi-opaque saturated color around the 3D silhouette edge.
-    let rim = smoothstep(0.76, 0.24, ndotv);
-    let glow = pow(1.0 - ndotv, 1.8) * 0.45;
+    // THKaguyaMod x DanmakuCore 3D jewel-rim shell:
+    // crystal-clear center keeps the snow-white core razor-sharp while the grazing rim blooms.
+    let rim = smoothstep(0.82, 0.18, ndotv);
+    let fresnel = pow(1.0 - ndotv, 2.0) * 0.52;
+    let glass_tint = 0.06 * (1.0 - rim);
     let vis = in.color.a * fade;
-    let rgb = vivid * (rim * 0.92 + glow) * vis;
-    let alpha = clamp(rim * 0.82 * vis, 0.0, 0.92);
+    let rgb = vivid * (rim * 1.02 + fresnel + glass_tint) * vis;
+    let alpha = clamp((rim * 0.82 + glass_tint) * vis, 0.0, 0.90);
     return vec4<f32>(rgb, alpha);
 }
 
@@ -287,7 +296,11 @@ fn fs_capsule(in: VsOut) -> @location(0) vec4<f32> {
     let atlas = u32(max(in.atlas_id + 0.5, 0.0));
     let n = normalize(in.world_normal);
     let v = normalize(in.view_dir);
-    let ndotv = abs(dot(n, v));
+    let facing = dot(n, v);
+    // Single-sided culling: discard inside back-wall so volumetric beams never look hollow.
+    if (facing <= 0.0) {
+        discard;
+    }
 
     let sim_time = u_camera.cam_right.w;
     let along = in.local_pos.x;
@@ -295,36 +308,44 @@ fn fs_capsule(in: VsOut) -> @location(0) vec4<f32> {
     let half_len = in.local_pos.z;
     let vis = in.color.a * fade;
 
-    let edge_soft = smoothstep(0.0, 0.24, ndotv);
+    let edge_feather = smoothstep(0.0, 0.22, facing);
     if (tele_mix > 0.98) {
-        let pulse = 0.80 + 0.20 * sin(sim_time * 24.0);
-        let core = pow(ndotv, 2.2) * edge_soft;
-        let rgb = (in.color.rgb * 0.65 * pulse + vec3<f32>(core * 1.05)) * edge_soft * vis;
-        return vec4<f32>(rgb, 0.0);
+        let pulse = 0.78 + 0.22 * sin(sim_time * 24.0);
+        let core = pow(facing, 2.0) * edge_feather;
+        let aura = pow(facing, 0.9) * edge_feather;
+        let rgb = (boost_vivid3d(in.color.rgb, 1.15) * aura * pulse + vec3<f32>(core * 1.15)) * vis;
+        return vec4<f32>(rgb, clamp(core * 0.50 * vis, 0.0, 0.65));
     }
 
-    let core = pow(ndotv, 4.2) * edge_soft;
-    let sheath = pow(ndotv, 1.35) * edge_soft;
-    var cap_fade = smoothstep(0.0, 0.015, along) * (1.0 - smoothstep(0.95, 1.0, along));
-    var sheath_rgb = in.color.rgb;
-    var flare = 0.0;
+    // Solid-light plasma radial profile:
+    // opaque blazing white spine (`core_solid`) + vivid saturated beam body (`body_solid`)
+    // + soft feathered radiant outer rim (`edge_feather` -> 0.0, zero hard plastic silhouette).
+    let core_solid = smoothstep(0.50, 0.86, facing);
+    let body_solid = smoothstep(0.14, 0.62, facing);
+    let outer_bloom = pow(facing, 1.35) * edge_feather;
+
+    // Keep both rounded 3D hemisphere caps intact (`along == 0` / `1` must not zero out caps).
+    var cap_mod = 1.0;
+    var sheath_rgb = boost_vivid3d(in.color.rgb, clamp(in.emissive, 0.95, 1.35));
+    var flare = exp(-along * along * 60.0) * 0.35 * edge_feather;
 
     if (atlas == 6u) {
-        let band = along * half_len * 0.07 - sim_time * 1.15 + ndotv * 0.45;
-        sheath_rgb = in.color.rgb * rainbow_palette3d(band);
-        let wave = 0.86 + 0.20 * sin(along * half_len * 1.1 - sim_time * 26.0);
-        cap_fade = (1.0 - smoothstep(0.84, 1.0, along)) * wave;
-        flare = exp(-along * along * 28.0) * 0.78 * edge_soft;
+        let band = along * half_len * 0.08 - sim_time * 1.35 + facing * 0.30;
+        sheath_rgb = boost_vivid3d(in.color.rgb * rainbow_palette3d(band), 1.42);
+        cap_mod = 0.90 + 0.14 * sin(along * half_len * 1.5 - sim_time * 30.0);
+        flare = exp(-along * along * 40.0) * 0.45 * edge_feather;
     } else if (atlas == 7u) {
-        cap_fade = smoothstep(0.0, 0.28, along);
-        flare = exp(-pow(1.0 - along, 2.0) * 32.0) * 0.65 * edge_soft;
+        flare = exp(-pow(1.0 - along, 2.0) * 32.0) * 0.55 * edge_feather;
     } else {
-        let shimmer = 0.94 + 0.08 * sin(along * half_len * 1.6 - sim_time * 22.0);
-        cap_fade = cap_fade * shimmer;
-        flare = exp(-along * along * 110.0) * 0.35 * edge_soft;
+        cap_mod = 0.94 + 0.08 * sin(along * half_len * 1.6 - sim_time * 24.0);
     }
 
-    let out_rgb = (sheath_rgb * (sheath * clamp(in.emissive, 0.85, 1.28))
-        + vec3<f32>(core * 0.92 + flare)) * cap_fade * vis;
-    return vec4<f32>(out_rgb, 0.0);
+    let beam_rgb = mix(
+        sheath_rgb * (outer_bloom * 0.75 + body_solid * 0.65),
+        vec3<f32>(1.15),
+        core_solid,
+    );
+    let out_rgb = (beam_rgb + vec3<f32>(flare)) * cap_mod * vis;
+    let out_alpha = clamp((core_solid * 0.92 + body_solid * 0.58) * edge_feather * vis, 0.0, 0.94);
+    return vec4<f32>(out_rgb, out_alpha);
 }

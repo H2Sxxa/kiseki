@@ -1,14 +1,16 @@
 //! Universal continuous-time hit detection against arbitrary external host [`EntityVolume`]s.
 
-use kiseki_ir::{Aabb3, TimeInterval, Vec3};
+use kiseki_ir::{Aabb3, HitPolicy, TimeInterval, Vec3};
+use rayon::prelude::*;
 
 use crate::collision::{AdvancementConfig, max_speed_bound, vec3_len};
+use crate::columns::COLUMN_CHUNK_CAPACITY;
 use crate::environment::AnalyticSolid;
 use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::simulation::SimulationWorld;
 use crate::spatial::{SlidingSpatialHash, SpatialQueryScratch};
-use crate::storage::UnitId;
+use crate::storage::{SegmentId, UnitId};
 
 /// Engine-agnostic external host entity volume for universal continuous hit detection.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +46,8 @@ pub struct EntityContact {
     pub position: Vec3,
     /// Approximate outward unit normal of the entity surface at contact.
     pub normal: Vec3,
+    /// Collision & despawn policy declared on the striking unit's template.
+    pub hit_policy: HitPolicy,
 }
 
 /// Performs universal continuous-time hit detection between active simulation units (both sphere
@@ -68,14 +72,159 @@ pub fn query_entity_contacts(
         let entity_speed = vec3_len(entity.velocity);
 
         for &unit in &candidates {
-            if let Some(contact) =
-                sweep_unit_against_entity(world, spatial, unit, entity, entity_speed, window, cfg)?
-            {
+            let Some(entry) = spatial.entry(unit) else {
+                continue;
+            };
+            if let Some(contact) = sweep_unit_segment_against_entity(
+                world,
+                unit,
+                entry.segment,
+                entity,
+                entity_speed,
+                window,
+                cfg,
+            )? {
                 contacts.push(contact);
             }
         }
     }
 
+    contacts.sort_by(|a, b| {
+        a.t_hit
+            .total_cmp(&b.t_hit)
+            .then_with(|| a.entity_id.cmp(&b.entity_id))
+            .then_with(|| a.unit.cmp(&b.unit))
+    });
+    Ok(contacts)
+}
+
+/// Performs player-centric continuous-time hit detection directly against `world` in parallel
+/// without building or maintaining a [`SlidingSpatialHash`].
+///
+/// Designed for asymmetric `N >> M` multiplayer servers (e.g. 1M units vs. a small set of
+/// players): decorative units whose collision bitmasks do not match any queried entity and
+/// units outside the queried entities' swept AABBs are rejected in `O(1)` per unit before
+/// running exact Conservative Advancement narrow-phase sweeps.
+pub fn query_entity_contacts_direct(
+    world: &SimulationWorld,
+    entities: &[EntityVolume],
+    window: TimeInterval,
+    cfg: &AdvancementConfig,
+) -> Result<Vec<EntityContact>, CoreError> {
+    if entities.is_empty() || world.units().is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let window_dt = window.duration();
+    let mut prepared: Vec<(&EntityVolume, Aabb3, f64)> = Vec::with_capacity(entities.len());
+    let mut union_group = 0u32;
+    let mut union_mask = 0u32;
+    let mut union_aabb: Option<Aabb3> = None;
+
+    for entity in entities {
+        let Some(swept) = entity_swept_aabb(entity, window_dt)? else {
+            continue;
+        };
+        union_group |= entity.collision_group;
+        union_mask |= entity.collision_mask;
+        union_aabb = Some(match union_aabb {
+            Some(acc) => acc.union(swept),
+            None => swept,
+        });
+        prepared.push((entity, swept, vec3_len(entity.velocity)));
+    }
+
+    let Some(union_aabb) = union_aabb else {
+        return Ok(Vec::new());
+    };
+
+    let units = world.units();
+    let unit_count = units.len();
+    let chunk_count = unit_count.div_ceil(COLUMN_CHUNK_CAPACITY);
+    let window_start = window.start();
+    let window_end = window.end();
+
+    let per_chunk: Result<Vec<Vec<EntityContact>>, CoreError> = (0..chunk_count)
+        .into_par_iter()
+        .map(|chunk_idx| {
+            let start_idx = chunk_idx * COLUMN_CHUNK_CAPACITY;
+            let end_idx = (start_idx + COLUMN_CHUNK_CAPACITY).min(unit_count);
+            let mut local_hits = Vec::new();
+
+            for raw_idx in start_idx..end_idx {
+                if units.hit_policy[raw_idx] == HitPolicy::None {
+                    continue;
+                }
+                let u_group = units.collision_group[raw_idx];
+                let u_mask = units.collision_mask[raw_idx];
+                if (u_group & union_mask) == 0 && (union_group & u_mask) == 0 {
+                    continue;
+                }
+
+                let t_birth = units.t_birth[raw_idx];
+                let t_death = units.t_raw_death[raw_idx].min(units.t_kill[raw_idx]);
+                if t_birth > window_end || t_death < window_start {
+                    continue;
+                }
+
+                let unit = UnitId(raw_idx as u32);
+                let seg_offset = units.seg_offset[raw_idx];
+                let seg_count = units.seg_count[raw_idx];
+                let anchor_id = units.anchor[raw_idx];
+
+                for k in 0..seg_count {
+                    let seg_id = SegmentId(seg_offset.wrapping_add(k));
+                    let Some(seg) = world.segment_record(seg_id) else {
+                        continue;
+                    };
+                    let seg_start = window_start.max(seg.t_start).max(t_birth);
+                    let seg_end = window_end.min(seg.t_end).min(t_death);
+                    if seg_start > seg_end {
+                        continue;
+                    }
+
+                    let local_win = TimeInterval::new(
+                        (seg_start - seg.t_start).max(0.0),
+                        (seg_end - seg.t_start).max(0.0),
+                    )?;
+                    let mut swept = seg
+                        .trajectory
+                        .swept_aabb(local_win, seg.header.bounding_radius)?;
+                    if let Some(aid) = anchor_id {
+                        let off0 = world.anchors().eval_world_offset(aid, seg_start)?;
+                        let off1 = world.anchors().eval_world_offset(aid, seg_end)?;
+                        let min_off = off0.min_components(off1);
+                        let max_off = off0.max_components(off1);
+                        swept = Aabb3::new(swept.min() + min_off, swept.max() + max_off)?;
+                    }
+                    if !swept.intersects(union_aabb) {
+                        continue;
+                    }
+
+                    for &(entity, entity_aabb, entity_speed) in &prepared {
+                        if !swept.intersects(entity_aabb) {
+                            continue;
+                        }
+                        if let Some(contact) = sweep_unit_segment_against_entity(
+                            world,
+                            unit,
+                            seg_id,
+                            entity,
+                            entity_speed,
+                            window,
+                            cfg,
+                        )? {
+                            local_hits.push(contact);
+                        }
+                    }
+                }
+            }
+
+            Ok(local_hits)
+        })
+        .collect();
+
+    let mut contacts: Vec<EntityContact> = per_chunk?.into_iter().flatten().collect();
     contacts.sort_by(|a, b| {
         a.t_hit
             .total_cmp(&b.t_hit)
@@ -109,25 +258,26 @@ fn entity_swept_aabb(entity: &EntityVolume, window_dt: f64) -> Result<Option<Aab
     )?))
 }
 
-fn sweep_unit_against_entity(
+fn sweep_unit_segment_against_entity(
     world: &SimulationWorld,
-    spatial: &SlidingSpatialHash,
     unit: UnitId,
+    segment_id: SegmentId,
     entity: &EntityVolume,
     entity_speed: f64,
     window: TimeInterval,
     cfg: &AdvancementConfig,
 ) -> Result<Option<EntityContact>, CoreError> {
     let idx = world.units().index(unit)?;
+    let hit_policy = world.units().hit_policy[idx];
+    if hit_policy == HitPolicy::None {
+        return Ok(None);
+    }
     let u_group = world.units().collision_group[idx];
     let u_mask = world.units().collision_mask[idx];
     if (u_group & entity.collision_mask) == 0 && (entity.collision_group & u_mask) == 0 {
         return Ok(None);
     }
-    let Some(entry) = spatial.entry(unit) else {
-        return Ok(None);
-    };
-    let Some(seg) = world.segment_record(entry.segment) else {
+    let Some(seg) = world.segment_record(segment_id) else {
         return Ok(None);
     };
     let (active_start, active_end) = match seg.header.appearance.envelope {
@@ -167,7 +317,7 @@ fn sweep_unit_against_entity(
 
     let mut t = shared_start;
     for _ in 0..cfg.max_iterations {
-        let up = world.eval_segment_position(unit, entry.segment, t)?;
+        let up = world.eval_segment_position(unit, segment_id, t)?;
         let ep = entity_pos_at(entity, t - window.start());
         let (clearance, sample_pt) =
             eval_unit_to_entity_clearance(up, ep, is_capsule, half_axis, unit_radius, &entity.shape);
@@ -180,6 +330,7 @@ fn sweep_unit_against_entity(
                 t_hit: t,
                 position: sample_pt,
                 normal,
+                hit_policy,
             }));
         }
         if v_rel_max <= 1e-12 {
@@ -187,7 +338,7 @@ fn sweep_unit_against_entity(
         }
         let next_t = t + clearance / v_rel_max;
         if next_t > shared_end {
-            let up_end = world.eval_segment_position(unit, entry.segment, shared_end)?;
+            let up_end = world.eval_segment_position(unit, segment_id, shared_end)?;
             let ep_end = entity_pos_at(entity, shared_end - window.start());
             let (end_c, end_pt) = eval_unit_to_entity_clearance(
                 up_end,
@@ -207,6 +358,7 @@ fn sweep_unit_against_entity(
                     t_hit: shared_end,
                     position: end_pt,
                     normal,
+                    hit_policy,
                 }));
             }
             break;
@@ -267,5 +419,85 @@ fn estimate_solid_normal(shape: &AnalyticSolid, local_pt: Vec3, eps: f64) -> Vec
         Vec3::new(dx / len, dy / len, dz / len)
     } else {
         Vec3::new(0.0, 1.0, 0.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::appearance::AppearanceProgram;
+    use crate::simulation::SpawnUnitSpec;
+    use crate::storage::{ColdPayload, SegmentHeader};
+    use kiseki_ir::TrajectoryPrimitive;
+
+    #[test]
+    fn direct_query_matches_spatial_and_skips_decorative_units() {
+        let mut world = SimulationWorld::new();
+        let traj = TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0))
+            .expect("valid linear");
+
+        let hit_unit = world
+            .spawn_unit(SpawnUnitSpec {
+                t_birth: 0.0,
+                t_raw_death: 5.0,
+                trajectory: traj,
+                header: SegmentHeader {
+                    bounding_radius: 0.25,
+                    bounce_count: 0,
+                    trigger_generation: 0,
+                    appearance: AppearanceProgram::solid([1.0; 4], 1.0, 0),
+                },
+                anchor: None,
+                collision_group: 1,
+                collision_mask: 2,
+                cold_payload: ColdPayload::default(),
+            })
+            .expect("spawn collidable unit");
+
+        // Decorative unit on identical trajectory with zero collision masks must be skipped.
+        world
+            .spawn_unit(SpawnUnitSpec {
+                t_birth: 0.0,
+                t_raw_death: 5.0,
+                trajectory: traj,
+                header: SegmentHeader {
+                    bounding_radius: 0.25,
+                    bounce_count: 0,
+                    trigger_generation: 0,
+                    appearance: AppearanceProgram::solid([1.0; 4], 1.0, 0),
+                },
+                anchor: None,
+                collision_group: 0,
+                collision_mask: 0,
+                cold_payload: ColdPayload::default(),
+            })
+            .expect("spawn decorative unit");
+
+        let player = EntityVolume {
+            entity_id: 7,
+            tag_bits: 1,
+            collision_group: 2,
+            collision_mask: 1,
+            position: Vec3::new(3.0, 0.0, 0.0),
+            velocity: Vec3::ZERO,
+            shape: AnalyticSolid::Sphere {
+                center: Vec3::ZERO,
+                radius: 0.5,
+            },
+        };
+        let window = TimeInterval::new(0.0, 0.5).expect("valid window");
+        let cfg = AdvancementConfig::new(32, 1e-3, 1e-3).expect("valid cfg");
+
+        let mut spatial = SlidingSpatialHash::new(&[2.0, 8.0, 32.0]).expect("spatial");
+        spatial.rebuild_window(&world, 0.0, 0.5).expect("rebuild");
+
+        let via_spatial = query_entity_contacts(&world, &spatial, &[player], window, &cfg)
+            .expect("spatial query");
+        let via_direct =
+            query_entity_contacts_direct(&world, &[player], window, &cfg).expect("direct query");
+
+        assert_eq!(via_direct.len(), 1);
+        assert_eq!(via_direct[0].unit, hit_unit);
+        assert_eq!(via_direct, via_spatial);
     }
 }

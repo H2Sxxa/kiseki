@@ -99,7 +99,7 @@ pub fn build_mesh_library() -> MeshLibraryData {
         push_bipyramid(&mut vertices, idx, 4, 0.72, 1.35, 1.35);
     });
     ranges[BulletMeshKind::Rice as usize] = record_mesh(&mut indices, |idx| {
-        push_bipyramid(&mut vertices, idx, 8, 0.46, 1.45, 0.95);
+        push_smooth_spindle(&mut vertices, idx, 14, 8, 0.46, 1.48, 1.05);
     });
     ranges[BulletMeshKind::Amulet as usize] = record_mesh(&mut indices, |idx| {
         push_box(&mut vertices, idx, 0.56, 0.08, 0.96);
@@ -199,7 +199,50 @@ fn push_uv_sphere(verts: &mut Vec<MeshVertex>, indices: &mut Vec<u32>, slices: u
     }
 }
 
-/// Faceted 3D bipyramid oriented along `+Z` (used for Rice darts & Diamond crystals).
+/// Smooth-shaded 3D teardrop / rice bullet (米弾) oriented along `+Z`.
+fn push_smooth_spindle(
+    verts: &mut Vec<MeshVertex>,
+    indices: &mut Vec<u32>,
+    radial_segs: u32,
+    length_segs: u32,
+    max_radius: f32,
+    front_len: f32,
+    back_len: f32,
+) {
+    let base = verts.len() as u32;
+    let stride = radial_segs + 1;
+    for l in 0..=length_segs {
+        let u = l as f32 / length_segs as f32;
+        let phi = std::f32::consts::PI * u;
+        let z = if u < 0.5 {
+            -back_len * phi.cos()
+        } else {
+            -front_len * phi.cos()
+        };
+        let r = max_radius * phi.sin() * (0.88 + 0.24 * u);
+        let nz = -phi.cos();
+        let nr = phi.sin();
+        for s in 0..=radial_segs {
+            let theta = std::f32::consts::TAU * (s as f32 / radial_segs as f32);
+            let (st, ct) = theta.sin_cos();
+            verts.push(MeshVertex {
+                pos: [r * ct, r * st, z],
+                normal: normalize3([nr * ct, nr * st, nz]),
+            });
+        }
+    }
+    for l in 0..length_segs {
+        for s in 0..radial_segs {
+            let i0 = base + l * stride + s;
+            let i1 = i0 + 1;
+            let i2 = i0 + stride;
+            let i3 = i2 + 1;
+            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        }
+    }
+}
+
+/// Faceted 3D bipyramid oriented along `+Z` (used for Diamond crystals).
 fn push_bipyramid(
     verts: &mut Vec<MeshVertex>,
     indices: &mut Vec<u32>,

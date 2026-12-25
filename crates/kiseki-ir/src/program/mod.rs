@@ -218,6 +218,31 @@ impl AttachMode {
     }
 }
 
+/// Per-shot entity-collision & despawn policy declared in `.dmk` (`hit: despawn | pierce | none`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum HitPolicy {
+    /// Participates in collision/graze and despawns upon hitting a target entity (default).
+    #[default]
+    Despawn = 0,
+    /// Participates in collision/graze without despawning on entity hits (beams, piercing shots).
+    Pierce = 1,
+    /// Pure visual decoration; skipped by collision and graze queries entirely.
+    None = 2,
+}
+
+impl HitPolicy {
+    pub(crate) fn from_tag(tag: u8) -> Result<Self, IrError> {
+        match tag {
+            0 => Ok(Self::Despawn),
+            1 => Ok(Self::Pierce),
+            2 => Ok(Self::None),
+            _ => Err(IrError::InvalidBytecode {
+                reason: "unknown template HitPolicy tag",
+            }),
+        }
+    }
+}
+
 /// Shared curve, SDF, and visual template referenced by one or more [`SpawnInstance`] entries.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveTemplate {
@@ -248,6 +273,8 @@ pub struct CurveTemplate {
     pub color_cycle: Option<ColorCycle>,
     /// Optional closed-form lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
     pub envelope: Option<LifecycleEnvelope>,
+    /// Entity collision and despawn policy (`Despawn`, `Pierce`, or `None` for pure visual shots).
+    pub hit_policy: HitPolicy,
 }
 
 /// Closed-form 4-stage lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).

@@ -1,8 +1,8 @@
 //! Parametric emission operators, closed-form 2D/3D spawn patterns, and deterministic expansion.
 
 use crate::error::IrError;
-use crate::math::Vec3;
-use crate::program::{KirProgram, SpawnInstance};
+use crate::math::{Aabb3, TimeInterval, Vec3};
+use crate::program::{CurveTemplate, KirProgram, SpawnInstance};
 use crate::trajectory::TrajectoryPrimitive;
 
 /// Maximum compile-time / load-time recursive `burst(...)` nesting depth.
@@ -348,6 +348,53 @@ impl KirProgram {
         max_end
     }
 
+    /// Computes a conservative world-space [`Aabb3`] enclosing all direct `spawns` and
+    /// parametric `emit_ops` across their natural lifetimes in `O(spawns + ops)` time
+    /// without materializing instances or constructing a `SimulationWorld`.
+    ///
+    /// Returns `Ok(None)` when the program emits zero instances or when any active
+    /// non-static trajectory has an infinite lifetime (unbounded spatial reach).
+    pub fn estimated_spatial_bounds(&self) -> Result<Option<Aabb3>, IrError> {
+        let mut combined: Option<Aabb3> = None;
+
+        for spawn in &self.spawns {
+            let Some(tpl) = self.templates.get(spawn.template_id as usize) else {
+                continue;
+            };
+            let Some(local_aabb) = template_swept_aabb(tpl)? else {
+                return Ok(None);
+            };
+            let world_aabb = if spawn.yaw_rad == 0.0 && spawn.pitch_rad == 0.0 {
+                Aabb3::new(
+                    local_aabb.min() + spawn.position_offset,
+                    local_aabb.max() + spawn.position_offset,
+                )?
+            } else {
+                let r = aabb_max_origin_radius(local_aabb);
+                Aabb3::from_point(spawn.position_offset)?.expand_by_radius(r)?
+            };
+            combined = Some(match combined {
+                Some(acc) => acc.union(world_aabb),
+                None => world_aabb,
+            });
+        }
+
+        for op in &self.emit_ops {
+            match estimate_op_spatial_bounds(op, &self.burst_ops, &self.templates, 0)? {
+                OpBounds::Empty => {}
+                OpBounds::Unbounded => return Ok(None),
+                OpBounds::Finite(op_aabb) => {
+                    combined = Some(match combined {
+                        Some(acc) => acc.union(op_aabb),
+                        None => op_aabb,
+                    });
+                }
+            }
+        }
+
+        Ok(combined)
+    }
+
     /// Streams every spawn instance (direct `spawns` followed by deterministically expanded
     /// `emit_ops`) to `visitor` without allocating an intermediate `Vec<SpawnInstance>`.
     pub fn for_each_expanded_spawn<E, F>(&self, mut visitor: F) -> Result<(), E>
@@ -446,7 +493,7 @@ pub fn count_emit_op_instances(
 fn estimate_op_max_end(
     op: &EmitOp,
     burst_ops: &[EmitOp],
-    templates: &[crate::program::CurveTemplate],
+    templates: &[CurveTemplate],
     parent_time_offset: f64,
     depth: u8,
 ) -> f64 {
@@ -490,6 +537,113 @@ fn estimate_op_max_end(
         }
     }
     max_end
+}
+
+enum OpBounds {
+    Empty,
+    Finite(Aabb3),
+    Unbounded,
+}
+
+fn template_swept_aabb(tpl: &CurveTemplate) -> Result<Option<Aabb3>, IrError> {
+    let duration = if tpl.lifetime.is_finite() {
+        tpl.lifetime.max(0.0)
+    } else if matches!(tpl.trajectory, TrajectoryPrimitive::Static { .. }) {
+        0.0
+    } else {
+        return Ok(None);
+    };
+    let window = TimeInterval::new(0.0, duration)?;
+    Ok(Some(
+        tpl.trajectory.swept_aabb(window, tpl.bounding_radius)?,
+    ))
+}
+
+#[inline]
+fn aabb_max_origin_radius(aabb: Aabb3) -> f64 {
+    let mx = aabb.min().x.abs().max(aabb.max().x.abs());
+    let my = aabb.min().y.abs().max(aabb.max().y.abs());
+    let mz = aabb.min().z.abs().max(aabb.max().z.abs());
+    (mx * mx + my * my + mz * mz).sqrt()
+}
+
+fn pattern_max_radius(pattern: &SpawnPattern) -> f64 {
+    match *pattern {
+        SpawnPattern::Point { origin, .. } => {
+            (origin.x * origin.x + origin.y * origin.y + origin.z * origin.z).sqrt()
+        }
+        SpawnPattern::Ring { radius, .. }
+        | SpawnPattern::Fan { radius, .. }
+        | SpawnPattern::Sphere { radius, .. } => radius.abs(),
+        SpawnPattern::Spiral {
+            radius_start,
+            radius_end,
+            ..
+        } => radius_start.abs().max(radius_end.abs()),
+    }
+}
+
+fn estimate_op_max_radius(
+    op: &EmitOp,
+    burst_ops: &[EmitOp],
+    templates: &[CurveTemplate],
+    depth: u8,
+) -> Result<Option<Option<f64>>, IrError> {
+    if op.count == 0 || op.wave_count == 0 || op.branches.is_empty() {
+        return Ok(Some(None));
+    }
+    let pat_r = pattern_max_radius(&op.pattern);
+    let mut max_r: Option<f64> = None;
+
+    for branch in &op.branches {
+        for seg in &branch.segments {
+            let Some(tpl) = templates.get(seg.template_id as usize) else {
+                continue;
+            };
+            let Some(local_aabb) = template_swept_aabb(tpl)? else {
+                return Ok(None);
+            };
+            let reach = pat_r + aabb_max_origin_radius(local_aabb);
+            max_r = Some(max_r.map_or(reach, |prev| prev.max(reach)));
+        }
+
+        if depth < MAX_BURST_DEPTH {
+            for burst in &branch.bursts {
+                let Some(child) = burst_ops.get(burst.child_op_index as usize) else {
+                    continue;
+                };
+                let burst_pos_r = (burst.local_pos.x * burst.local_pos.x
+                    + burst.local_pos.y * burst.local_pos.y
+                    + burst.local_pos.z * burst.local_pos.z)
+                    .sqrt();
+                match estimate_op_max_radius(child, burst_ops, templates, depth + 1)? {
+                    None => return Ok(None),
+                    Some(None) => {}
+                    Some(Some(child_r)) => {
+                        let reach = pat_r + burst_pos_r + child_r;
+                        max_r = Some(max_r.map_or(reach, |prev| prev.max(reach)));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Some(max_r))
+}
+
+fn estimate_op_spatial_bounds(
+    op: &EmitOp,
+    burst_ops: &[EmitOp],
+    templates: &[CurveTemplate],
+    depth: u8,
+) -> Result<OpBounds, IrError> {
+    match estimate_op_max_radius(op, burst_ops, templates, depth)? {
+        None => Ok(OpBounds::Unbounded),
+        Some(None) => Ok(OpBounds::Empty),
+        Some(Some(radius)) => Ok(OpBounds::Finite(
+            Aabb3::from_point(Vec3::ZERO)?.expand_by_radius(radius)?,
+        )),
+    }
 }
 
 fn expand_emit_op<E, F>(
@@ -565,4 +719,98 @@ where
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::program::{AttachMode, BindingManifest, HitPolicy};
+    use crate::sdf::{SdfNode, SdfPrimitive};
+
+    fn sample_template(trajectory: TrajectoryPrimitive, lifetime: f64) -> CurveTemplate {
+        CurveTemplate {
+            trajectory,
+            sdf: SdfNode::Primitive(SdfPrimitive::sphere(Vec3::ZERO, 0.25).expect("valid sphere"))
+                .validate()
+                .expect("valid sdf"),
+            bounding_radius: 0.25,
+            lifetime,
+            color_rgba: [1.0; 4],
+            emissive: 1.0,
+            atlas_id: 0,
+            asset_symbol: None,
+            attach_mode: AttachMode::Default,
+            anchor_symbol: None,
+            triggers: Vec::new(),
+            color_cycle: None,
+            envelope: None,
+            hit_policy: HitPolicy::Despawn,
+        }
+    }
+
+    #[test]
+    fn estimated_spatial_bounds_encloses_ring_and_rejects_unbounded() {
+        let empty = KirProgram::new(Vec::new(), Vec::new());
+        assert_eq!(empty.estimated_spatial_bounds().expect("empty ok"), None);
+
+        let linear = TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0))
+            .expect("valid linear");
+        let tpl = sample_template(linear, 2.0);
+        let op = EmitOp {
+            pattern: SpawnPattern::Ring {
+                radius: 3.0,
+                phase_deg: 0.0,
+                tilt_deg: 0.0,
+            },
+            count: 64,
+            wave_count: 10,
+            t_start: 0.0,
+            wave_dt: 0.5,
+            phase_step_deg: 5.0,
+            collision_group: 1,
+            collision_mask: 2,
+            branches: vec![EmitBranch {
+                segments: vec![BranchSegment {
+                    t_offset: 0.0,
+                    template_id: 0,
+                }],
+                bursts: Vec::new(),
+            }],
+        };
+        let prog = KirProgram::with_emit_ops(
+            vec![tpl],
+            Vec::new(),
+            vec![op],
+            Vec::new(),
+            BindingManifest::default(),
+        );
+        let bounds = prog
+            .estimated_spatial_bounds()
+            .expect("finite bounds")
+            .expect("non-empty bounds");
+        // Pattern radius (3.0) + max travel (20.0) + bounding_radius (0.25) = 23.25.
+        assert!(bounds.max().x >= 23.25);
+        assert!(bounds.min().x <= -23.25);
+
+        let unbounded_tpl = sample_template(linear, f64::INFINITY);
+        let unbounded_prog = KirProgram::new(
+            vec![unbounded_tpl],
+            vec![SpawnInstance {
+                template_id: 0,
+                t_birth: 0.0,
+                t_origin: None,
+                position_offset: Vec3::ZERO,
+                yaw_rad: 0.0,
+                pitch_rad: 0.0,
+                collision_group: 1,
+                collision_mask: 2,
+            }],
+        );
+        assert_eq!(
+            unbounded_prog
+                .estimated_spatial_bounds()
+                .expect("unbounded ok"),
+            None
+        );
+    }
 }

@@ -9,7 +9,7 @@ use kiseki_ir::{TrajectoryPrimitive, TriggerRule, Vec3};
 
 /// Versioned header of a compiled simulation program.
 pub use kiseki_ir::ProgramHeader;
-pub use loader::HostBindings;
+pub use loader::{HostBindings, stream_static_kir_segments, stream_static_kir_segments_with_pose};
 pub use triggers::eval_trajectory_velocity;
 
 use rayon::prelude::*;
@@ -55,6 +55,18 @@ pub enum ProgramOrigin {
     WorldOrigin,
     /// Translate every spawned unit's initial origin by a fixed world-space offset.
     FixedOffset(Vec3),
+    /// Translate and rigidly orient the entire cast in world space.
+    ///
+    /// Local `+X` is forward and `+Y` is up: `pitch_rad` tilts `+X` toward `+Y` around local `+Z`,
+    /// then `yaw_rad` rotates around world `+Y`, and finally `origin` translates into world space.
+    FixedPose {
+        /// World-space cast origin.
+        origin: Vec3,
+        /// Horizontal yaw angle in radians around world `+Y`.
+        yaw_rad: f64,
+        /// Vertical elevation pitch angle in radians (`+` pitches upward).
+        pitch_rad: f64,
+    },
     /// Attach every spawned unit to a live [`AnchorId`] in the world's [`AnchorTable`]
     /// (units move continuously with the anchor after birth, e.g. aura/barrier rings).
     AttachedAnchor(AnchorId),
@@ -244,6 +256,7 @@ impl SimulationWorld {
         self.units.anchor.push(spec.anchor);
         self.units.collision_group.push(spec.collision_group);
         self.units.collision_mask.push(spec.collision_mask);
+        self.units.hit_policy.push(kiseki_ir::HitPolicy::Despawn);
         self.cold.push(spec.cold_payload);
 
         Ok(unit_id)
