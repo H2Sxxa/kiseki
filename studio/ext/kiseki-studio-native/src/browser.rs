@@ -20,7 +20,22 @@ thread_local! {
     static STARTUP_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-#[wasm_bindgen(module = "/src/browser.js")]
+#[wasm_bindgen(inline_js = r#"
+export function has_gpu_api() {
+  return !!navigator.gpu;
+}
+
+export function download_text(name, content) {
+  const link = document.createElement("a");
+  link.download = name;
+  link.href = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+  try {
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+}
+"#)]
 extern "C" {
     #[wasm_bindgen(catch)]
     fn download_text(name: &str, content: &str) -> Result<(), JsValue>;

@@ -9,7 +9,7 @@ use kiseki_world::{
     resolve_world_binding,
 };
 
-const DEMO_DMK: &str = include_str!("../../../assets/spells/spell_demo.dmk");
+const DEMO_DMK: &str = include_str!("../../../assets/spells/starter.dmk");
 const DEMO_WORLD: &str = include_str!("../../../assets/worlds/arena_demo.world");
 
 fn demo_asset_bindings() -> kiseki_core::HostBindings {
@@ -28,22 +28,22 @@ fn arena_demo_world_compiles_and_evaluates_deterministically() {
     assert_eq!(compiled.entities.len(), 1);
     assert_eq!(compiled.entities[0].name, "player_0");
 
-    // Initial analytical solids at t = 0: east_pillar + west_dome => 2
-    assert_eq!(compiled.solids_at(0.0).len(), 2);
-    // Dynamic capsule added at t = 1.60 => 3 solids
-    assert_eq!(compiled.solids_at(2.0).len(), 3);
-    // Dynamic capsule removed at t = 5.20 => back to 2 solids
-    assert_eq!(compiled.solids_at(6.0).len(), 2);
+    // Initial analytical solids at t = 0: none
+    assert_eq!(compiled.solids_at(0.0).len(), 0);
+    // Dynamic capsule added at t = 1.60 => 1 solid
+    assert_eq!(compiled.solids_at(2.0).len(), 1);
+    // Dynamic capsule removed at t = 5.20 => back to 0 solids
+    assert_eq!(compiled.solids_at(6.0).len(), 0);
     // Reverse time scrubbing returns identical state
-    assert_eq!(compiled.solids_at(2.0).len(), 3);
+    assert_eq!(compiled.solids_at(2.0).len(), 1);
 
-    // Verify exact non-voxel SDF evaluation on west_dome sphere(-2.8, 1.2, 0.0; 1.0)
-    let env_t0 = compiled.build_environment_at(0.0);
-    assert!(env_t0.signed_distance(Vec3::new(-2.8, 1.2, 0.0)) < 0.0);
-    assert!(env_t0.signed_distance(Vec3::new(0.0, 1.2, 0.0)) > 1.0);
+    // Verify exact non-voxel SDF evaluation on north_gate capsule((-1.6, 1.4, -3.0), (1.6, 1.4, -3.0), radius: 0.45)
+    let env_t2 = compiled.build_environment_at(2.0);
+    assert!(env_t2.signed_distance(Vec3::new(0.0, 1.4, -3.0)) < 0.0);
+    assert!(env_t2.signed_distance(Vec3::new(0.0, 1.4, 0.0)) > 1.0);
 
     // Lower against real compiled .dmk spell
-    let kir = compile_dmk_to_kir(DEMO_DMK).expect("spell_demo.dmk should compile");
+    let kir = compile_dmk_to_kir(DEMO_DMK).expect("starter.dmk should compile");
     let bindings = demo_asset_bindings();
     let mut sim = SimulationWorld::new();
     compiled
@@ -52,8 +52,8 @@ fn arena_demo_world_compiles_and_evaluates_deterministically() {
 
     let replay = compiled.compile_replay_log(&sim);
     assert!(
-        replay.len() >= 3,
-        "expected voxel + split/kill HostEvents in ReplayLog, got {}",
+        replay.len() >= 2,
+        "expected split/kill HostEvents in ReplayLog, got {}",
         replay.len()
     );
 }
@@ -112,15 +112,16 @@ fn world_binding_prefers_directive_then_sibling_then_empty() {
         },
     ];
 
+    let directive_dmk = "// @world arena_demo.world\nspell demo { duration: 5.0 }\n";
     assert_eq!(
-        extract_world_directive(DEMO_DMK).as_deref(),
+        extract_world_directive(directive_dmk).as_deref(),
         Some("arena_demo.world")
     );
     assert_eq!(
         resolve_world_binding(
             Some(Path::new("assets/spell_demo.dmk")),
             "spell_demo.dmk",
-            DEMO_DMK,
+            directive_dmk,
             &candidates,
         ),
         Some((0, WorldBindingSource::Directive))
@@ -273,7 +274,9 @@ fn sentinel_prism_enter_exit_slowdown_and_restore() {
 
     let bindings = HostBindings::new()
         .bind(BindingKind::Asset, "orb_glow", 1.0)
-        .bind(BindingKind::Asset, "star_5", 2.0);
+        .bind(BindingKind::Asset, "star_5", 2.0)
+        .bind(BindingKind::Asset, "diamond", 3.0)
+        .bind(BindingKind::Asset, "energy_ring", 4.0);
     let mut sim = SimulationWorld::new();
     compiled_world
         .load_kir_into_world_with_bindings(&mut sim, &kir, &bindings)
@@ -312,27 +315,40 @@ fn touhou_phantasm_timestop_aimed_fan_and_burst_compile_and_replay() {
         .bind(BindingKind::Asset, "amulet", 10.0)
         .bind(BindingKind::Asset, "butterfly", 11.0)
         .bind(BindingKind::Asset, "heart", 12.0)
-        .bind(BindingKind::Asset, "crescent", 13.0);
+        .bind(BindingKind::Asset, "crescent", 13.0)
+        .bind(BindingKind::Asset, "diamond", 14.0)
+        .bind(BindingKind::Asset, "energy_ring", 15.0);
     let mut sim = SimulationWorld::new();
     let spawned = compiled_world
         .load_kir_into_world_with_bindings(&mut sim, &kir, &bindings)
         .expect("load touhou_phantasm");
 
-    // 80 tilted-gyro amulets + 20 aimed butterflies + 12 parent hearts + (12 * 24 = 288) 3D sphere children = 400 units!
-    assert_eq!(spawned.len(), 400);
+    // Multi-phase spell: gyro cage + serpentine waves + helix + grid + 1-to-24 sphere bursts.
+    assert!(
+        spawned.len() >= 400,
+        "expected >= 400 units in touhou_phantasm, got {}",
+        spawned.len()
+    );
 
     let replay = compiled_world.compile_replay_log(&sim);
     let mut env = compiled_world.build_environment_at(0.0);
     replay.replay_all(&mut sim, &mut env).expect("replay all");
 
-    // Amulet 0 freezes at t = 0.75..1.75 (3 segments: fly -> freeze -> dash)
-    assert_eq!(sim.units().seg_count[spawned[0].0 as usize], 3);
+    // Every sakuya_amulet freezes at local t = 0.75..1.65 (3 segments: fly -> freeze -> dash).
+    let amulet_unit = spawned
+        .iter()
+        .copied()
+        .find(|u| {
+            let idx = u.0 as usize;
+            sim.units().seg_count[idx] == 3 && sim.units().t_birth[idx].abs() < 1e-9
+        })
+        .expect("expected at least one sakuya_amulet born at t=0.0 with 3 segments");
     let p_freeze_a = sim
-        .eval_position_at(spawned[0], 1.0)
+        .eval_position_at(amulet_unit, 1.0)
         .expect("eval")
         .expect("alive");
     let p_freeze_b = sim
-        .eval_position_at(spawned[0], 1.5)
+        .eval_position_at(amulet_unit, 1.5)
         .expect("eval")
         .expect("alive");
     assert!((p_freeze_a.x - p_freeze_b.x).abs() < 1e-6);

@@ -27,6 +27,7 @@ fn sample_kir_bytes() -> Vec<u8> {
             triggers: Vec::new(),
             color_cycle: None,
             envelope: None,
+            hit_policy: kiseki_ir::HitPolicy::default(),
         }],
         vec![
             SpawnInstance {
@@ -197,6 +198,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                 }],
                 color_cycle: None,
             envelope: None,
+                hit_policy: kiseki_ir::HitPolicy::default(),
             },
             CurveTemplate {
                 trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(0.0, 0.0, 4.0))
@@ -217,6 +219,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                 }],
                 color_cycle: None,
             envelope: None,
+                hit_policy: kiseki_ir::HitPolicy::default(),
             },
         ],
         vec![
