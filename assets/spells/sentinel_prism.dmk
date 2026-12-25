@@ -1,9 +1,5 @@
-// Kiseki Flagship Spell Card 3: Sentinel Prism (哨兵棱镜)
-// Showcases:
-// - Host-agnostic `import tag` contract (`living & !caster`)
-// - Proximity sensor (`on enter` slowdown + warning strobe, `on exit` automatic `reset`)
-// - Terrain wall bounce reflection (`on wall_hit: reflect`)
-// - Delayed target re-aiming (`on time: homing`)
+// Interactive trigger spell: `import tag` contract, proximity enter/exit slowdown and reset,
+// wall reflection (`on wall_hit: reflect`), and delayed `homing`.
 // @world sentinel_prism
 
 import asset { orb_glow, star_5, diamond, energy_ring }
@@ -12,7 +8,7 @@ import tag { living, caster }
 let PRISM_SPEED = 7.5
 let SEEKER_SPEED = 9.5
 
-// Pure-visual hexagonal prism core halo (`hit: none`)
+// Visual ring (`hit: none`)
 shot prism_halo {
     trajectory: linear(2.2)
     sdf: sphere(0.22)

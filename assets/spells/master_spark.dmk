@@ -1,9 +1,5 @@
-// Kiseki Flagship Spell Card 1: Love Sign "Master Spark" (恋符「极限火花」)
-// Showcases:
-// - Unified `envelope` lifecycle (non-colliding telegraph -> smooth expand -> hold -> collapse)
-// - True continuous 3D capsule volumetric rainbow cannon (`hit: pierce`)
-// - Pure-visual 3D geometric charge sigils (`star`, `polygon`, `hit: none`)
-// - `wave(...)` serpentine star ribbons, `hsv(...)` palette, and compile-time math builtins
+// Directional beam spell: capsule beam with lifecycle envelope, piercing lasers,
+// visual charge patterns (`hit: none`), and wave/fan projectile barrages.
 // @world master_spark
 
 import asset { orb_glow, star_5, diamond, energy_ring, sparkle_4, beam_rainbow, beam_laser }
@@ -12,9 +8,7 @@ let BEAM_LEN = 44.0
 let STAR_SPEED = lerp(9.0, 12.6, 0.5)
 let RIBBON_SPEED = 10.5
 
-// =============================================================================
-// Act I: Mini-Hakkero Geometric Charge Sigil (`hit: none`, zero collision cost)
-// =============================================================================
+// Visual charge patterns (`hit: none` skips collision and graze queries)
 
 shot charge_star_sigil {
     trajectory: linear(1.8)
@@ -46,9 +40,7 @@ shot charge_mote {
     hit: none
 }
 
-// =============================================================================
-// Act II: Unified Volumetric Master Spark Cannon (`envelope` + `hit: pierce`)
-// =============================================================================
+// Main capsule beam (`envelope` + `hit: pierce`) and flanking lasers
 
 shot spark_main_beam {
     trajectory: static()
@@ -87,9 +79,7 @@ shot loose_laser_magenta : loose_laser_cyan {
     color: hsv(320.0, 0.82, 1.0)
 }
 
-// =============================================================================
-// Act III: Marisa's Spinning 5-Point Star Storm (`hit: despawn`)
-// =============================================================================
+// Companion star and shard projectiles (`hit: despawn` by default)
 
 shot star_gold {
     trajectory: linear((STAR_SPEED, 0.25, 0.0))
@@ -161,9 +151,7 @@ shot finale_star {
     asset: star_5
 }
 
-// =============================================================================
 // Emitters
-// =============================================================================
 
 emitter charge_seal {
     repeat 25 star(points: 5, outer: 2.1, inner: 0.85, tilt: 90.0): charge_star_sigil
@@ -192,9 +180,7 @@ emitter finale_nova {
     repeat 28 ring(radius: 0.6, phase: 0.0): alt(finale_star, star_cyan, star_magenta)
 }
 
-// =============================================================================
-// Spell Timeline: Love Sign "Master Spark"
-// =============================================================================
+// Spell timeline
 
 spell master_spark {
     duration: 10.5

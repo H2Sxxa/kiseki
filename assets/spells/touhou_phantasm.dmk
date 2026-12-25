@@ -1,8 +1,5 @@
-// Kiseki Flagship Spell Card 2: Touhou Phantasm Symphony (幻想交响曲)
-// Showcases:
-// - Act I: Counter-tilted 3D gyro rings + Sakuya time-stop & color-shift amulets (`on time`)
-// - Act II: Serpentine `wave(...)` curtain (`line`), 3D helical crystal tower (`helix`), & `grid` wall
-// - Act III: 1-to-N 3D spherical fireworks (`burst` + `sphere` + `heart` / `rice` / `crescent`)
+// Multi-phase 3D pattern spell: tilted gyro rings with timed speed/color changes,
+// line/wave curtains, helical and grid arrays, and 1-to-N spherical bursts.
 // @world touhou_phantasm
 
 import asset { amulet, heart, rice, crescent, diamond, butterfly, energy_ring }
@@ -11,9 +8,7 @@ let BASE_HUE = 200.0
 let GYRO_SPEED = 5.8
 let WAVE_SPEED = lerp(7.5, 11.5, 0.5)
 
-// =============================================================================
-// Act I: 3D Gyro Time-Stop Cage (`amulet` + `on time` + `polygon` sigil)
-// =============================================================================
+// Phase 1: tilted rings with timed pause and re-acceleration
 
 shot gyro_sigil {
     trajectory: linear(2.4)
@@ -44,9 +39,7 @@ shot sakuya_amulet {
     }
 }
 
-// =============================================================================
-// Act II: Serpentine Wave Curtain, Helical Crystal Tower & Butterfly Grid Wall
-// =============================================================================
+// Phase 2: wave curtain, 3D helix, and rectangular grid
 
 shot wave_rice_a {
     trajectory: wave(speed: WAVE_SPEED, amp: 1.15, freq: 1.45, duration: 3.0, axis: z)
@@ -80,9 +73,7 @@ shot wall_butterfly {
     asset: butterfly
 }
 
-// =============================================================================
-// Act III: 1-to-N 3D Spherical Fireworks (`burst`)
-// =============================================================================
+// Phase 3: 1-to-N spherical burst emitters
 
 shot bloom_rice {
     trajectory: linear(6.4)
@@ -115,9 +106,7 @@ shot burst_heart {
     on time(0.95): burst(sphere_bloom)
 }
 
-// =============================================================================
-// Emitters & Spell Timeline
-// =============================================================================
+// Emitters and spell timeline
 
 emitter gyro_cage {
     repeat 18 polygon(sides: 6, radius: 1.9, tilt: 20.0): gyro_sigil

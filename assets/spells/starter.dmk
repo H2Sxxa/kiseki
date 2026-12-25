@@ -1,6 +1,4 @@
-// Kiseki Starter Spell Card — Hello Ring (入门示例)
-// A minimal, readable `.dmk` template: 1 constant, 2 shots, 1 emitter, 1 spell.
-// Try changing `RING_COUNT`, `SPEED`, or `hsv(...)` and save to see live updates!
+// Minimal starter spell: constants, shot inheritance, alternating ring emitter, and a single phase.
 
 import asset { orb_glow, star_5 }
 
