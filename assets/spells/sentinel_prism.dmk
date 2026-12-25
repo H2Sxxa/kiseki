@@ -3,7 +3,12 @@
 // @world sentinel_prism
 
 import asset { orb_glow, star_5, diamond, energy_ring }
-import tag { living, caster }
+import tag {
+    /// Any living entity that can trigger proximity slowdown and homing.
+    living,
+    /// The entity that cast this spell, excluded from proximity slowdown.
+    caster,
+}
 
 let PRISM_SPEED = 7.5
 let SEEKER_SPEED = 9.5
