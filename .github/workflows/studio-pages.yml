@@ -52,18 +52,20 @@ jobs:
           cache-directories: studio/target
           cache-on-failure: true
 
+      - name: Check Studio
+        working-directory: studio
+        run: nsh check
+
       - name: Install matching wasm-bindgen CLI
         working-directory: studio
         run: |
-          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' ext/kiseki-studio-native/Cargo.lock)
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' .nsh/rust-describe/Cargo.lock)
           test -n "$version"
           cargo install wasm-bindgen-cli --version "=$version" --locked
 
-      - name: Check and package Studio
+      - name: Package Studio for Web
         working-directory: studio
-        run: |
-          nsh check
-          nsh package --target web --out .nsh/out/web
+        run: nsh package --target web --out .nsh/out/web
 
       - uses: actions/upload-pages-artifact@v4
         with:
