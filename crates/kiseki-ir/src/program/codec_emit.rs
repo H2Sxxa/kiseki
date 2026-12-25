@@ -280,6 +280,98 @@ fn encode_spawn_pattern(payload: &mut Vec<u8>, pattern: &SpawnPattern) -> Result
             write_f64(payload, dt);
             write_f64(payload, phase_deg);
         }
+        SpawnPattern::Line {
+            start,
+            end,
+            yaw_deg,
+            pitch_deg,
+        } => {
+            if !start.is_finite() || !end.is_finite() || !yaw_deg.is_finite() || !pitch_deg.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "Line SpawnPattern contains non-finite field",
+                });
+            }
+            payload.push(5);
+            write_vec3(payload, start);
+            write_vec3(payload, end);
+            write_f64(payload, yaw_deg);
+            write_f64(payload, pitch_deg);
+        }
+        SpawnPattern::Polygon {
+            sides,
+            radius,
+            inner_radius,
+            phase_deg,
+            tilt_deg,
+        } => {
+            if sides < 3
+                || !radius.is_finite()
+                || !inner_radius.is_finite()
+                || !phase_deg.is_finite()
+                || !tilt_deg.is_finite()
+            {
+                return Err(IrError::InvalidBytecode {
+                    reason: "Polygon SpawnPattern contains invalid field",
+                });
+            }
+            payload.push(6);
+            payload.extend_from_slice(&sides.to_le_bytes());
+            write_f64(payload, radius);
+            write_f64(payload, inner_radius);
+            write_f64(payload, phase_deg);
+            write_f64(payload, tilt_deg);
+        }
+        SpawnPattern::Helix {
+            radius,
+            height,
+            turns,
+            dt,
+            phase_deg,
+        } => {
+            if !radius.is_finite()
+                || !height.is_finite()
+                || !turns.is_finite()
+                || !dt.is_finite()
+                || !phase_deg.is_finite()
+            {
+                return Err(IrError::InvalidBytecode {
+                    reason: "Helix SpawnPattern contains non-finite field",
+                });
+            }
+            payload.push(7);
+            write_f64(payload, radius);
+            write_f64(payload, height);
+            write_f64(payload, turns);
+            write_f64(payload, dt);
+            write_f64(payload, phase_deg);
+        }
+        SpawnPattern::Grid {
+            cols,
+            rows,
+            spacing_x,
+            spacing_y,
+            yaw_deg,
+            pitch_deg,
+        } => {
+            if cols == 0
+                || rows == 0
+                || !spacing_x.is_finite()
+                || !spacing_y.is_finite()
+                || !yaw_deg.is_finite()
+                || !pitch_deg.is_finite()
+            {
+                return Err(IrError::InvalidBytecode {
+                    reason: "Grid SpawnPattern contains invalid field",
+                });
+            }
+            payload.push(8);
+            payload.extend_from_slice(&cols.to_le_bytes());
+            payload.extend_from_slice(&rows.to_le_bytes());
+            write_f64(payload, spacing_x);
+            write_f64(payload, spacing_y);
+            write_f64(payload, yaw_deg);
+            write_f64(payload, pitch_deg);
+        }
     }
     Ok(())
 }
@@ -369,6 +461,98 @@ fn decode_spawn_pattern(cursor: &mut ByteCursor<'_>) -> Result<SpawnPattern, IrE
                 radius_end,
                 dt,
                 phase_deg,
+            })
+        }
+        5 => {
+            let start = cursor.read_vec3()?;
+            let end = cursor.read_vec3()?;
+            let yaw_deg = cursor.read_f64()?;
+            let pitch_deg = cursor.read_f64()?;
+            if !start.is_finite() || !end.is_finite() || !yaw_deg.is_finite() || !pitch_deg.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded Line SpawnPattern contains non-finite field",
+                });
+            }
+            Ok(SpawnPattern::Line {
+                start,
+                end,
+                yaw_deg,
+                pitch_deg,
+            })
+        }
+        6 => {
+            let sides = cursor.read_u32()?;
+            let radius = cursor.read_f64()?;
+            let inner_radius = cursor.read_f64()?;
+            let phase_deg = cursor.read_f64()?;
+            let tilt_deg = cursor.read_f64()?;
+            if sides < 3
+                || !radius.is_finite()
+                || !inner_radius.is_finite()
+                || !phase_deg.is_finite()
+                || !tilt_deg.is_finite()
+            {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded Polygon SpawnPattern contains invalid field",
+                });
+            }
+            Ok(SpawnPattern::Polygon {
+                sides,
+                radius,
+                inner_radius,
+                phase_deg,
+                tilt_deg,
+            })
+        }
+        7 => {
+            let radius = cursor.read_f64()?;
+            let height = cursor.read_f64()?;
+            let turns = cursor.read_f64()?;
+            let dt = cursor.read_f64()?;
+            let phase_deg = cursor.read_f64()?;
+            if !radius.is_finite()
+                || !height.is_finite()
+                || !turns.is_finite()
+                || !dt.is_finite()
+                || !phase_deg.is_finite()
+            {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded Helix SpawnPattern contains non-finite field",
+                });
+            }
+            Ok(SpawnPattern::Helix {
+                radius,
+                height,
+                turns,
+                dt,
+                phase_deg,
+            })
+        }
+        8 => {
+            let cols = cursor.read_u32()?;
+            let rows = cursor.read_u32()?;
+            let spacing_x = cursor.read_f64()?;
+            let spacing_y = cursor.read_f64()?;
+            let yaw_deg = cursor.read_f64()?;
+            let pitch_deg = cursor.read_f64()?;
+            if cols == 0
+                || rows == 0
+                || !spacing_x.is_finite()
+                || !spacing_y.is_finite()
+                || !yaw_deg.is_finite()
+                || !pitch_deg.is_finite()
+            {
+                return Err(IrError::InvalidBytecode {
+                    reason: "decoded Grid SpawnPattern contains invalid field",
+                });
+            }
+            Ok(SpawnPattern::Grid {
+                cols,
+                rows,
+                spacing_x,
+                spacing_y,
+                yaw_deg,
+                pitch_deg,
             })
         }
         _ => Err(IrError::InvalidBytecode {

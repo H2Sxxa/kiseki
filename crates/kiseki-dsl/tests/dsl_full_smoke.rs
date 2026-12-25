@@ -370,3 +370,56 @@ fn explicit_import_syntax_roundtrip_and_undeclared_rejection() {
     let err = compile_dmk_to_program(undeclared_src).expect_err("must reject undeclared asset");
     assert!(matches!(err, DslError::UnknownAsset { ref name, .. } if name == "undeclared_star"));
 }
+
+#[test]
+fn math_builtins_hsv_new_patterns_wave_and_hit_policy_roundtrip() {
+    let src = r#"
+        let base_speed = lerp(6.0, 14.0, 0.5)
+        let diag = sqrt(pow(3.0, 2.0) + pow(4.0, 2.0))
+        let angle_rad = rad(30.0)
+        let vx = base_speed * cos(angle_rad)
+        let vy = clamp(base_speed * sin_deg(30.0) - diag, -2.0, 2.0)
+        let hue = mod(420.0, 360.0)
+
+        shot wave_pierce {
+            trajectory: wave(speed: vx, amp: 1.2, freq: 1.5, duration: 2.0, steps: 8)
+            sdf: sphere(0.25)
+            lifetime: 2.0
+            color: hsv(hue, 0.9, 1.0)
+            hit: pierce
+        }
+
+        shot visual_orb {
+            trajectory: linear((vx, vy, 0.0))
+            sdf: sphere(0.2)
+            lifetime: 1.5
+            color: hsva(hue + 120.0, 0.8, 1.0, 0.75)
+            hit: none
+        }
+
+        emitter showcase {
+            repeat 6 line(start: (0.0, 0.0, -3.0), end: (0.0, 0.0, 3.0), yaw: 15.0): wave_pierce
+            repeat 15 polygon(sides: 5, radius: 2.0): visual_orb
+            repeat 20 star(points: 5, outer: 2.5, inner: 1.0): visual_orb
+            repeat 12 helix(radius: 1.5, height: 4.0, turns: 2.0, dt: 0.05): visual_orb
+            repeat 9 grid(cols: 3, rows: 3, spacing: 0.75): visual_orb
+        }
+
+        spell dsl_showcase {
+            duration: 4.0
+            phase main {
+                emit showcase(at: 0.0)
+            }
+        }
+    "#;
+    let program = compile_dmk_to_program(src).expect("compile extended DSL features");
+    assert!(program.templates.iter().any(|t| t.hit_policy == kiseki_ir::HitPolicy::Pierce));
+    assert!(program.templates.iter().any(|t| t.hit_policy == kiseki_ir::HitPolicy::None));
+    assert_eq!(program.emit_ops.len(), 5);
+
+    let bytes = program.encode().expect("encode extended .kir");
+    let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode extended .kir");
+    assert_eq!(decoded, program);
+    assert!(decoded.total_instance_count().expect("count") >= 62);
+    assert!(decoded.estimated_spatial_bounds().expect("bounds").is_some());
+}

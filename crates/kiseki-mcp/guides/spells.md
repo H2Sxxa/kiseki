@@ -4,7 +4,7 @@ Kiseki is a deterministic, continuous-time 3D danmaku kernel. Every projectile t
 
 > **Strict v1 Syntax Rules**:
 > - **No semicolons (`;`)** anywhere in `.dmk`. Arguments are comma-separated; vectors are `(x, y, z)`; lists are `[...]`.
-> - **Explicit color constructors only**: `rgb(0..255, 0..255, 0..255)`, `rgba(0..255, 0..255, 0..255, 0.0..1.0)`, or `hex("#RRGGBB[AA]")`.
+> - **Explicit color constructors only**: `rgb(0..255, 0..255, 0..255)`, `rgba(0..255, 0..255, 0..255, 0.0..1.0)`, `hsv(h_deg, 0.0..1.0, 0.0..1.0)`, `hsva(h_deg, 0.0..1.0, 0.0..1.0, 0.0..1.0)`, or `hex("#RRGGBB[AA]")`.
 > - **No raw `atlas:` IDs**: Always use `import asset { ... }` + `asset: <symbol>`.
 > - **Trigger blocks are newline-separated** (one statement per line inside `{ ... }`).
 > - Multi-line expressions inside `(...)` or `[...]` are supported automatically.
@@ -23,9 +23,13 @@ import asset { orb_glow, star_5, amulet }
 import anchor { boss_origin }
 import tag { living, caster, player }
 
-// Compile-time scalar constants & arithmetic (+, -, *, /, unary -, parentheses)
-let BASE_SPEED = 7.5
-let HALF_SPEED = BASE_SPEED / 2.0
+// Compile-time scalar constants, arithmetic (+, -, *, /, %, unary -, parentheses),
+// built-in constants (pi, tau, e), and built-in math functions:
+//   sin, cos, tan, sin_deg, cos_deg, tan_deg, asin, acos, atan, atan2,
+//   rad, deg, sqrt, abs, floor, ceil, round, fract, sign, exp, ln,
+//   pow, min, max, mod, clamp, lerp, smoothstep
+let BASE_SPEED = lerp(6.0, 10.0, 0.5)
+let VX = BASE_SPEED * cos_deg(30.0)
 let RING_COUNT = 24
 ```
 
@@ -47,6 +51,7 @@ shot base_orb {
     // envelope: (telegraph: 0.8, expand: 0.15, collapse: 0.22) // non-colliding telegraph + smooth expand/collapse
     emissive: 2.0
     asset: orb_glow
+    hit: despawn                // despawn (default) | pierce (beams) | none (pure visual, zero collision cost)
     attach: spawn               // spawn | follow | world (optional)
     // anchor: boss_origin      // follow named anchor from `import anchor`
     // spawn_origin: boss_origin // sample named anchor once at birth
@@ -68,6 +73,7 @@ shot variant_star : base_orb {
 - `accel(vel: (vx, vy, vz), acc: (ax, ay, az))` — optional `origin: (ox, oy, oz)` (defaults to `(0, 0, 0)`).
 - `arc(radius: r, omega: deg)` — optional `center: (cx, cy, cz)`, `angle: deg`, `vy: f64` (all default to `0.0`).
 - `spline([(x0, y0, z0), (x1, y1, z1), ...], duration: d)` — C1 cubic Hermite spline (max 64 segments).
+- `wave(speed: s, amp: a, freq: f, duration: d)` — sinusoidal serpentine trajectory sugar (optional `phase: deg`, `axis: z|y`, `steps: 4..=32`), automatically baked into a smooth C1 Hermite spline at compile time with zero runtime overhead.
 
 ### Supported `sdf` Primitives & Combinators (Compile-Time Lipschitz Validated)
 - `sphere(radius)` or `sphere(radius: r)` — `L = 1.0`.
@@ -122,7 +128,7 @@ Available statements inside `on enter(...)` / `on exit(...)` / `on time(t)` bloc
 - `speed_scale: <f64>` (`0.0` freezes in place; subsequent `> 0` resumes along original heading)
 - `angular_scale: <f64>` / `angular_velocity: <deg/s>` (for `arc` trajectories)
 - `accel: (ax, ay, az)` (apply constant acceleration from split timestamp)
-- `color: rgb(...) | rgba(...) | hex(...)`
+- `color: rgb(...) | rgba(...) | hsv(...) | hsva(...) | hex(...)`
 - `color_cycle: [c1, c2, ...], freq: <hz>, mode: smooth|step` (2..4 stops)
 - `emissive: <f32>`
 - `reset` / `reset(all)` (restores base speed + style), `reset(style)` (visual only), `reset(speed)` (speed only)
@@ -153,12 +159,17 @@ emitter double_helix {
 }
 ```
 
-All 5 patterns accept optional `at: <f64>` (local birth delay), `group: <u32>`, `mask: <u32>`:
+All 10 patterns accept optional `at: <f64>` (local birth delay), `group: <u32>`, `mask: <u32>`:
 - `point(x: dx, y: dy, z: dz, yaw: deg, pitch: deg)` — single or stacked point emission.
 - `ring(radius: r, phase: deg, tilt: deg)` — horizontal or 3D tilted ring (`tilt` around X).
 - `fan(spread: deg, radius: r, phase: deg, pitch: deg)` — angular arc (`phase: -spread / 2` centers on `+X`; pairs with `aim:` for odd/even aimed fans).
 - `sphere(radius: r, phase: deg)` — uniform 3D Fibonacci spherical shell.
 - `spiral(turns: n, radius_start: r0, radius_end: r1, dt: s, phase: deg)` — time-staggered spiral stream.
+- `line(start: (x0, y0, z0), end: (x1, y1, z1), yaw: deg, pitch: deg)` — evenly spaced linear curtain / volley wall.
+- `polygon(sides: n, radius: r, inner: r_in, phase: deg, tilt: deg)` — perimeter of a regular `n`-gon (when `inner` is omitted) or `n`-pointed star (when `inner != radius`), optionally tilted in 3D.
+- `star(points: n, outer: r_out, inner: r_in, phase: deg, tilt: deg)` — concise sugar for an `n`-pointed star `polygon` (`inner` defaults to `0.4 * outer`).
+- `helix(radius: r, height: h, turns: n, dt: s, phase: deg)` — 3D helical column centered vertically around `y = 0` with optional stagger `dt`.
+- `grid(cols: c, rows: r, spacing: s, spacing_x: sx, spacing_y: sy, yaw: deg, pitch: deg)` — centered 2D rectangular bullet wall in the local YZ plane (facing `+X`).
 
 ---
 

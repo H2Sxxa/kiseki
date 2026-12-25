@@ -28,6 +28,9 @@ pub(crate) fn parse_trajectory_expr(
     if let Some(inner) = text.strip_prefix("spline(").and_then(|s| s.strip_suffix(')')) {
         return parse_spline_expr(inner.trim(), line, consts);
     }
+    if let Some(inner) = text.strip_prefix("wave(").and_then(|s| s.strip_suffix(')')) {
+        return parse_wave_expr(inner.trim(), line, consts);
+    }
     Err(DslError::Parse {
         line,
         message: format!("unknown trajectory expression '{text}'"),
@@ -273,6 +276,90 @@ fn parse_spline_expr(
         args[1]
     };
     let duration = parse_f64(dur_str, line, consts)?;
+    Ok(TrajectoryExpr::Spline {
+        waypoints,
+        duration,
+    })
+}
+
+fn parse_wave_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<TrajectoryExpr, DslError> {
+    let mut speed = 10.0_f64;
+    let mut amp = 1.0_f64;
+    let mut freq = 1.5_f64;
+    let mut duration = 3.0_f64;
+    let mut phase_deg = 0.0_f64;
+    let mut axis_y = false;
+    let mut steps = 16usize;
+
+    for raw in split_top_level(inner, ',') {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (k, v) = trimmed.split_once(':').ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("expected 'key: value' inside wave(...), found '{trimmed}'"),
+        })?;
+        match k.trim() {
+            "speed" => speed = parse_f64(v.trim(), line, consts)?,
+            "amp" => amp = parse_f64(v.trim(), line, consts)?,
+            "freq" => freq = parse_f64(v.trim(), line, consts)?,
+            "duration" => duration = parse_f64(v.trim(), line, consts)?,
+            "phase" => phase_deg = parse_f64(v.trim(), line, consts)?,
+            "axis" => match v.trim() {
+                "y" | "Y" => axis_y = true,
+                "z" | "Z" => axis_y = false,
+                other => {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!("wave(...) axis must be 'y' or 'z', found '{other}'"),
+                    });
+                }
+            },
+            "steps" => {
+                let s = parse_f64(v.trim(), line, consts)? as usize;
+                if !(4..=32).contains(&s) {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!("wave(...) steps must be in 4..=32, found {s}"),
+                    });
+                }
+                steps = s;
+            }
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown wave(...) argument '{other}'"),
+                });
+            }
+        }
+    }
+
+    if duration <= 0.0 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("wave(...) duration must be > 0, found {duration}"),
+        });
+    }
+
+    let phase = phase_deg.to_radians();
+    let mut waypoints = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let t = duration * (i as f64) / (steps as f64);
+        let x = speed * t;
+        let osc = amp * (core::f64::consts::TAU * freq * t + phase).sin();
+        let pt = if axis_y {
+            Vec3::new(x, osc, 0.0)
+        } else {
+            Vec3::new(x, 0.0, osc)
+        };
+        waypoints.push(pt);
+    }
+
     Ok(TrajectoryExpr::Spline {
         waypoints,
         duration,

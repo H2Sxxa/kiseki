@@ -60,6 +60,59 @@ pub enum SpawnPattern {
         /// Initial phase angle in degrees.
         phase_deg: f64,
     },
+    /// Evenly spaced linear segment from `start` to `end` (bullet curtains / volley walls).
+    Line {
+        /// First instance offset.
+        start: Vec3,
+        /// Last instance offset.
+        end: Vec3,
+        /// Initial yaw orientation in degrees.
+        yaw_deg: f64,
+        /// Optional elevation pitch angle in degrees (`0.0` = horizontal XZ plane).
+        pitch_deg: f64,
+    },
+    /// Perimeter of a regular `sides`-gon (when `inner_radius == radius`) or `sides`-pointed star
+    /// (when `inner_radius != radius`), optionally tilted in 3D via `tilt_deg`.
+    Polygon {
+        /// Number of outer vertices / star points (`>= 3`).
+        sides: u32,
+        /// Outer vertex radius.
+        radius: f64,
+        /// Inner vertex radius (`== radius` for a convex polygon, `< radius` for a star).
+        inner_radius: f64,
+        /// Initial phase angle in degrees.
+        phase_deg: f64,
+        /// 3D plane tilt angle in degrees around the local X axis (`0.0` = flat XZ).
+        tilt_deg: f64,
+    },
+    /// 3D helical column centered vertically around `y = 0`.
+    Helix {
+        /// Horizontal cylinder radius.
+        radius: f64,
+        /// Total vertical span (`-height/2` to `+height/2`).
+        height: f64,
+        /// Number of full revolutions across all instances.
+        turns: f64,
+        /// Optional time step between consecutive spawns in seconds.
+        dt: f64,
+        /// Initial azimuthal phase angle in degrees.
+        phase_deg: f64,
+    },
+    /// Centered 2D rectangular grid in the local YZ plane (facing `+X`).
+    Grid {
+        /// Number of horizontal columns (`>= 1`).
+        cols: u32,
+        /// Number of vertical rows (`>= 1`).
+        rows: u32,
+        /// Horizontal spacing between columns.
+        spacing_x: f64,
+        /// Vertical spacing between rows.
+        spacing_y: f64,
+        /// Initial yaw orientation in degrees.
+        yaw_deg: f64,
+        /// Optional elevation pitch angle in degrees.
+        pitch_deg: f64,
+    },
 }
 
 /// Deterministic spatial and temporal sample for one index within a [`SpawnPattern`].
@@ -179,6 +232,122 @@ pub fn sample_pattern(
                 yaw_rad: angle,
                 pitch_rad: 0.0,
                 dt_extra: i_f * dt,
+            }
+        }
+        SpawnPattern::Line {
+            start,
+            end,
+            yaw_deg,
+            pitch_deg,
+        } => {
+            let frac = if count <= 1 {
+                0.5
+            } else {
+                i_f / f64::from(count - 1)
+            };
+            let offset = Vec3::new(
+                start.x + (end.x - start.x) * frac,
+                start.y + (end.y - start.y) * frac,
+                start.z + (end.z - start.z) * frac,
+            );
+            PatternSample {
+                offset,
+                yaw_rad: (yaw_deg + phase_offset_deg).to_radians(),
+                pitch_rad: pitch_deg.to_radians(),
+                dt_extra: 0.0,
+            }
+        }
+        SpawnPattern::Polygon {
+            sides,
+            radius,
+            inner_radius,
+            phase_deg,
+            tilt_deg,
+        } => {
+            let s = sides.max(3);
+            let is_star = (inner_radius - radius).abs() > 1e-9;
+            let num_verts = if is_star { s * 2 } else { s };
+            let base = (phase_deg + phase_offset_deg).to_radians();
+            let u = (i_f / count_f64) * f64::from(num_verts);
+            let edge = (u.floor() as u32) % num_verts;
+            let next_edge = (edge + 1) % num_verts;
+            let t = u.fract();
+
+            let vert_xy = |k: u32| -> (f64, f64) {
+                let a = base + core::f64::consts::TAU * (f64::from(k) / f64::from(num_verts));
+                let r = if is_star && (k % 2 == 1) {
+                    inner_radius
+                } else {
+                    radius
+                };
+                let (sa, ca) = a.sin_cos();
+                (r * ca, r * sa)
+            };
+            let (x0, s0) = vert_xy(edge);
+            let (x1, s1) = vert_xy(next_edge);
+            let px = x0 + (x1 - x0) * t;
+            let ps = s0 + (s1 - s0) * t;
+
+            let tilt = tilt_deg.to_radians();
+            let (sin_t, cos_t) = tilt.sin_cos();
+            let ox = px;
+            let oy = ps * sin_t;
+            let oz = -ps * cos_t;
+            let len = (ox * ox + oy * oy + oz * oz).sqrt();
+            let (yaw_rad, pitch_rad) = if len > 1e-9 {
+                ((-oz).atan2(ox), (oy / len).clamp(-1.0, 1.0).asin())
+            } else {
+                (base, 0.0)
+            };
+            PatternSample {
+                offset: Vec3::new(ox, oy, oz),
+                yaw_rad,
+                pitch_rad,
+                dt_extra: 0.0,
+            }
+        }
+        SpawnPattern::Helix {
+            radius,
+            height,
+            turns,
+            dt,
+            phase_deg,
+        } => {
+            let frac = if count <= 1 {
+                0.0
+            } else {
+                i_f / f64::from(count - 1)
+            };
+            let angle = (phase_deg + phase_offset_deg).to_radians()
+                + core::f64::consts::TAU * turns * frac;
+            let (sin_a, cos_a) = angle.sin_cos();
+            let y = height * (frac - 0.5);
+            PatternSample {
+                offset: Vec3::new(radius * cos_a, y, -radius * sin_a),
+                yaw_rad: angle,
+                pitch_rad: 0.0,
+                dt_extra: i_f * dt,
+            }
+        }
+        SpawnPattern::Grid {
+            cols,
+            rows,
+            spacing_x,
+            spacing_y,
+            yaw_deg,
+            pitch_deg,
+        } => {
+            let c = cols.max(1);
+            let r = rows.max(1);
+            let col = index % c;
+            let row = (index / c) % r;
+            let local_z = (f64::from(col) - 0.5 * f64::from(c - 1)) * spacing_x;
+            let local_y = (f64::from(row) - 0.5 * f64::from(r - 1)) * spacing_y;
+            PatternSample {
+                offset: Vec3::new(0.0, local_y, local_z),
+                yaw_rad: (yaw_deg + phase_offset_deg).to_radians(),
+                pitch_rad: pitch_deg.to_radians(),
+                dt_extra: 0.0,
             }
         }
     }
@@ -503,7 +672,9 @@ fn estimate_op_max_end(
     let last_wave_t =
         parent_time_offset + op.t_start + f64::from(op.wave_count.saturating_sub(1)) * op.wave_dt;
     let max_dt_extra = match op.pattern {
-        SpawnPattern::Spiral { dt, .. } if dt > 0.0 => f64::from(op.count.saturating_sub(1)) * dt,
+        SpawnPattern::Spiral { dt, .. } | SpawnPattern::Helix { dt, .. } if dt > 0.0 => {
+            f64::from(op.count.saturating_sub(1)) * dt
+        }
         _ => 0.0,
     };
     let latest_birth = last_wave_t + max_dt_extra;
@@ -580,6 +751,31 @@ fn pattern_max_radius(pattern: &SpawnPattern) -> f64 {
             radius_end,
             ..
         } => radius_start.abs().max(radius_end.abs()),
+        SpawnPattern::Line { start, end, .. } => {
+            let s = (start.x * start.x + start.y * start.y + start.z * start.z).sqrt();
+            let e = (end.x * end.x + end.y * end.y + end.z * end.z).sqrt();
+            s.max(e)
+        }
+        SpawnPattern::Polygon {
+            radius,
+            inner_radius,
+            ..
+        } => radius.abs().max(inner_radius.abs()),
+        SpawnPattern::Helix { radius, height, .. } => {
+            let half_h = 0.5 * height.abs();
+            (radius * radius + half_h * half_h).sqrt()
+        }
+        SpawnPattern::Grid {
+            cols,
+            rows,
+            spacing_x,
+            spacing_y,
+            ..
+        } => {
+            let hw = 0.5 * f64::from(cols.saturating_sub(1)) * spacing_x.abs();
+            let hh = 0.5 * f64::from(rows.saturating_sub(1)) * spacing_y.abs();
+            (hw * hw + hh * hh).sqrt()
+        }
     }
 }
 

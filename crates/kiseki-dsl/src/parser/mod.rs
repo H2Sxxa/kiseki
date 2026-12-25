@@ -456,6 +456,39 @@ pub(crate) fn parse_color(
             a,
         ]);
     }
+    if let Some(inner) = strip_call(trimmed, "hsv") {
+        let comps = split_top_level(inner, ',');
+        if comps.len() != 3 {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "hsv(...) requires 3 arguments (h_deg, s, v), found '{trimmed}'"
+                ),
+            });
+        }
+        let h = parse_f64(comps[0].trim(), line, consts)?;
+        let s = parse_unit_f32(comps[1].trim(), "hsv saturation", line, consts)?;
+        let v = parse_unit_f32(comps[2].trim(), "hsv value", line, consts)?;
+        let [r, g, b] = hsv_to_rgb(h, s, v);
+        return Ok([r, g, b, 1.0]);
+    }
+    if let Some(inner) = strip_call(trimmed, "hsva") {
+        let comps = split_top_level(inner, ',');
+        if comps.len() != 4 {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "hsva(...) requires 4 arguments (h_deg, s, v, a), found '{trimmed}'"
+                ),
+            });
+        }
+        let h = parse_f64(comps[0].trim(), line, consts)?;
+        let s = parse_unit_f32(comps[1].trim(), "hsva saturation", line, consts)?;
+        let v = parse_unit_f32(comps[2].trim(), "hsva value", line, consts)?;
+        let a = parse_unit_f32(comps[3].trim(), "hsva alpha", line, consts)?;
+        let [r, g, b] = hsv_to_rgb(h, s, v);
+        return Ok([r, g, b, a]);
+    }
     if let Some(inner) = strip_call(trimmed, "hex") {
         let raw = inner.trim().trim_matches('"');
         let Some(hex_digits) = raw.strip_prefix('#') else {
@@ -501,9 +534,46 @@ pub(crate) fn parse_color(
     Err(DslError::Parse {
         line,
         message: format!(
-            "expected explicit color constructor 'rgb(r, g, b)', 'rgba(r, g, b, a)', or 'hex(\"#RRGGBB[AA]\")', found '{trimmed}'"
+            "expected explicit color constructor 'rgb(r, g, b)', 'rgba(r, g, b, a)', 'hsv(h, s, v)', 'hsva(h, s, v, a)', or 'hex(\"#RRGGBB[AA]\")', found '{trimmed}'"
         ),
     })
+}
+
+fn parse_unit_f32(
+    text: &str,
+    label: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<f32, DslError> {
+    let v = parse_f32(text, line, consts)?;
+    if !(0.0..=1.0).contains(&v) {
+        return Err(DslError::Parse {
+            line,
+            message: format!("{label} must be in 0.0..=1.0, found '{v}'"),
+        });
+    }
+    Ok(v)
+}
+
+fn hsv_to_rgb(h_deg: f64, s: f32, v: f32) -> [f32; 3] {
+    let h = h_deg.rem_euclid(360.0) as f32;
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    [r1 + m, g1 + m, b1 + m]
 }
 
 fn parse_u8_channel(text: &str, line: usize, consts: &ConstEnv) -> Result<f32, DslError> {

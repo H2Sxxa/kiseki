@@ -27,6 +27,7 @@ shot sightline_warn {
     color_cycle: [hex("#FF3B4D"), hex("#FFF066")], freq: 10.0, mode: step
     emissive: 1.8
     asset: orb_glow
+    hit: none
 }
 
 // 2. Traditional STG loose laser (smooth expand & collapse, zero hard pop-in)
@@ -38,6 +39,7 @@ shot loose_laser_cyan {
     color: rgb(56, 224, 255)
     emissive: 2.0
     asset: beam_laser
+    hit: pierce
 }
 
 shot loose_laser_magenta : loose_laser_cyan {
@@ -59,6 +61,7 @@ shot solid_cannon_blue {
     color: rgb(64, 156, 255)
     emissive: 2.2
     asset: beam_solid
+    hit: pierce
 }
 
 shot solid_pillar_violet {
@@ -69,6 +72,7 @@ shot solid_pillar_violet {
     color: rgb(186, 92, 255)
     emissive: 2.0
     asset: beam_solid
+    hit: pierce
 }
 
 // 4. Master Spark volumetric rainbow beam (single-shot telegraph -> smooth blast -> collapse)
@@ -80,6 +84,7 @@ shot rainbow_spark {
     color: rgb(255, 255, 255)
     emissive: 2.4
     asset: beam_rainbow
+    hit: pierce
 }
 
 shot rainbow_spark_warm : rainbow_spark {
@@ -97,6 +102,7 @@ shot beam_hoop {
     color: rgb(110, 235, 255)
     emissive: 2.2
     asset: energy_ring
+    hit: none
 }
 
 // 6. Orbiting helical loose laser
@@ -107,6 +113,7 @@ shot helical_laser {
     color: rgb(88, 255, 176)
     emissive: 1.9
     asset: beam_laser
+    hit: pierce
 }
 
 // ── Emitters ────────────────────────────────────────────────────────────────

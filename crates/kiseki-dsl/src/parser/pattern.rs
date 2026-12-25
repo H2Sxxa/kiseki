@@ -5,7 +5,7 @@ use kiseki_ir::Vec3;
 use crate::ast::{EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern, SpellDecl};
 use crate::error::DslError;
 use crate::parser::const_expr::ConstEnv;
-use crate::parser::{parse_f64, parse_named_block_header, parse_u32, split_top_level};
+use crate::parser::{parse_f64, parse_named_block_header, parse_u32, parse_vec3, split_top_level};
 
 pub(crate) fn parse_emitter_block(
     lines: &[(usize, &str)],
@@ -448,11 +448,16 @@ fn parse_pattern_call(
         "fan" => parse_fan_pattern(&pairs, line, consts)?,
         "sphere" => parse_sphere_pattern(&pairs, line, consts)?,
         "spiral" => parse_spiral_pattern(&pairs, line, consts)?,
+        "line" => parse_line_pattern(&pairs, line, consts)?,
+        "polygon" => parse_polygon_pattern(&pairs, line, consts)?,
+        "star" => parse_star_pattern(&pairs, line, consts)?,
+        "helix" => parse_helix_pattern(&pairs, line, consts)?,
+        "grid" => parse_grid_pattern(&pairs, line, consts)?,
         other => {
             return Err(DslError::Parse {
                 line,
                 message: format!(
-                    "unknown spawn pattern '{other}' (expected point, ring, fan, spiral, or sphere)"
+                    "unknown spawn pattern '{other}' (expected point, ring, fan, spiral, sphere, line, polygon, star, helix, or grid)"
                 ),
             });
         }
@@ -591,5 +596,181 @@ fn parse_spiral_pattern(
         radius_end,
         dt,
         phase_deg,
+    })
+}
+
+fn parse_line_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
+    let (mut start, mut end, mut yaw_deg, mut pitch_deg) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0);
+    for &(k, v) in pairs {
+        match k {
+            "start" => start = parse_vec3(v, line, consts)?,
+            "end" => end = parse_vec3(v, line, consts)?,
+            "yaw" => yaw_deg = parse_f64(v, line, consts)?,
+            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown line argument '{other}'"),
+                });
+            }
+        }
+    }
+    Ok(SpawnPattern::Line {
+        start,
+        end,
+        yaw_deg,
+        pitch_deg,
+    })
+}
+
+fn parse_polygon_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
+    let (mut sides, mut radius, mut inner, mut phase_deg, mut tilt_deg) =
+        (5u32, 1.0, None::<f64>, 0.0, 0.0);
+    for &(k, v) in pairs {
+        match k {
+            "sides" => sides = parse_u32(v, line, consts)?,
+            "radius" => radius = parse_f64(v, line, consts)?,
+            "inner" => inner = Some(parse_f64(v, line, consts)?),
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
+            "tilt" => tilt_deg = parse_f64(v, line, consts)?,
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown polygon argument '{other}'"),
+                });
+            }
+        }
+    }
+    if sides < 3 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("polygon requires sides >= 3, found {sides}"),
+        });
+    }
+    Ok(SpawnPattern::Polygon {
+        sides,
+        radius,
+        inner_radius: inner.unwrap_or(radius),
+        phase_deg,
+        tilt_deg,
+    })
+}
+
+fn parse_star_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
+    let (mut points, mut outer, mut inner, mut phase_deg, mut tilt_deg) =
+        (5u32, 2.0, None::<f64>, 0.0, 0.0);
+    for &(k, v) in pairs {
+        match k {
+            "points" | "sides" => points = parse_u32(v, line, consts)?,
+            "outer" | "radius" => outer = parse_f64(v, line, consts)?,
+            "inner" => inner = Some(parse_f64(v, line, consts)?),
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
+            "tilt" => tilt_deg = parse_f64(v, line, consts)?,
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown star argument '{other}'"),
+                });
+            }
+        }
+    }
+    if points < 3 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("star requires points >= 3, found {points}"),
+        });
+    }
+    Ok(SpawnPattern::Polygon {
+        sides: points,
+        radius: outer,
+        inner_radius: inner.unwrap_or(outer * 0.4),
+        phase_deg,
+        tilt_deg,
+    })
+}
+
+fn parse_helix_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
+    let (mut radius, mut height, mut turns, mut dt, mut phase_deg) = (1.5, 4.0, 2.0, 0.0, 0.0);
+    for &(k, v) in pairs {
+        match k {
+            "radius" => radius = parse_f64(v, line, consts)?,
+            "height" => height = parse_f64(v, line, consts)?,
+            "turns" => turns = parse_f64(v, line, consts)?,
+            "dt" => dt = parse_f64(v, line, consts)?,
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown helix argument '{other}'"),
+                });
+            }
+        }
+    }
+    Ok(SpawnPattern::Helix {
+        radius,
+        height,
+        turns,
+        dt,
+        phase_deg,
+    })
+}
+
+fn parse_grid_pattern(
+    pairs: &[(&str, &str)],
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SpawnPattern, DslError> {
+    let (mut cols, mut rows, mut spacing_x, mut spacing_y, mut yaw_deg, mut pitch_deg) =
+        (3u32, 3u32, 1.0, 1.0, 0.0, 0.0);
+    for &(k, v) in pairs {
+        match k {
+            "cols" => cols = parse_u32(v, line, consts)?,
+            "rows" => rows = parse_u32(v, line, consts)?,
+            "spacing" => {
+                let s = parse_f64(v, line, consts)?;
+                spacing_x = s;
+                spacing_y = s;
+            }
+            "spacing_x" => spacing_x = parse_f64(v, line, consts)?,
+            "spacing_y" => spacing_y = parse_f64(v, line, consts)?,
+            "yaw" => yaw_deg = parse_f64(v, line, consts)?,
+            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown grid argument '{other}'"),
+                });
+            }
+        }
+    }
+    if cols == 0 || rows == 0 {
+        return Err(DslError::Parse {
+            line,
+            message: "grid requires cols >= 1 and rows >= 1".to_owned(),
+        });
+    }
+    Ok(SpawnPattern::Grid {
+        cols,
+        rows,
+        spacing_x,
+        spacing_y,
+        yaw_deg,
+        pitch_deg,
     })
 }

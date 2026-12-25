@@ -7,8 +7,9 @@ use crate::error::DslError;
 /// Compile-time table of scalar `let <name> = <expr>` constants.
 pub(crate) type ConstEnv = HashMap<String, f64>;
 
-/// Evaluates a scalar numeric expression (`+`, `-`, `*`, `/`, unary `-`/`+`, parentheses,
-/// numeric literals, and `let` constant identifiers) at compile time.
+/// Evaluates a scalar numeric expression (`+`, `-`, `*`, `/`, `%`, unary `-`/`+`, parentheses,
+/// numeric literals, built-in constants `pi`/`tau`/`e`, built-in math functions, and `let`
+/// constant identifiers) at compile time.
 pub(crate) fn eval_f64_expr(text: &str, consts: &ConstEnv, line: usize) -> Result<f64, DslError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -100,6 +101,17 @@ impl<'a> ExprParser<'a> {
                     }
                     lhs /= rhs;
                 }
+                Some(b'%') => {
+                    self.pos += 1;
+                    let rhs = self.parse_unary()?;
+                    if rhs == 0.0 {
+                        return Err(DslError::Parse {
+                            line: self.line,
+                            message: "modulo by zero in constant expression".to_owned(),
+                        });
+                    }
+                    lhs = lhs.rem_euclid(rhs);
+                }
                 _ => break,
             }
         }
@@ -155,10 +167,43 @@ impl<'a> ExprParser<'a> {
                     self.pos += 1;
                 }
                 let ident = std::str::from_utf8(&self.src[start..self.pos]).unwrap_or("");
-                self.consts.get(ident).copied().ok_or_else(|| DslError::Parse {
-                    line: self.line,
-                    message: format!("unknown constant '{ident}' in numeric expression"),
-                })
+                if self.peek() == Some(b'(') {
+                    self.pos += 1;
+                    let mut args = Vec::new();
+                    if self.peek() != Some(b')') {
+                        loop {
+                            args.push(self.parse_add_sub()?);
+                            match self.peek() {
+                                Some(b',') => {
+                                    self.pos += 1;
+                                }
+                                Some(b')') => break,
+                                _ => {
+                                    return Err(DslError::Parse {
+                                        line: self.line,
+                                        message: format!(
+                                            "expected ',' or ')' in call to '{ident}(...)'"
+                                        ),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    self.pos += 1;
+                    return eval_builtin_fn(ident, &args, self.line);
+                }
+                if let Some(&val) = self.consts.get(ident) {
+                    return Ok(val);
+                }
+                match ident {
+                    "pi" | "PI" => Ok(std::f64::consts::PI),
+                    "tau" | "TAU" => Ok(std::f64::consts::TAU),
+                    "e" | "E" => Ok(std::f64::consts::E),
+                    _ => Err(DslError::Parse {
+                        line: self.line,
+                        message: format!("unknown constant '{ident}' in numeric expression"),
+                    }),
+                }
             }
             _ => Err(DslError::Parse {
                 line: self.line,
@@ -166,4 +211,187 @@ impl<'a> ExprParser<'a> {
             }),
         }
     }
+}
+
+fn eval_builtin_fn(name: &str, args: &[f64], line: usize) -> Result<f64, DslError> {
+    let check_arity = |expected: usize| -> Result<(), DslError> {
+        if args.len() != expected {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "function '{name}' expects {expected} argument(s), found {}",
+                    args.len()
+                ),
+            });
+        }
+        Ok(())
+    };
+
+    let result = match name {
+        "sin" => {
+            check_arity(1)?;
+            args[0].sin()
+        }
+        "cos" => {
+            check_arity(1)?;
+            args[0].cos()
+        }
+        "tan" => {
+            check_arity(1)?;
+            args[0].tan()
+        }
+        "sin_deg" => {
+            check_arity(1)?;
+            args[0].to_radians().sin()
+        }
+        "cos_deg" => {
+            check_arity(1)?;
+            args[0].to_radians().cos()
+        }
+        "tan_deg" => {
+            check_arity(1)?;
+            args[0].to_radians().tan()
+        }
+        "asin" => {
+            check_arity(1)?;
+            args[0].asin()
+        }
+        "acos" => {
+            check_arity(1)?;
+            args[0].acos()
+        }
+        "atan" => {
+            check_arity(1)?;
+            args[0].atan()
+        }
+        "rad" => {
+            check_arity(1)?;
+            args[0].to_radians()
+        }
+        "deg" => {
+            check_arity(1)?;
+            args[0].to_degrees()
+        }
+        "sqrt" => {
+            check_arity(1)?;
+            if args[0] < 0.0 {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("sqrt({}) requires a non-negative argument", args[0]),
+                });
+            }
+            args[0].sqrt()
+        }
+        "abs" => {
+            check_arity(1)?;
+            args[0].abs()
+        }
+        "floor" => {
+            check_arity(1)?;
+            args[0].floor()
+        }
+        "ceil" => {
+            check_arity(1)?;
+            args[0].ceil()
+        }
+        "round" => {
+            check_arity(1)?;
+            args[0].round()
+        }
+        "fract" => {
+            check_arity(1)?;
+            args[0].fract()
+        }
+        "sign" => {
+            check_arity(1)?;
+            if args[0] == 0.0 {
+                0.0
+            } else {
+                args[0].signum()
+            }
+        }
+        "exp" => {
+            check_arity(1)?;
+            args[0].exp()
+        }
+        "ln" => {
+            check_arity(1)?;
+            if args[0] <= 0.0 {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("ln({}) requires a positive argument", args[0]),
+                });
+            }
+            args[0].ln()
+        }
+        "pow" => {
+            check_arity(2)?;
+            args[0].powf(args[1])
+        }
+        "min" => {
+            check_arity(2)?;
+            args[0].min(args[1])
+        }
+        "max" => {
+            check_arity(2)?;
+            args[0].max(args[1])
+        }
+        "atan2" => {
+            check_arity(2)?;
+            args[0].atan2(args[1])
+        }
+        "mod" => {
+            check_arity(2)?;
+            if args[1] == 0.0 {
+                return Err(DslError::Parse {
+                    line,
+                    message: "mod(..., 0) division by zero".to_owned(),
+                });
+            }
+            args[0].rem_euclid(args[1])
+        }
+        "clamp" => {
+            check_arity(3)?;
+            if args[1] > args[2] {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!(
+                        "clamp(x, lo, hi) requires lo <= hi, found lo={} > hi={}",
+                        args[1], args[2]
+                    ),
+                });
+            }
+            args[0].clamp(args[1], args[2])
+        }
+        "lerp" => {
+            check_arity(3)?;
+            args[0] + (args[1] - args[0]) * args[2]
+        }
+        "smoothstep" => {
+            check_arity(3)?;
+            let denom = args[1] - args[0];
+            if denom == 0.0 {
+                return Err(DslError::Parse {
+                    line,
+                    message: "smoothstep(edge0, edge1, x) requires edge0 != edge1".to_owned(),
+                });
+            }
+            let t = ((args[2] - args[0]) / denom).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        }
+        _ => {
+            return Err(DslError::Parse {
+                line,
+                message: format!("unknown math function '{name}'"),
+            });
+        }
+    };
+
+    if !result.is_finite() {
+        return Err(DslError::Parse {
+            line,
+            message: format!("math function '{name}' evaluated to non-finite value"),
+        });
+    }
+    Ok(result)
 }

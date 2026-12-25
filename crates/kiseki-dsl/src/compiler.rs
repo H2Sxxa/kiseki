@@ -512,6 +512,58 @@ fn offset_pattern_phase(pattern: kiseki_ir::SpawnPattern, delta_deg: f64) -> kis
             dt,
             phase_deg: phase_deg + delta_deg,
         },
+        kiseki_ir::SpawnPattern::Line {
+            start,
+            end,
+            yaw_deg,
+            pitch_deg,
+        } => kiseki_ir::SpawnPattern::Line {
+            start,
+            end,
+            yaw_deg: yaw_deg + delta_deg,
+            pitch_deg,
+        },
+        kiseki_ir::SpawnPattern::Polygon {
+            sides,
+            radius,
+            inner_radius,
+            phase_deg,
+            tilt_deg,
+        } => kiseki_ir::SpawnPattern::Polygon {
+            sides,
+            radius,
+            inner_radius,
+            phase_deg: phase_deg + delta_deg,
+            tilt_deg,
+        },
+        kiseki_ir::SpawnPattern::Helix {
+            radius,
+            height,
+            turns,
+            dt,
+            phase_deg,
+        } => kiseki_ir::SpawnPattern::Helix {
+            radius,
+            height,
+            turns,
+            dt,
+            phase_deg: phase_deg + delta_deg,
+        },
+        kiseki_ir::SpawnPattern::Grid {
+            cols,
+            rows,
+            spacing_x,
+            spacing_y,
+            yaw_deg,
+            pitch_deg,
+        } => kiseki_ir::SpawnPattern::Grid {
+            cols,
+            rows,
+            spacing_x,
+            spacing_y,
+            yaw_deg: yaw_deg + delta_deg,
+            pitch_deg,
+        },
     }
 }
 

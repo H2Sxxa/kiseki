@@ -152,6 +152,7 @@ shot warning_line {
     color: rgba(255, 245, 184, 0.85)
     emissive: 2.8
     asset: orb_glow
+    hit: none
 }
 
 shot main_cannon {
@@ -161,6 +162,7 @@ shot main_cannon {
     color: rgb(255, 250, 240)
     emissive: 3.6
     asset: beam_rainbow
+    hit: pierce
 }
 
 spell beam_demo {
@@ -169,5 +171,47 @@ spell beam_demo {
         emit warning_line(at: 0.0)
         emit main_cannon(at: 1.2)
     }
+}
+```
+
+### Recipe E: Star Sigil, Helix Column & Serpentine Wave (`star`, `helix`, `wave`, `hsv`)
+```dmk
+import asset { star_5, rice, energy_ring }
+
+let BASE_HUE = 200.0
+let WAVE_SPEED = lerp(7.0, 11.0, 0.5)
+
+shot star_sigil_orb {
+    trajectory: linear(5.5)
+    sdf: sphere(0.22)
+    lifetime: 4.0
+    color: hsv(BASE_HUE, 0.85, 1.0)
+    emissive: 2.2
+    asset: star_5
+}
+
+shot serpentine_rice {
+    trajectory: wave(speed: WAVE_SPEED, amp: 1.1, freq: 1.6, duration: 3.2)
+    sdf: sphere(0.18)
+    lifetime: 3.2
+    color: hsv((BASE_HUE + 140.0) % 360.0, 0.9, 1.0)
+    emissive: 2.0
+    asset: rice
+}
+
+shot halo_deco {
+    trajectory: linear(3.0)
+    sdf: sphere(0.25)
+    lifetime: 2.5
+    color: hsva(BASE_HUE + 45.0, 0.7, 1.0, 0.8)
+    emissive: 2.0
+    asset: energy_ring
+    hit: none
+}
+
+emitter star_and_helix {
+    repeat 40 star(points: 5, outer: 2.6, inner: 1.05, tilt: 20.0): star_sigil_orb
+    repeat 24 helix(radius: 1.6, height: 4.0, turns: 2.0, dt: 0.03): serpentine_rice
+    repeat 12 polygon(sides: 6, radius: 1.8): halo_deco
 }
 ```
