@@ -1,197 +1,150 @@
-// Kiseki Spell Card: Love Sign "Master Spark" (恋符「极限火花」)
-// Uses true continuous 3D capsule geometry (`sdf: capsule`) for the volumetric rainbow beam
-// and explicit `import asset` contracts resolved by the host renderer (zero magic atlas IDs).
+// Kiseki Flagship Spell Card 1: Love Sign "Master Spark" (恋符「极限火花」)
+// Showcases:
+// - Unified `envelope` lifecycle (non-colliding telegraph -> smooth expand -> hold -> collapse)
+// - True continuous 3D capsule volumetric rainbow cannon (`hit: pierce`)
+// - Pure-visual 3D geometric charge sigils (`star`, `polygon`, `hit: none`)
+// - `wave(...)` serpentine star ribbons, `hsv(...)` palette, and compile-time math builtins
 // @world master_spark
 
 import asset { orb_glow, star_5, diamond, energy_ring, sparkle_4, beam_rainbow, beam_laser }
 
+let BEAM_LEN = 44.0
+let STAR_SPEED = lerp(9.0, 12.6, 0.5)
+let RIBBON_SPEED = 10.5
+
 // =============================================================================
-// Act I: Mini-Hakkero Charge-Up & Continuous Warning Sightline
+// Act I: Mini-Hakkero Geometric Charge Sigil (`hit: none`, zero collision cost)
 // =============================================================================
 
-shot charge_ring_gold {
-    trajectory: arc(radius: 1.45, omega: 240.0)
-    sdf: sphere(0.22)
-    lifetime: 1.50
-    color: rgb(255, 219, 61)
+shot charge_star_sigil {
+    trajectory: linear(1.8)
+    sdf: sphere(0.20)
+    lifetime: 1.35
+    color: hsva(48.0, 0.85, 1.0, 0.92)
     emissive: 2.6
     asset: energy_ring
     hit: none
 }
 
-shot charge_ring_cyan {
-    trajectory: arc(radius: 2.10, angle: 30.0, omega: -190.0)
-    sdf: sphere(0.20)
-    lifetime: 1.50
-    color: rgb(71, 240, 255)
-    emissive: 2.4
-    asset: energy_ring
+shot charge_hex_halo {
+    trajectory: arc(radius: 1.65, omega: 210.0)
+    sdf: sphere(0.18)
+    lifetime: 1.40
+    color: hsva(190.0, 0.85, 1.0, 0.90)
+    emissive: 2.5
+    asset: sparkle_4
     hit: none
 }
 
 shot charge_mote {
-    trajectory: spline([(2.4, 1.4, 1.6), (1.1, 0.5, -0.8), (0.2, 0.0, 0.1)], duration: 1.2)
-    sdf: sphere(0.16)
+    trajectory: spline([(2.6, 1.4, 1.6), (1.1, 0.5, -0.8), (0.15, 0.0, 0.05)], duration: 1.2)
+    sdf: sphere(0.15)
     lifetime: 1.2
-    color: rgb(255, 245, 166)
+    color: hsv(52.0, 0.55, 1.0)
     emissive: 2.8
     asset: sparkle_4
     hit: none
 }
 
-// Thin continuous warning beam spanning the full horizon before ignition
-shot warning_beam {
-    trajectory: static()
-    sdf: capsule((0.0, 0.0, 0.0), (44.0, 0.0, 0.0), radius: 0.11)
-    lifetime: 1.32
-    color: rgba(255, 245, 184, 0.88)
-    emissive: 2.8
-    asset: orb_glow
-    hit: none
-}
-
 // =============================================================================
-// Act II: True Continuous 3D Volumetric Master Spark Cannon (`sdf: capsule`)
+// Act II: Unified Volumetric Master Spark Cannon (`envelope` + `hit: pierce`)
 // =============================================================================
 
-shot spark_ramp_in {
+shot spark_main_beam {
     trajectory: static()
-    sdf: capsule((0.0, 0.0, 0.0), (44.0, 0.0, 0.0), radius: 0.68)
-    lifetime: 0.14
-    color: rgba(255, 242, 209, 0.95)
-    emissive: 3.1
+    sdf: capsule((0.0, 0.0, 0.0), (BEAM_LEN, 0.0, 0.0), radius: 1.75)
+    lifetime: 6.9
+    envelope: (telegraph: 1.35, expand: 0.18, collapse: 0.35)
+    color: rgb(255, 250, 240)
+    emissive: 3.6
     asset: beam_rainbow
     hit: pierce
 }
 
-shot spark_main_beam : spark_ramp_in {
-    sdf: capsule((0.0, 0.0, 0.0), (44.0, 0.0, 0.0), radius: 1.65)
-    lifetime: 5.18
-    color: rgb(255, 250, 240)
-    emissive: 3.6
-}
-
-shot spark_taper_mid : spark_ramp_in {
-    sdf: capsule((0.0, 0.0, 0.0), (44.0, 0.0, 0.0), radius: 0.80)
-    lifetime: 0.22
-    color: rgba(219, 240, 255, 0.90)
-    emissive: 2.8
-}
-
-shot spark_taper_thin {
-    trajectory: static()
-    sdf: capsule((0.0, 0.0, 0.0), (44.0, 0.0, 0.0), radius: 0.24)
-    lifetime: 0.24
-    color: rgba(184, 230, 255, 0.78)
-    emissive: 2.2
-    asset: orb_glow
-    hit: none
-}
-
 shot spark_shock_ring {
-    trajectory: linear(18.0)
-    sdf: capsule((0.0, 0.0, 0.0), (0.04, 0.0, 0.0), radius: 2.25)
+    trajectory: linear(19.0)
+    sdf: capsule((0.0, 0.0, 0.0), (0.04, 0.0, 0.0), radius: 2.35)
     lifetime: 1.65
-    color: rgba(133, 235, 255, 0.82)
-    emissive: 2.2
+    color: hsva(192.0, 0.72, 1.0, 0.84)
+    emissive: 2.3
     asset: energy_ring
     hit: none
 }
 
 shot loose_laser_cyan {
     trajectory: linear(18.0)
-    sdf: capsule((-1.8, 0.0, 0.0), (1.8, 0.0, 0.0), radius: 0.14)
+    sdf: capsule((-1.7, 0.0, 0.0), (1.7, 0.0, 0.0), radius: 0.14)
     lifetime: 2.2
-    color: rgba(56, 235, 255, 0.96)
+    envelope: (expand: 0.08, collapse: 0.16)
+    color: hsv(190.0, 0.85, 1.0)
     emissive: 2.8
     asset: beam_laser
     hit: pierce
 }
 
-shot loose_laser_magenta {
+shot loose_laser_magenta : loose_laser_cyan {
     trajectory: linear(16.5)
-    sdf: capsule((-1.6, 0.0, 0.0), (1.6, 0.0, 0.0), radius: 0.14)
-    lifetime: 2.3
-    color: rgba(255, 71, 194, 0.96)
-    emissive: 2.8
-    asset: beam_laser
-    hit: pierce
+    color: hsv(320.0, 0.82, 1.0)
 }
 
 // =============================================================================
-// Act III: Marisa's Signature Spinning 5-Point Star Storm (`asset: star_5`)
+// Act III: Marisa's Spinning 5-Point Star Storm (`hit: despawn`)
 // =============================================================================
 
 shot star_gold {
-    trajectory: linear((10.6, 0.28, 0.0))
+    trajectory: linear((STAR_SPEED, 0.25, 0.0))
     sdf: sphere(0.32)
     lifetime: 2.4
-    color: rgb(255, 219, 51)
+    color: hsv(48.0, 0.88, 1.0)
     emissive: 2.4
     asset: star_5
 }
 
 shot star_magenta : star_gold {
-    trajectory: linear((9.8, -0.22, 0.0))
+    trajectory: linear((STAR_SPEED * 0.92, -0.22, 0.0))
     sdf: sphere(0.30)
     lifetime: 2.5
-    color: rgb(255, 56, 173)
+    color: hsv(324.0, 0.84, 1.0)
 }
 
 shot star_cyan : star_gold {
-    trajectory: linear((11.0, 0.14, 0.0))
+    trajectory: linear((STAR_SPEED * 1.04, 0.14, 0.0))
     sdf: sphere(0.30)
     lifetime: 2.3
-    color: rgb(46, 235, 255)
+    color: hsv(188.0, 0.86, 1.0)
 }
 
-shot star_lime {
+shot star_cascade_lime {
     trajectory: accel(vel: (8.4, 1.15, 0.0), acc: (-1.3, -0.65, 0.0))
     sdf: sphere(0.28)
     lifetime: 2.8
-    color: rgb(92, 255, 107)
+    color: hsv(128.0, 0.78, 1.0)
     emissive: 2.2
     asset: star_5
 }
 
-shot star_violet {
+shot star_cascade_violet : star_cascade_lime {
     trajectory: accel(vel: (8.0, 0.95, 0.0), acc: (-1.1, -0.55, 0.0))
     sdf: sphere(0.32)
-    lifetime: 2.9
-    color: rgb(184, 87, 255)
-    emissive: 2.3
-    asset: star_5
-}
-
-shot star_coral {
-    trajectory: accel(vel: (8.6, 1.35, 0.0), acc: (-1.4, -0.72, 0.0))
-    sdf: sphere(0.28)
-    lifetime: 2.8
-    color: rgb(255, 117, 61)
-    emissive: 2.3
-    asset: star_5
+    color: hsv(276.0, 0.76, 1.0)
 }
 
 shot star_ribbon_a {
-    trajectory: spline([(0.0, 0.0, 0.0), (4.2, 1.9, 2.0), (9.2, -0.7, -1.8), (15.0, 1.0, 1.2)], duration: 2.4)
+    trajectory: wave(speed: RIBBON_SPEED, amp: 1.5, freq: 1.15, duration: 2.4, axis: z)
     sdf: sphere(0.26)
     lifetime: 2.4
-    color: rgb(255, 230, 82)
+    color: hsv(52.0, 0.82, 1.0)
     emissive: 2.5
     asset: star_5
 }
 
-shot star_ribbon_b {
-    trajectory: spline([(0.0, 0.0, 0.0), (4.2, -1.5, -2.0), (9.2, 1.3, 1.8), (15.0, -0.5, -1.2)], duration: 2.4)
-    sdf: sphere(0.26)
-    lifetime: 2.4
-    color: rgb(82, 240, 255)
-    emissive: 2.5
-    asset: star_5
+shot star_ribbon_b : star_ribbon_a {
+    trajectory: wave(speed: RIBBON_SPEED, amp: 1.5, freq: 1.15, duration: 2.4, phase: 180.0, axis: z)
+    color: hsv(190.0, 0.82, 1.0)
 }
 
 shot prism_shard {
-    trajectory: linear(14.0)
+    trajectory: linear(14.5)
     sdf: sphere(0.18)
     lifetime: 1.6
     color: rgba(245, 250, 255, 0.95)
@@ -199,24 +152,11 @@ shot prism_shard {
     asset: diamond
 }
 
-shot sparkle_dust {
-    trajectory: accel(vel: (6.4, 0.8, 0.0), acc: (-0.9, -0.35, 0.0))
-    sdf: sphere(0.17)
-    lifetime: 2.6
-    color: rgba(255, 240, 158, 0.95)
-    emissive: 2.9
-    asset: sparkle_4
-}
-
-// =============================================================================
-// Act IV: Finale 360-Degree Star Nova
-// =============================================================================
-
 shot finale_star {
-    trajectory: accel(vel: (6.2, 1.4, 0.0), acc: (-0.8, -0.6, 0.0))
+    trajectory: accel(vel: (6.4, 1.35, 0.0), acc: (-0.8, -0.6, 0.0))
     sdf: sphere(0.34)
     lifetime: 3.0
-    color: rgb(255, 219, 71)
+    color: hsv(46.0, 0.88, 1.0)
     emissive: 2.6
     asset: star_5
 }
@@ -226,8 +166,13 @@ shot finale_star {
 // =============================================================================
 
 emitter charge_seal {
-    repeat 10 ring(radius: 0.2, phase: 0.0): alt(charge_ring_gold, charge_ring_cyan)
-    repeat 12 ring(radius: 0.0, phase: 15.0): charge_mote
+    repeat 25 star(points: 5, outer: 2.1, inner: 0.85, tilt: 90.0): charge_star_sigil
+    repeat 12 polygon(sides: 6, radius: 1.6): charge_hex_halo
+    repeat 10 ring(radius: 0.0, phase: 18.0): charge_mote
+}
+
+emitter flanking_lasers {
+    repeat 7 fan(spread: 68.0, radius: 1.1, phase: -34.0): alt(loose_laser_cyan, loose_laser_magenta)
 }
 
 emitter star_cone_fast {
@@ -235,7 +180,7 @@ emitter star_cone_fast {
 }
 
 emitter star_cascade_wide {
-    repeat 11 fan(spread: 116.0, radius: 1.75, phase: -58.0): alt(star_lime, star_violet, star_coral, sparkle_dust)
+    repeat 11 fan(spread: 112.0, radius: 1.75, phase: -56.0): alt(star_cascade_lime, star_cascade_violet, prism_shard)
 }
 
 emitter star_ribbons {
@@ -243,12 +188,8 @@ emitter star_ribbons {
     repeat 5 fan(spread: 34.0, radius: 0.7, phase: -17.0): prism_shard
 }
 
-emitter flanking_lasers {
-    repeat 7 fan(spread: 68.0, radius: 1.1, phase: -34.0): alt(loose_laser_cyan, loose_laser_magenta)
-}
-
 emitter finale_nova {
-    repeat 28 ring(radius: 0.6, phase: 0.0): alt(finale_star, star_cyan, star_magenta, sparkle_dust)
+    repeat 28 ring(radius: 0.6, phase: 0.0): alt(finale_star, star_cyan, star_magenta)
 }
 
 // =============================================================================
@@ -256,29 +197,25 @@ emitter finale_nova {
 // =============================================================================
 
 spell master_spark {
-    duration: 11.5
+    duration: 10.5
 
     phase charge {
         emit charge_seal(at: 0.0)
-        emit warning_beam(at: 0.14)
+        emit spark_main_beam(at: 0.05)
     }
 
     phase spark_blast {
-        emit spark_ramp_in(at: 1.46)
-        emit spark_main_beam(at: 1.60)
-        emit spark_shock_ring(at: 1.64, repeat: 14, every: 0.36)
+        emit spark_shock_ring(at: 1.45, repeat: 14, every: 0.36)
+        emit flanking_lasers(at: 1.48, repeat: 10, every: 0.50)
     }
 
     phase star_storm {
-        emit flanking_lasers(at: 1.62, repeat: 10, every: 0.52)
-        emit star_cone_fast(at: 1.65, repeat: 22, every: 0.24)
-        emit star_cascade_wide(at: 1.85, repeat: 16, every: 0.34)
-        emit star_ribbons(at: 1.75, repeat: 12, every: 0.42)
+        emit star_cone_fast(at: 1.55, repeat: 20, every: 0.25)
+        emit star_cascade_wide(at: 1.80, repeat: 14, every: 0.36)
+        emit star_ribbons(at: 1.70, repeat: 12, every: 0.42)
     }
 
     phase afterglow {
-        emit spark_taper_mid(at: 6.78)
-        emit spark_taper_thin(at: 7.00)
-        emit finale_nova(at: 7.20, repeat: 2, every: 0.45, phase_step: 9.0)
+        emit finale_nova(at: 6.95, repeat: 2, every: 0.45, phase_step: 9.0)
     }
 }

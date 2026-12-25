@@ -17,6 +17,10 @@ pub struct GeneralConfig {
     pub theme: String,
     /// Interface locale (`"zh-CN"` or `"en-US"`).
     pub locale: String,
+    /// Primary interface font (`"google-sans-flex"`, `"system"`, or an installed system font family name).
+    pub ui_font: String,
+    /// Fallback interface font for CJK / missing glyphs (`"system"` or an installed system font family name).
+    pub ui_fallback_font: String,
 }
 
 impl Default for GeneralConfig {
@@ -24,6 +28,8 @@ impl Default for GeneralConfig {
         Self {
             theme: "dark".to_owned(),
             locale: "zh-CN".to_owned(),
+            ui_font: "google-sans-flex".to_owned(),
+            ui_fallback_font: "system".to_owned(),
         }
     }
 }

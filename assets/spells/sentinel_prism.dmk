@@ -1,27 +1,38 @@
-// Sentinel Prism — Multi-wave staggered radial burst with:
-// 1. Odd/even alternating multi-color periodic cycling
-// 2. Host-agnostic tag sensor (`living & !caster`) slowing bullets & flashing warning strobe on enter
-// 3. Automatic speed & color-cycle restoration on exit
+// Kiseki Flagship Spell Card 3: Sentinel Prism (哨兵棱镜)
+// Showcases:
+// - Host-agnostic `import tag` contract (`living & !caster`)
+// - Proximity sensor (`on enter` slowdown + warning strobe, `on exit` automatic `reset`)
+// - Terrain wall bounce reflection (`on wall_hit: reflect`)
+// - Delayed target re-aiming (`on time: homing`)
 // @world sentinel_prism
 
-import asset {
-    orb_glow,
-    star_5,
+import asset { orb_glow, star_5, diamond, energy_ring }
+import tag { living, caster }
+
+let PRISM_SPEED = 7.5
+let SEEKER_SPEED = 9.5
+
+// Pure-visual hexagonal prism core halo (`hit: none`)
+shot prism_halo {
+    trajectory: linear(2.2)
+    sdf: sphere(0.22)
+    lifetime: 2.0
+    color: hsva(192.0, 0.78, 1.0, 0.85)
+    emissive: 2.1
+    asset: energy_ring
+    hit: none
 }
 
-import tag {
-    living,
-    caster,
-}
-
+// Proximity-reactive bouncing orb
 shot prism_even {
-    trajectory: linear(7.5)
+    trajectory: linear(PRISM_SPEED)
     sdf: sphere(0.22)
     lifetime: 6.0
-    color: rgb(51, 217, 255)
-    color_cycle: [rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)], freq: 1.2, mode: smooth
+    color: hsv(192.0, 0.82, 1.0)
+    color_cycle: [hsv(190.0, 0.82, 1.0), hsv(312.0, 0.75, 1.0), hsv(48.0, 0.82, 1.0)], freq: 1.2, mode: smooth
     emissive: 1.9
     asset: orb_glow
+    on wall_hit: reflect(restitution: 0.92, max_bounces: 3)
     on enter(living & !caster, 2.8) {
         speed_scale: 0.24
         color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step
@@ -34,21 +45,42 @@ shot prism_even {
 
 shot prism_odd : prism_even {
     sdf: sphere(0.24)
-    color: rgb(255, 89, 199)
-    color_cycle: [rgb(255, 89, 199), rgb(89, 255, 140), rgb(115, 166, 255)], freq: 1.2, mode: smooth
+    color: hsv(324.0, 0.78, 1.0)
+    color_cycle: [hsv(324.0, 0.78, 1.0), hsv(142.0, 0.72, 1.0), hsv(216.0, 0.72, 1.0)], freq: 1.2, mode: smooth
     emissive: 2.0
     asset: star_5
 }
 
-emitter staggered_ring {
-    repeat 24 ring(radius: 0.6, phase: 0.0, group: 1, mask: 2) {
-        alt(prism_even, prism_odd)
+// Delayed homing crystal shard
+shot prism_seeker {
+    trajectory: linear(4.8)
+    sdf: sphere(0.20)
+    lifetime: 5.5
+    color: hsv(275.0, 0.80, 1.0)
+    emissive: 2.3
+    asset: diamond
+    on wall_hit: reflect(restitution: 0.85, max_bounces: 2)
+    on time(0.85) {
+        homing(living, SEEKER_SPEED)
+        color: hsv(18.0, 0.90, 1.0)
+        emissive: 2.9
     }
+}
+
+emitter staggered_ring {
+    repeat 18 polygon(sides: 6, radius: 1.3): prism_halo
+    repeat 24 ring(radius: 0.6, phase: 0.0, group: 1, mask: 2): alt(prism_even, prism_odd)
+}
+
+emitter seeker_star {
+    repeat 10 star(points: 5, outer: 1.8, inner: 0.9, group: 1, mask: 2): prism_seeker
 }
 
 spell sentinel_prism {
     duration: 10.0
+
     phase waves {
-        emit staggered_ring(at: 0.0, repeat: 8, every: 0.75, phase_step: 15.0)
+        emit staggered_ring(at: 0.0, repeat: 6, every: 0.9, phase_step: 15.0)
+        emit seeker_star(at: 1.2, repeat: 4, every: 1.6, phase_step: 36.0)
     }
 }

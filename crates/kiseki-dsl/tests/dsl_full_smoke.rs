@@ -164,15 +164,22 @@ fn import_manifest_emits_and_rejects_legacy_bindings_syntax() {
 }
 
 #[test]
-fn spell_demo_asset_compiles_cleanly() {
-    let demo_path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/spells/spell_demo.dmk"
-    );
-    let source = std::fs::read_to_string(demo_path).expect("read assets/spells/spell_demo.dmk");
-    let program = compile_dmk_to_program(&source).expect("compile assets/spells/spell_demo.dmk");
-    assert!(!program.templates.is_empty());
-    assert!(program.total_instance_count().expect("count") > 0);
+fn flagship_spell_assets_compile_cleanly() {
+    let spells = [
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells/master_spark.dmk"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells/touhou_phantasm.dmk"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/spells/sentinel_prism.dmk"),
+    ];
+    for path in spells {
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+        let program =
+            compile_dmk_to_program(&source).unwrap_or_else(|e| panic!("compile {path}: {e}"));
+        assert!(!program.templates.is_empty(), "{path} has no templates");
+        assert!(
+            program.total_instance_count().expect("count") > 0,
+            "{path} has 0 instances"
+        );
+    }
 }
 
 #[test]

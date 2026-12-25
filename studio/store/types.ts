@@ -44,6 +44,11 @@ export type RenderStyle = "3d" | "2d";
 export type StudioRoute = "studio" | "docs" | "settings";
 export type ThemePreference = "dark" | "light" | "system";
 
+/** Built-in variable font identifier stored in `kiseki-studio.toml`. */
+export const UI_FONT_GOOGLE_SANS_FLEX = "google-sans-flex";
+/** Sentinel identifier for using the platform's default system UI font. */
+export const UI_FONT_SYSTEM = "system";
+
 export type DocGuideId = "spells" | "danmaku" | "worlds" | "rendering" | "workflow";
 
 export interface DocGuide {
@@ -124,7 +129,12 @@ export interface StudioTelemetry {
 }
 
 export interface PersistedStudioConfig {
-  general?: { theme?: string; locale?: string };
+  general?: {
+    theme?: string;
+    locale?: string;
+    ui_font?: string;
+    ui_fallback_font?: string;
+  };
   editor?: {
     auto_save?: boolean;
     font_size?: number;

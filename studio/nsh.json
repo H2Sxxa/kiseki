@@ -12,6 +12,10 @@
     "nsh-m3": {
       "github": "H2Sxxa/nsh-m3",
       "rev": "main"
+    },
+    "nsh-fonts": {
+      "github": "AkaraChen/nsh-fonts",
+      "version": "^0.5.0"
     }
   }
 }

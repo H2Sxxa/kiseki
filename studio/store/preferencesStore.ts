@@ -12,16 +12,24 @@ import { M3_LAYOUT_SPRING } from "../ui/motion";
 import {
   loadPersistedConfig,
   parseThemePreference,
+  parseUiFallbackFontPreference,
+  parseUiFontPreference,
   savePersistedUiConfig,
 } from "./config";
 import type { StudioRoute, ThemePreference } from "./types";
 
 const _cfg = loadPersistedConfig();
 const _initialTheme = parseThemePreference(_cfg.general?.theme);
+const _initialUiFont = parseUiFontPreference(_cfg.general?.ui_font);
+const _initialUiFallbackFont = parseUiFallbackFontPreference(
+  _cfg.general?.ui_fallback_font,
+);
 
 // Private fine-grained UI preference & layout signals
 const _route = signal<StudioRoute>("studio");
 const _themePref = signal<ThemePreference>(_initialTheme);
+const _uiFont = signal<string>(_initialUiFont);
+const _uiFallbackFont = signal<string>(_initialUiFallbackFont);
 const _fileTreeOpen = signal(_cfg.widgets?.file_tree ?? true);
 const _fileTreeWidth = signal(216);
 const _editorOpen = signal(_cfg.widgets?.editor ?? true);
@@ -47,6 +55,8 @@ function persistUiConfig() {
     general: {
       theme: _themePref(),
       locale: locale(),
+      ui_font: _uiFont(),
+      ui_fallback_font: _uiFallbackFont(),
     },
     editor: {
       auto_save: _editorAutoSave(),
@@ -79,6 +89,8 @@ export function applyInitialPreferences() {
 // Tracked read-only accessors
 export const activeRoute = () => _route();
 export const themePreference = () => _themePref();
+export const uiFontPreference = () => _uiFont();
+export const uiFallbackFontPreference = () => _uiFallbackFont();
 export const isDarkTheme = () => _isDarkTheme();
 export const isFileTreeOpen = () => _fileTreeOpen();
 export const fileTreeWidth = () => _fileTreeWidth();
@@ -146,6 +158,20 @@ export function setThemePreference(pref: ThemePreference) {
 
 export function setLocalePreference(nextLocale: string) {
   setLocale(nextLocale);
+  persistUiConfig();
+}
+
+export function setUiFontPreference(nextFont: string) {
+  const normalized = parseUiFontPreference(nextFont);
+  if (_uiFont() === normalized) return;
+  _uiFont.set(normalized);
+  persistUiConfig();
+}
+
+export function setUiFallbackFontPreference(nextFont: string) {
+  const normalized = parseUiFallbackFontPreference(nextFont);
+  if (_uiFallbackFont() === normalized) return;
+  _uiFallbackFont.set(normalized);
   persistUiConfig();
 }
 

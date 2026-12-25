@@ -8,11 +8,19 @@
       "module": "kiseki-studio-native"
     },
     {
+      "name": "nsh-fonts",
+      "version": "0.5.0",
+      "source": "git+https://github.com/AkaraChen/nsh-fonts",
+      "commit": "d0dafee1a5d1d95b1da68a8a8ad2eb320cc9c804",
+      "dir": "github.com/AkaraChen/nsh-fonts/0.5.0",
+      "module": "nsh-fonts"
+    },
+    {
       "name": "nsh-m3",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "source": "git+https://github.com/H2Sxxa/nsh-m3?rev=main",
-      "commit": "7a2d34f8687d5f193c1a274c5d836483f8cfa964",
-      "dir": "github.com/H2Sxxa/nsh-m3/7a2d34f8687d",
+      "commit": "de5f4334ac08c9b3d22dbb23048ef30e0cc53443",
+      "dir": "github.com/H2Sxxa/nsh-m3/de5f4334ac08",
       "module": "nsh-m3",
       "exports": {
         "nsh-m3/icons": "src/icon/tsx/index.ts",

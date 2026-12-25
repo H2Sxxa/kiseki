@@ -1,4 +1,5 @@
 import { ToastHost } from "./ui/Toast";
+import { resolveUiTypography } from "./ui/typography";
 import { mount } from "nsh";
 import { Window } from "nsh/desktop";
 import { Divider, ThemeProvider, ThemeReveal } from "nsh-m3";
@@ -7,7 +8,13 @@ import { DocsPage } from "./pages/DocsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StudioPage } from "./pages/StudioPage";
 import { WelcomePage } from "./pages/WelcomePage";
-import { activeRoute, hasWorkspace, startStudioTicker } from "./store/studioStore";
+import {
+  activeRoute,
+  hasWorkspace,
+  startStudioTicker,
+  uiFallbackFontPreference,
+  uiFontPreference,
+} from "./store/studioStore";
 
 function App() {
   return (
@@ -16,6 +23,10 @@ function App() {
         seed="#2563eb"
         scheme="tonalSpot"
         containerColor="surface"
+        typography={resolveUiTypography(
+          uiFontPreference(),
+          uiFallbackFontPreference(),
+        )}
         style={{
           flex: 1,
           width: "100%",

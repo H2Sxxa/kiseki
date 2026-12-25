@@ -1,9 +1,10 @@
-import { locale, View } from "nsh";
+import { locale, signal, View } from "nsh";
 import { t } from "nsh/i18n";
-import { ButtonGroup, ButtonGroupItem, Icon } from "nsh-m3";
+import { Button, ButtonGroup, ButtonGroupItem, Icon } from "nsh-m3";
 import {
   DARK_MODE,
   DESKTOP_WINDOWS,
+  EXPAND_MORE,
   LIGHT_MODE,
 } from "nsh-m3/icons/outlined";
 import {
@@ -16,7 +17,12 @@ import {
   setThemePreference,
   showGridEnabled,
   themePreference,
+  UI_FONT_GOOGLE_SANS_FLEX,
+  UI_FONT_SYSTEM,
+  uiFallbackFontPreference,
+  uiFontPreference,
 } from "../../store/studioStore";
+import { FontPickerDialog, type FontPickerMode } from "./FontPickerDialog";
 import {
   SettingsCard,
   SettingsDivider,
@@ -25,9 +31,36 @@ import {
   SettingsSwitchRow,
 } from "./SettingsPrimitives";
 
-/** Theme, language, and 3D viewport preferences. */
+/** Theme, language, interface font, and 3D viewport preferences. */
 export function GeneralSettingsSection() {
   const isZh = () => locale().toLowerCase().startsWith("zh");
+  const fontPickerOpen = signal(false);
+  const fontPickerMode = signal<FontPickerMode>("primary");
+
+  function openFontPicker(mode: FontPickerMode) {
+    fontPickerMode.set(mode);
+    fontPickerOpen.set(true);
+  }
+
+  function currentFontLabel(): string {
+    const pref = uiFontPreference();
+    if (pref === UI_FONT_GOOGLE_SANS_FLEX) {
+      return t("settings.general.fontGoogleFlex");
+    }
+    if (pref === UI_FONT_SYSTEM) {
+      return t("settings.general.fontSystem");
+    }
+    return pref;
+  }
+
+  function currentFallbackFontLabel(): string {
+    const pref = uiFallbackFontPreference();
+    if (pref === UI_FONT_SYSTEM) {
+      return t("settings.general.fontSystem");
+    }
+    return pref;
+  }
+
   return (
     <View style={{ gap: 28 }}>
       <View style={{ gap: 12 }}>
@@ -81,8 +114,42 @@ export function GeneralSettingsSection() {
               />
             </ButtonGroup>
           </SettingsRow>
+
+          <SettingsDivider />
+
+          <SettingsRow
+            title={() => t("settings.general.font")}
+            description={() => t("settings.general.fontDesc")}
+          >
+            <Button
+              variant="outlined"
+              label={currentFontLabel()}
+              trailingIcon={<Icon source={EXPAND_MORE} size={18} />}
+              onPress={() => openFontPicker("primary")}
+            />
+          </SettingsRow>
+
+          <SettingsDivider />
+
+          <SettingsRow
+            title={() => t("settings.general.fallbackFont")}
+            description={() => t("settings.general.fallbackFontDesc")}
+          >
+            <Button
+              variant="outlined"
+              label={currentFallbackFontLabel()}
+              trailingIcon={<Icon source={EXPAND_MORE} size={18} />}
+              onPress={() => openFontPicker("fallback")}
+            />
+          </SettingsRow>
         </SettingsCard>
       </View>
+
+      <FontPickerDialog
+        open={fontPickerOpen}
+        mode={fontPickerMode}
+        onDismiss={() => fontPickerOpen.set(false)}
+      />
 
       <View style={{ gap: 12 }}>
         <SettingsSectionHeader
