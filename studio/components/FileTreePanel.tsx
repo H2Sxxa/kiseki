@@ -315,15 +315,15 @@ export function FileTreePanel() {
           gap: 4,
         }}
       >
-        <Menu
+        <Tooltip
+          text={workspacePath()}
+          disabled={!workspacePath()}
           placement="bottom"
-          align="start"
-          trigger={
-            <Tooltip
-              text={workspacePath()}
-              disabled={!workspacePath()}
-              placement="bottom"
-            >
+        >
+          <Menu
+            placement="bottom"
+            align="start"
+            trigger={
               <Button
                 variant="text"
                 size={30}
@@ -331,63 +331,63 @@ export function FileTreePanel() {
                 trailingIcon={<Icon source={EXPAND_MORE} size={16} />}
                 label={workspaceName()}
               />
-            </Tooltip>
-          }
-        >
-          {platform.os !== "web" ? (
-            <>
-              <MenuItem
-                leadingIcon={<Icon source={FOLDER_OPEN} size={18} />}
-                label={t("welcome.openFolder")}
-                onSelect={pickAndOpenWorkspace}
-              />
-              <MenuItem
-                leadingIcon={<Icon source={CREATE_NEW_FOLDER} size={18} />}
-                label={t("welcome.createFolder")}
-                onSelect={pickAndCreateWorkspace}
-              />
-            </>
-          ) : (
-            <MenuItem
-              leadingIcon={<Icon source={RESTART_ALT} size={18} />}
-              label={t("fileTree.resetWorkspace")}
-              destructive
-              onSelect={resetBrowserWorkspace}
-            />
-          )}
-          {() => {
-            const list = recentWorkspaces().filter((r) => r.exists).slice(0, 5);
-            if (list.length === 0) return null;
-            const current = workspacePath();
-            const disambiguators = buildWorkspaceDisambiguators(list);
-            return (
+            }
+          >
+            {platform.os !== "web" ? (
               <>
-                <MenuDivider />
-                {list.map((item) => (
-                  <MenuItem
-                    label={item.name}
-                    trailingText={disambiguators.get(item.path) ?? undefined}
-                    role="menuitemradio"
-                    checked={current === item.path}
-                    leadingIcon={<Icon source={FOLDER} size={18} />}
-                    trailingIcon={
-                      current === item.path ? (
-                        <Icon source={CHECK} size={16} />
-                      ) : undefined
-                    }
-                    onSelect={() => openWorkspaceAt(item.path)}
-                  />
-                ))}
+                <MenuItem
+                  leadingIcon={<Icon source={FOLDER_OPEN} size={18} />}
+                  label={t("welcome.openFolder")}
+                  onSelect={pickAndOpenWorkspace}
+                />
+                <MenuItem
+                  leadingIcon={<Icon source={CREATE_NEW_FOLDER} size={18} />}
+                  label={t("welcome.createFolder")}
+                  onSelect={pickAndCreateWorkspace}
+                />
               </>
-            );
-          }}
-          <MenuDivider />
-          <MenuItem
-            leadingIcon={<Icon source={HOME} size={18} />}
-            label={t("welcome.backToWelcome")}
-            onSelect={closeWorkspace}
-          />
-        </Menu>
+            ) : (
+              <MenuItem
+                leadingIcon={<Icon source={RESTART_ALT} size={18} />}
+                label={t("fileTree.resetWorkspace")}
+                destructive
+                onSelect={resetBrowserWorkspace}
+              />
+            )}
+            {() => {
+              const list = recentWorkspaces().filter((r) => r.exists).slice(0, 5);
+              if (list.length === 0) return null;
+              const current = workspacePath();
+              const disambiguators = buildWorkspaceDisambiguators(list);
+              return (
+                <>
+                  <MenuDivider />
+                  {list.map((item) => (
+                    <MenuItem
+                      label={item.name}
+                      trailingText={disambiguators.get(item.path) ?? undefined}
+                      role="menuitemradio"
+                      checked={current === item.path}
+                      leadingIcon={<Icon source={FOLDER} size={18} />}
+                      trailingIcon={
+                        current === item.path ? (
+                          <Icon source={CHECK} size={16} />
+                        ) : undefined
+                      }
+                      onSelect={() => openWorkspaceAt(item.path)}
+                    />
+                  ))}
+                </>
+              );
+            }}
+            <MenuDivider />
+            <MenuItem
+              leadingIcon={<Icon source={HOME} size={18} />}
+              label={t("welcome.backToWelcome")}
+              onSelect={closeWorkspace}
+            />
+          </Menu>
+        </Tooltip>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
           {platform.os === "web" ? (
