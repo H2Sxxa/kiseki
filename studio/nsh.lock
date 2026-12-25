@@ -19,8 +19,8 @@
       "name": "nsh-m3",
       "version": "0.3.0",
       "source": "git+https://github.com/H2Sxxa/nsh-m3?rev=main",
-      "commit": "de5f4334ac08c9b3d22dbb23048ef30e0cc53443",
-      "dir": "github.com/H2Sxxa/nsh-m3/de5f4334ac08",
+      "commit": "15e4ab5129f83a5d10a4ce3c9cfbfe2d74aa7d60",
+      "dir": "github.com/H2Sxxa/nsh-m3/15e4ab5129f8",
       "module": "nsh-m3",
       "exports": {
         "nsh-m3/icons": "src/icon/tsx/index.ts",

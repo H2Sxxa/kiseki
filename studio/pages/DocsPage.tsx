@@ -95,7 +95,7 @@ export function DocsPage() {
               </View>
 
               <SearchBar
-                size={32}
+                size="compact"
                 value={filterQuery()}
                 placeholder={t("docs.searchPlaceholder")}
                 onChange={({ value }) => filterQuery.set(value)}

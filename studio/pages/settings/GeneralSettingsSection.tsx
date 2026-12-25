@@ -1,10 +1,18 @@
-import { locale, signal, View } from "nsh";
+import { locale, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Button, ButtonGroup, ButtonGroupItem, Icon } from "nsh-m3";
+import { Fonts } from "nsh-fonts";
 import {
+  ButtonGroup,
+  ButtonGroupItem,
+  Combobox,
+  Icon,
+  type SelectItemContext,
+  type SelectOption,
+} from "nsh-m3";
+import {
+  CHECK,
   DARK_MODE,
   DESKTOP_WINDOWS,
-  EXPAND_MORE,
   LIGHT_MODE,
 } from "nsh-m3/icons/outlined";
 import {
@@ -15,6 +23,8 @@ import {
   setRenderStyle,
   setShowGrid,
   setThemePreference,
+  setUiFallbackFontPreference,
+  setUiFontPreference,
   showGridEnabled,
   themePreference,
   UI_FONT_GOOGLE_SANS_FLEX,
@@ -22,7 +32,7 @@ import {
   uiFallbackFontPreference,
   uiFontPreference,
 } from "../../store/studioStore";
-import { FontPickerDialog, type FontPickerMode } from "./FontPickerDialog";
+import { BUNDLED_GOOGLE_SANS_FLEX_FAMILY } from "../../ui/typography";
 import {
   SettingsCard,
   SettingsDivider,
@@ -31,34 +41,101 @@ import {
   SettingsSwitchRow,
 } from "./SettingsPrimitives";
 
-/** Theme, language, interface font, and 3D viewport preferences. */
+let cachedSystemFonts: string[] | null = null;
+
+function getSystemFonts(): string[] {
+  if (cachedSystemFonts !== null) return cachedSystemFonts;
+  cachedSystemFonts = Fonts.available() ? Fonts.families() : [];
+  return cachedSystemFonts;
+}
+
+function previewFamilyForOption(value: string): string | undefined {
+  if (value === UI_FONT_SYSTEM) return undefined;
+  if (value === UI_FONT_GOOGLE_SANS_FLEX) {
+    return BUNDLED_GOOGLE_SANS_FLEX_FAMILY;
+  }
+  return value;
+}
+
+function renderFontOption(item: SelectItemContext, sample: string) {
+  const previewFamily = previewFamilyForOption(item.value);
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 12,
+        width: "100%",
+      }}
+    >
+      <Text
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 13.5,
+          fontWeight: item.selected ? "600" : "400",
+          ...(previewFamily ? { fontFamily: previewFamily } : {}),
+        }}
+      >
+        {item.label}
+      </Text>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          flexShrink: 0,
+        }}
+      >
+        <Text
+          class={
+            item.selected
+              ? "text-m3-on-secondary-container"
+              : "text-m3-on-surface-variant"
+          }
+          style={{
+            fontSize: 12,
+            opacity: 0.78,
+            ...(previewFamily ? { fontFamily: previewFamily } : {}),
+          }}
+        >
+          {sample}
+        </Text>
+        {item.selected ? (
+          <Icon source={CHECK} size={18} color="onSecondaryContainer" />
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** Theme, language, interface fonts, and 3D viewport preferences. */
 export function GeneralSettingsSection() {
   const isZh = () => locale().toLowerCase().startsWith("zh");
-  const fontPickerOpen = signal(false);
-  const fontPickerMode = signal<FontPickerMode>("primary");
 
-  function openFontPicker(mode: FontPickerMode) {
-    fontPickerMode.set(mode);
-    fontPickerOpen.set(true);
+  function primaryFontOptions(): SelectOption[] {
+    return [
+      {
+        value: UI_FONT_GOOGLE_SANS_FLEX,
+        label: t("settings.general.fontGoogleFlex"),
+      },
+      {
+        value: UI_FONT_SYSTEM,
+        label: t("settings.general.fontSystem"),
+      },
+      ...getSystemFonts().map((family) => ({ value: family, label: family })),
+    ];
   }
 
-  function currentFontLabel(): string {
-    const pref = uiFontPreference();
-    if (pref === UI_FONT_GOOGLE_SANS_FLEX) {
-      return t("settings.general.fontGoogleFlex");
-    }
-    if (pref === UI_FONT_SYSTEM) {
-      return t("settings.general.fontSystem");
-    }
-    return pref;
-  }
-
-  function currentFallbackFontLabel(): string {
-    const pref = uiFallbackFontPreference();
-    if (pref === UI_FONT_SYSTEM) {
-      return t("settings.general.fontSystem");
-    }
-    return pref;
+  function fallbackFontOptions(): SelectOption[] {
+    return [
+      {
+        value: UI_FONT_SYSTEM,
+        label: t("settings.general.fontSystem"),
+      },
+      ...getSystemFonts().map((family) => ({ value: family, label: family })),
+    ];
   }
 
   return (
@@ -121,11 +198,19 @@ export function GeneralSettingsSection() {
             title={() => t("settings.general.font")}
             description={() => t("settings.general.fontDesc")}
           >
-            <Button
+            <Combobox
               variant="outlined"
-              label={currentFontLabel()}
-              trailingIcon={<Icon source={EXPAND_MORE} size={18} />}
-              onPress={() => openFontPicker("primary")}
+              size="compact"
+              clearable={false}
+              style={{ width: 280 }}
+              value={uiFontPreference()}
+              options={primaryFontOptions()}
+              placeholder={t("settings.general.fontSearchPlaceholder")}
+              emptyText={t("settings.general.fontEmpty")}
+              renderItem={(item) => renderFontOption(item, "AaBb")}
+              onChange={({ value }) => {
+                if (value) setUiFontPreference(value);
+              }}
             />
           </SettingsRow>
 
@@ -135,21 +220,23 @@ export function GeneralSettingsSection() {
             title={() => t("settings.general.fallbackFont")}
             description={() => t("settings.general.fallbackFontDesc")}
           >
-            <Button
+            <Combobox
               variant="outlined"
-              label={currentFallbackFontLabel()}
-              trailingIcon={<Icon source={EXPAND_MORE} size={18} />}
-              onPress={() => openFontPicker("fallback")}
+              size="compact"
+              clearable={false}
+              style={{ width: 280 }}
+              value={uiFallbackFontPreference()}
+              options={fallbackFontOptions()}
+              placeholder={t("settings.general.fontSearchPlaceholder")}
+              emptyText={t("settings.general.fontEmpty")}
+              renderItem={(item) => renderFontOption(item, "中文")}
+              onChange={({ value }) => {
+                if (value) setUiFallbackFontPreference(value);
+              }}
             />
           </SettingsRow>
         </SettingsCard>
       </View>
-
-      <FontPickerDialog
-        open={fontPickerOpen}
-        mode={fontPickerMode}
-        onDismiss={() => fontPickerOpen.set(false)}
-      />
 
       <View style={{ gap: 12 }}>
         <SettingsSectionHeader
