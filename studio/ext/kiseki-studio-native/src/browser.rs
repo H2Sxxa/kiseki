@@ -81,16 +81,10 @@ fn examples() -> Files {
         };
     }
     assets!(
-        "spells/astral_bloom.dmk",
-        "spells/laser_showcase.dmk",
-        "spells/light_breeze_clear_moon.dmk",
         "spells/master_spark.dmk",
         "spells/sentinel_prism.dmk",
-        "spells/showcase.dmk",
-        "spells/spell_demo.dmk",
         "spells/touhou_phantasm.dmk",
         "worlds/arena_demo.world",
-        "worlds/light_breeze_clear_moon.world",
         "worlds/master_spark.world",
         "worlds/sentinel_prism.world",
         "worlds/touhou_phantasm.world",
