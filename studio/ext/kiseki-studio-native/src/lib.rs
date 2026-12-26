@@ -16,6 +16,7 @@ mod browser;
 use browser as bridge;
 mod bloom;
 mod config;
+mod directives;
 mod docs;
 mod gpu_driven;
 mod mesh3d;

@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 use nsh_core::time::Instant;
 
 use kiseki_core::{
-    AdvancementConfig, AnalyticSolid, CompositeEnvironmentSnapshot, EnvironmentField, ReplayLog,
-    SimulationWorld, WallBarrier,
+    AdvancementConfig, AnalyticSolid, BindingKind, CompositeEnvironmentSnapshot, EnvironmentField,
+    ReplayLog, SimulationWorld, WallBarrier,
 };
-use kiseki_dsl::{DslError, compile_dmk_to_kir};
-use kiseki_ir::CURRENT_SCHEMA_VERSION;
+use kiseki_dsl::{DslError, compile_dmk_to_kir_with_params};
+use kiseki_ir::{CURRENT_SCHEMA_VERSION, KirProgram};
 use kiseki_lsp::diagnostics::{dmk_diagnostic, recover_dmk_diagnostics};
 use kiseki_render::{
     CameraSnapshot, ExportBatch, KisekiEngine, LodThresholds, TerrainBarrierContext,
@@ -27,6 +27,7 @@ use kiseki_world::{
 };
 
 use crate::config::AccelerationMode;
+use crate::directives::{PreviewDirectives, parse_preview_directives, resolve_directive_path};
 use crate::wgsl::parse_wgsl_asset_bindings;
 use workspace::discover_workspace_files;
 
@@ -258,6 +259,7 @@ pub struct StudioSession {
 
     // Deterministic kernel state
     kir_bytes: Option<Vec<u8>>,
+    active_directives: PreviewDirectives,
     rebuild_pending: bool,
     terrain: Option<TerrainSnapshot>,
     compiled_world: CompiledWorld,
@@ -375,6 +377,7 @@ impl StudioSession {
             draft_pending: false,
             recovery_error: None,
             kir_bytes: None,
+            active_directives: PreviewDirectives::default(),
             rebuild_pending: false,
             terrain: None,
             compiled_world: CompiledWorld::default(),
@@ -790,7 +793,18 @@ impl StudioSession {
     fn compile_dmk_source(&mut self, source: &str, update_diagnostics: bool) {
         self.recovery_error = None;
         self.revision = self.revision.wrapping_add(1);
-        let kir_bytes = match compile_dmk_to_kir(source) {
+        let directives = parse_preview_directives(source);
+        let directives_changed = self.active_directives != directives;
+        let param_map: std::collections::HashMap<String, f64> = directives
+            .params
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        let kir_bytes = match compile_dmk_to_kir_with_params(
+            source,
+            kiseki_dsl::CompileBudget::default(),
+            &param_map,
+        ) {
             Ok(bytes) => bytes,
             Err(error) => {
                 if update_diagnostics {
@@ -800,6 +814,7 @@ impl StudioSession {
                 return;
             }
         };
+        self.active_directives = directives;
         if update_diagnostics {
             self.diagnostics.clear();
         }
@@ -830,6 +845,7 @@ impl StudioSession {
         self.emit_schedules = parse_emit_schedules(source);
         self.telemetry.duration = parse_spell_duration(source).unwrap_or(12.0).max(1.0);
         if self.rebuild_pending
+            || directives_changed
             || world_changed
             || shader_changed
             || self.kir_bytes.as_ref() != Some(&kir_bytes)
@@ -878,7 +894,48 @@ impl StudioSession {
         let Some(kir_bytes) = &self.kir_bytes else {
             return;
         };
-        let host_bindings = parse_wgsl_asset_bindings(self.active_shader_source());
+        let mut host_bindings = parse_wgsl_asset_bindings(self.active_shader_source());
+        for tag in self.active_directives.tags.keys() {
+            host_bindings = host_bindings.support_tag(tag.as_str());
+        }
+        let dmk_rel = self
+            .files
+            .get(self.active_dmk)
+            .map(|f| f.rel_path.as_str())
+            .unwrap_or("");
+        for (sym, raw_path) in &self.active_directives.meshes {
+            let _resolved = resolve_directive_path(dmk_rel, raw_path);
+            if host_bindings.resolve(BindingKind::Asset, sym).is_none() {
+                host_bindings = host_bindings.bind(BindingKind::Asset, sym.as_str(), 0.0);
+            }
+        }
+        for (sym, raw_path) in &self.active_directives.textures {
+            let _resolved = resolve_directive_path(dmk_rel, raw_path);
+            if host_bindings.resolve(BindingKind::Asset, sym).is_none() {
+                host_bindings = host_bindings.bind(BindingKind::Asset, sym.as_str(), 0.0);
+            }
+        }
+        for (idx, (sym, target)) in self.active_directives.anchors.iter().enumerate() {
+            let slot = target.parse::<f64>().unwrap_or(idx as f64);
+            if host_bindings.resolve(BindingKind::Anchor, sym).is_none() {
+                host_bindings = host_bindings.bind(BindingKind::Anchor, sym.as_str(), slot);
+            }
+        }
+        // Gracefully bind any remaining host-custom `import asset { ... }` symbols (e.g. MC
+        // resource-pack assets) to default `orb` (0.0) so MC `.dmk` files preview cleanly in
+        // both Desktop and Web Studio without hard errors.
+        if let Ok(program) = KirProgram::decode(kir_bytes, CURRENT_SCHEMA_VERSION) {
+            for entry in &program.manifest.bindings {
+                if entry.kind == BindingKind::Asset
+                    && host_bindings
+                        .resolve(BindingKind::Asset, &entry.symbol)
+                        .is_none()
+                {
+                    host_bindings =
+                        host_bindings.bind(BindingKind::Asset, entry.symbol.as_str(), 0.0);
+                }
+            }
+        }
         let mut world = SimulationWorld::new();
         if let Err(err) = self.compiled_world.load_kir_into_world_with_bindings(
             &mut world,
