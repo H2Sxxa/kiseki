@@ -207,8 +207,7 @@ emitter e_named {
     }
 }
 
-spell mixed_attach {
-    duration: 6.0
+pattern mixed_attach {
     phase main {
         emit e_follow(at: 0.0)
         emit e_spawn(at: 0.0)
