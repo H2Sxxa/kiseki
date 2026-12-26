@@ -5,12 +5,16 @@ use kiseki_ir::Vec3;
 use crate::ast::{EmissionDecl, EmitterDecl, PatternDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern};
 use crate::error::DslError;
 use crate::parser::const_expr::ConstEnv;
-use crate::parser::{parse_f64, parse_named_block_header, parse_u32, parse_vec3, split_top_level};
+use crate::parser::{
+    ShotEnv, parse_f64, parse_named_block_header, parse_u32, parse_vec3, resolve_shot_ref,
+    split_top_level,
+};
 
 pub(crate) fn parse_emitter_block(
     lines: &[(usize, &str)],
     start_idx: usize,
     consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
 ) -> Result<(EmitterDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let name = parse_named_block_header(header, "emitter", header_line)?.to_string();
@@ -30,7 +34,7 @@ pub(crate) fn parse_emitter_block(
             break;
         }
         if text.starts_with("repeat ") {
-            let (emission, next_idx) = parse_repeat_block(lines, idx, consts)?;
+            let (emission, next_idx) = parse_repeat_block(lines, idx, consts, shot_env)?;
             emissions.push(emission);
             idx = next_idx;
         } else {
@@ -244,6 +248,7 @@ pub(crate) fn parse_repeat_block(
     lines: &[(usize, &str)],
     start_idx: usize,
     consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
 ) -> Result<(EmissionDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let after_kw = header.strip_prefix("repeat ").ok_or_else(|| DslError::Parse {
@@ -272,7 +277,7 @@ pub(crate) fn parse_repeat_block(
         let (pattern, t_birth, collision_group, collision_mask) =
             parse_pattern_call(pattern_part.trim(), header_line, consts)?;
         let mut branches = Vec::new();
-        parse_repeat_branch_stmt(body_part.trim(), header_line, &mut branches, true)?;
+        parse_repeat_branch_stmt(body_part.trim(), header_line, &mut branches, true, consts, shot_env)?;
         return Ok((
             EmissionDecl {
                 line: header_line,
@@ -318,7 +323,7 @@ pub(crate) fn parse_repeat_block(
             closed = true;
             break;
         }
-        parse_repeat_branch_stmt(text, line_no, &mut branches, false)?;
+        parse_repeat_branch_stmt(text, line_no, &mut branches, false, consts, shot_env)?;
     }
 
     if !closed {
@@ -368,12 +373,14 @@ fn parse_repeat_branch_stmt(
     line_no: usize,
     branches: &mut Vec<String>,
     allow_bare_shot: bool,
+    consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
 ) -> Result<(), DslError> {
     if let Some(inner) = text.strip_prefix("alt(").and_then(|s| s.strip_suffix(')')) {
         for item in split_top_level(inner, ',') {
             let trimmed = item.trim();
             if !trimmed.is_empty() {
-                branches.push(trimmed.to_string());
+                branches.push(resolve_shot_ref(trimmed, line_no, consts, shot_env)?);
             }
         }
         return Ok(());
@@ -381,17 +388,19 @@ fn parse_repeat_branch_stmt(
     if let Some(inner) = text.strip_prefix("emit(").and_then(|s| s.strip_suffix(')')) {
         let trimmed = inner.trim();
         if !trimmed.is_empty() {
-            branches.push(trimmed.to_string());
+            branches.push(resolve_shot_ref(trimmed, line_no, consts, shot_env)?);
         }
         return Ok(());
     }
-    if allow_bare_shot
-        && !text.is_empty()
-        && !text.contains(char::is_whitespace)
-        && !text.contains('(')
-    {
-        branches.push(text.to_string());
-        return Ok(());
+    if allow_bare_shot && !text.is_empty() {
+        if text.contains('(') && text.ends_with(')') {
+            branches.push(resolve_shot_ref(text, line_no, consts, shot_env)?);
+            return Ok(());
+        }
+        if !text.contains(char::is_whitespace) && !text.contains('(') {
+            branches.push(text.to_string());
+            return Ok(());
+        }
     }
     Err(DslError::Parse {
         line: line_no,

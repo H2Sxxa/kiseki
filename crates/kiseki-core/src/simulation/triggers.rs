@@ -514,6 +514,9 @@ impl SimulationWorld {
             axial_velocity,
         } = *traj
             && patch.acceleration.is_none()
+            && patch.set_speed.is_none()
+            && patch.turn_yaw_rad.is_none()
+            && patch.turn_pitch_rad.is_none()
         {
             let base_w = self
                 .unit_base_omega
@@ -547,7 +550,20 @@ impl SimulationWorld {
             .get(&unit)
             .copied()
             .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-        let next_vel = if let Some(scale) = patch.speed_scale {
+        let base_vel = if let Some(explicit_speed) = patch.set_speed {
+            if explicit_speed <= 1e-9 {
+                Vec3::ZERO
+            } else if cur_speed > 1e-9 {
+                let s = explicit_speed / cur_speed;
+                Vec3::new(cur_vel.x * s, cur_vel.y * s, cur_vel.z * s)
+            } else {
+                Vec3::new(
+                    base_dir.x * explicit_speed,
+                    base_dir.y * explicit_speed,
+                    base_dir.z * explicit_speed,
+                )
+            }
+        } else if let Some(scale) = patch.speed_scale {
             let target_speed = base_speed * scale;
             if target_speed <= 1e-9 {
                 Vec3::ZERO
@@ -563,6 +579,15 @@ impl SimulationWorld {
             }
         } else {
             cur_vel
+        };
+        let next_vel = if patch.turn_yaw_rad.is_some() || patch.turn_pitch_rad.is_some() {
+            rotate_velocity_yaw_pitch(
+                base_vel,
+                patch.turn_yaw_rad.unwrap_or(0.0),
+                patch.turn_pitch_rad.unwrap_or(0.0),
+            )
+        } else {
+            base_vel
         };
         if let Some(acc) = patch.acceleration {
             Ok(TrajectoryPrimitive::constant_acceleration(cur_pos, next_vel, acc)?)
@@ -643,4 +668,23 @@ impl SimulationWorld {
         }
         false
     }
+}
+
+/// Rotates a 3D velocity vector by `yaw_rad` around `+Y` and `pitch_rad` in its vertical plane.
+fn rotate_velocity_yaw_pitch(vel: Vec3, yaw_rad: f64, pitch_rad: f64) -> Vec3 {
+    let speed = (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z).sqrt();
+    if speed <= 1e-12 {
+        return Vec3::ZERO;
+    }
+    let horiz = (vel.x * vel.x + vel.z * vel.z).sqrt();
+    let cur_yaw = (-vel.z).atan2(vel.x);
+    let cur_pitch = vel.y.atan2(horiz);
+    let new_yaw = cur_yaw + yaw_rad;
+    let new_pitch = (cur_pitch + pitch_rad).clamp(
+        -core::f64::consts::FRAC_PI_2 + 1e-4,
+        core::f64::consts::FRAC_PI_2 - 1e-4,
+    );
+    let (sin_y, cos_y) = new_yaw.sin_cos();
+    let (sin_p, cos_p) = new_pitch.sin_cos();
+    Vec3::new(speed * cos_p * cos_y, speed * sin_p, -speed * cos_p * sin_y)
 }

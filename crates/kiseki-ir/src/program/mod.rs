@@ -130,6 +130,12 @@ impl LifecycleAction {
 pub struct TriggerPatch {
     /// Optional speed multiplier relative to the unit's original base speed (e.g. `0.25` slow, `1.0` restore).
     pub speed_scale: Option<f64>,
+    /// Optional explicit outgoing speed in world units/second (`>= 0.0`, overrides `speed_scale`).
+    pub set_speed: Option<f64>,
+    /// Optional yaw turn delta in radians applied to the outgoing velocity vector around `+Y`.
+    pub turn_yaw_rad: Option<f64>,
+    /// Optional pitch turn delta in radians applied to the outgoing velocity vector.
+    pub turn_pitch_rad: Option<f64>,
     /// Optional angular velocity multiplier for orbital `CircularArc` trajectories (modifies angular momentum).
     pub angular_scale: Option<f64>,
     /// Optional explicit angular velocity override in radians/second for `CircularArc` trajectories.

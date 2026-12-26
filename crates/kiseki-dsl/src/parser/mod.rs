@@ -6,13 +6,24 @@ mod expr;
 mod pattern;
 mod shot;
 
+use std::collections::HashMap;
+
 use kiseki_ir::{BindingKind, Vec3};
 
-use crate::ast::{BindingDecl, DmkModule};
+use crate::ast::{BindingDecl, DmkModule, ShotDecl};
 use crate::error::DslError;
-use crate::parser::const_expr::{ConstEnv, eval_f64_expr};
+use crate::parser::const_expr::{ConstEnv, ConstVal, eval_f64_expr};
 use crate::parser::pattern::{parse_emitter_block, parse_pattern_block, parse_repeat_block};
-use crate::parser::shot::parse_shot_block;
+use crate::parser::shot::{
+    ShotTemplate, instantiate_shot_call, parse_shot_block, try_parse_shot_template,
+};
+
+/// Mutable environment passed to repeat/shot parsers for compile-time parameterized shot instantiation.
+pub(crate) struct ShotEnv<'a> {
+    pub(crate) lines: &'a [(usize, &'a str)],
+    pub(crate) shots: &'a mut Vec<ShotDecl>,
+    pub(crate) templates: &'a HashMap<String, ShotTemplate>,
+}
 
 /// Parses a `.dmk` source string into a [`DmkModule`] AST.
 pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
@@ -24,6 +35,7 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
     let mut bindings = Vec::new();
     let mut required_tags = Vec::new();
     let mut shots = Vec::new();
+    let mut shot_templates: HashMap<String, ShotTemplate> = HashMap::new();
     let mut emitters = Vec::new();
     let mut patterns = Vec::new();
     let mut emissions = Vec::new();
@@ -43,11 +55,33 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
             required_tags.extend(parsed_tags);
             idx = next_idx;
         } else if text.starts_with("shot ") {
-            let (parsed, next_idx) = parse_shot_block(&lines, idx, &shots, &consts)?;
-            shots.push(parsed);
-            idx = next_idx;
+            if let Some((tmpl, next_idx)) = try_parse_shot_template(&lines, idx)? {
+                if shot_templates.contains_key(&tmpl.name) {
+                    return Err(DslError::DuplicateShot {
+                        name: tmpl.name,
+                        line: line_no,
+                    });
+                }
+                shot_templates.insert(tmpl.name.clone(), tmpl);
+                idx = next_idx;
+            } else {
+                let mut shot_env = ShotEnv {
+                    lines: &lines,
+                    shots: &mut shots,
+                    templates: &shot_templates,
+                };
+                let (parsed, next_idx) =
+                    parse_shot_block(&lines, idx, None, &consts, &mut shot_env)?;
+                shots.push(parsed);
+                idx = next_idx;
+            }
         } else if text.starts_with("emitter ") {
-            let (parsed, next_idx) = parse_emitter_block(&lines, idx, &consts)?;
+            let mut shot_env = ShotEnv {
+                lines: &lines,
+                shots: &mut shots,
+                templates: &shot_templates,
+            };
+            let (parsed, next_idx) = parse_emitter_block(&lines, idx, &consts, &mut shot_env)?;
             emitters.push(parsed);
             idx = next_idx;
         } else if text.starts_with("pattern ") {
@@ -55,7 +89,12 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
             patterns.push(parsed);
             idx = next_idx;
         } else if text.starts_with("repeat ") {
-            let (parsed, next_idx) = parse_repeat_block(&lines, idx, &consts)?;
+            let mut shot_env = ShotEnv {
+                lines: &lines,
+                shots: &mut shots,
+                templates: &shot_templates,
+            };
+            let (parsed, next_idx) = parse_repeat_block(&lines, idx, &consts, &mut shot_env)?;
             emissions.push(parsed);
             idx = next_idx;
         } else {
@@ -74,6 +113,20 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
         patterns,
         emissions,
     })
+}
+
+pub(crate) fn resolve_shot_ref(
+    expr: &str,
+    line_no: usize,
+    consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
+) -> Result<String, DslError> {
+    let trimmed = expr.trim();
+    if trimmed.contains('(') && trimmed.ends_with(')') {
+        instantiate_shot_call(trimmed, line_no, consts, shot_env)
+    } else {
+        Ok(trimmed.to_owned())
+    }
 }
 
 fn parse_let_decl(rest: &str, line_no: usize, consts: &mut ConstEnv) -> Result<(), DslError> {
@@ -97,9 +150,34 @@ fn parse_let_decl(rest: &str, line_no: usize, consts: &mut ConstEnv) -> Result<(
             message: format!("duplicate constant '{name}'"),
         });
     }
-    let val = eval_f64_expr(expr_raw.trim(), consts, line_no)?;
+    let val = eval_const_val(expr_raw.trim(), consts, line_no)?;
     consts.insert(name.to_owned(), val);
     Ok(())
+}
+
+pub(crate) fn eval_const_val(
+    expr: &str,
+    consts: &ConstEnv,
+    line_no: usize,
+) -> Result<ConstVal, DslError> {
+    let trimmed = expr.trim();
+    if let Some(&existing) = consts.get(trimmed) {
+        return Ok(existing);
+    }
+    if trimmed.starts_with("rgb(")
+        || trimmed.starts_with("rgba(")
+        || trimmed.starts_with("hsv(")
+        || trimmed.starts_with("hsva(")
+        || trimmed.starts_with("hex(")
+    {
+        return Ok(ConstVal::Color(parse_color(trimmed, line_no, consts)?));
+    }
+    if let Some(inner) = trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+        && split_top_level(inner, ',').len() == 3
+    {
+        return Ok(ConstVal::Vec3(parse_vec3(trimmed, line_no, consts)?));
+    }
+    Ok(ConstVal::Scalar(eval_f64_expr(trimmed, consts, line_no)?))
 }
 
 fn parse_binding_kind(kind_str: &str, line_no: usize) -> Result<BindingKind, DslError> {
@@ -382,17 +460,26 @@ pub(crate) fn split_top_level(input: &str, delim: char) -> Vec<&str> {
     parts
 }
 
-/// Parses a 3D vector `(x, y, z)` (outer parentheses optional).
+/// Parses a 3D vector `(x, y, z)` (outer parentheses optional) or a `let` vector constant.
 pub(crate) fn parse_vec3(
     text: &str,
     line: usize,
     consts: &ConstEnv,
 ) -> Result<Vec3, DslError> {
-    let inner = text
-        .trim()
+    let trimmed = text.trim();
+    if let Some(&val) = consts.get(trimmed) {
+        return match val {
+            ConstVal::Vec3(v) => Ok(v),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("constant '{trimmed}' is not a 3D vector"),
+            }),
+        };
+    }
+    let inner = trimmed
         .strip_prefix('(')
         .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or(text.trim());
+        .unwrap_or(trimmed);
     let coords = split_top_level(inner, ',');
     if coords.len() != 3 {
         return Err(DslError::Parse {
@@ -417,6 +504,15 @@ pub(crate) fn parse_color(
     consts: &ConstEnv,
 ) -> Result<[f32; 4], DslError> {
     let trimmed = text.trim();
+    if let Some(&val) = consts.get(trimmed) {
+        return match val {
+            ConstVal::Color(rgba) => Ok(rgba),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("constant '{trimmed}' is not a color"),
+            }),
+        };
+    }
     if let Some(inner) = strip_call(trimmed, "rgb") {
         let comps = split_top_level(inner, ',');
         if comps.len() != 3 {

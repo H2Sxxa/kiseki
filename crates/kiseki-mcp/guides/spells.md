@@ -64,7 +64,20 @@ shot variant_star : base_orb {
     color: hex("#FF59C7")
     asset: star_5
 }
+
+// Parameterized compile-time shot template (accepts scalar, color, or vec3 args):
+shot colored_star(hue, spd) {
+    trajectory: linear(spd)
+    sdf: sphere(0.24)
+    lifetime: 4.0
+    color: hsv(hue, 0.85, 1.0)
+    asset: star_5
+}
+// Instantiate inline inside `repeat ... : alt(colored_star(48.0, 10.0), colored_star(hue: 190.0, spd: 11.0))`
+// or inherit via `shot rose : colored_star(320.0, 9.5) { emissive: 2.8 }`.
 ```
+
+`let` constants support scalars (`let SPEED = 8.0`), colors (`let CYAN = hsv(190.0, 0.85, 1.0)`), and 3D vectors (`let MUZZLE = (1.5, 0.0, 0.0)`).
 
 ### Supported `trajectory` Primitives
 - `static()` or `static((x, y, z))` or `static(origin: (x, y, z))`
@@ -77,7 +90,9 @@ shot variant_star : base_orb {
 
 ### Supported `sdf` Primitives & Combinators (Compile-Time Lipschitz Validated)
 - `sphere(radius)` or `sphere(radius: r)` — `L = 1.0`.
-- `capsule((ax, ay, az), (bx, by, bz), radius: r)` (or `capsule(start: (...), end: (...), radius: r)`) — `L = 1.0`; also renders as a continuous 3D volumetric beam / loose laser.
+- `beam(length: len, radius: r)` (or `beam(len, r)` / `beam(length: len, radius: r, centered: true)`) — concise volumetric beam/laser sugar lowering to a `capsule` along `+X`.
+- `ring(radius)` or `ring(radius: r)` — concise shockwave ring sugar (pairs with `asset: energy_ring`).
+- `capsule((ax, ay, az), (bx, by, bz), radius: r)` (or `capsule(start: (...), end: (...), radius: r)`) — `L = 1.0`; arbitrary 3D volumetric beam / loose laser.
 - `union(a, b)` — exact CSG union.
 - `smooth_union(a, b, k)` — smooth minimum blend with radius `k`.
 - `domain_scale(child, factor)` — scales domain (`L / factor`).
@@ -126,6 +141,8 @@ on time(0.6): homing(player, 9.0)
 
 Available statements inside `on enter(...)` / `on exit(...)` / `on time(t)` blocks (one per line):
 - `speed_scale: <f64>` (`0.0` freezes in place; subsequent `> 0` resumes along original heading)
+- `set_speed: <f64>` (explicit outgoing speed in world units/s, overrides `speed_scale`)
+- `turn(yaw: <deg>, pitch: <deg>)` or `turn(<yaw_deg>[, <pitch_deg>])` (analytical heading rotation at the split timestamp)
 - `angular_scale: <f64>` / `angular_velocity: <deg/s>` (for `arc` trajectories)
 - `accel: (ax, ay, az)` (apply constant acceleration from split timestamp)
 - `color: rgb(...) | rgba(...) | hsv(...) | hsva(...) | hex(...)`
@@ -162,7 +179,7 @@ emitter double_helix {
 All 10 patterns accept optional `at: <f64>` (local birth delay), `group: <u32>`, `mask: <u32>`:
 - `point(x: dx, y: dy, z: dz, yaw: deg, pitch: deg)` — single or stacked point emission.
 - `ring(radius: r, phase: deg, tilt: deg)` — horizontal or 3D tilted ring (`tilt` around X).
-- `fan(spread: deg, radius: r, phase: deg, pitch: deg)` — angular arc (`phase: -spread / 2` centers on `+X`; pairs with `aim:` for odd/even aimed fans).
+- `fan(spread: deg, radius: r, phase: deg, pitch: deg)` — angular arc auto-centered on `+X` (`[-spread/2, +spread/2]` plus optional `phase` offset; pairs with `aim:` for odd/even aimed fans).
 - `sphere(radius: r, phase: deg)` — uniform 3D Fibonacci spherical shell.
 - `spiral(turns: n, radius_start: r0, radius_end: r1, dt: s, phase: deg)` — time-staggered spiral stream.
 - `line(start: (x0, y0, z0), end: (x1, y1, z1), yaw: deg, pitch: deg)` — evenly spaced linear curtain / volley wall.

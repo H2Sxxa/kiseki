@@ -10,30 +10,169 @@ use crate::error::DslError;
 use crate::parser::const_expr::ConstEnv;
 use crate::parser::expr::{parse_sdf_expr, parse_trajectory_expr};
 use crate::parser::{
-    parse_color, parse_f32, parse_f64, parse_u32, parse_vec3, split_top_level, strip_call,
+    ShotEnv, eval_const_val, parse_color, parse_f32, parse_f64, parse_u32, parse_vec3,
+    resolve_shot_ref, split_top_level, strip_call,
 };
+
+/// Parameterized `shot name(p1, p2) [: base] { ... }` template stored for compile-time expansion.
+#[derive(Clone, Debug)]
+pub(crate) struct ShotTemplate {
+    pub(crate) name: String,
+    pub(crate) params: Vec<String>,
+    pub(crate) start_idx: usize,
+}
+
+/// Checks if `lines[start_idx]` declares a parameterized `shot name(p1, ...) { ... }`.
+/// If so, records the template and returns `(Some(template), next_idx)` after its closing `}`.
+pub(crate) fn try_parse_shot_template(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+) -> Result<Option<(ShotTemplate, usize)>, DslError> {
+    let (header_line, header) = lines[start_idx];
+    let (name, params, _) = parse_shot_header_full(header, header_line)?;
+    if params.is_empty() {
+        return Ok(None);
+    }
+    let mut depth = 1usize;
+    let mut idx = start_idx + 1;
+    while idx < lines.len() {
+        let text = lines[idx].1;
+        idx += 1;
+        if text.ends_with('{') {
+            depth += 1;
+        } else if text == "}" {
+            depth -= 1;
+            if depth == 0 {
+                return Ok(Some((
+                    ShotTemplate {
+                        name,
+                        params,
+                        start_idx,
+                    },
+                    idx,
+                )));
+            }
+        }
+    }
+    Err(DslError::Parse {
+        line: header_line,
+        message: format!("unclosed parameterized shot template '{name}'"),
+    })
+}
+
+/// Instantiates a parameterized shot call `name(a1, a2)` or `name(p1: a1, p2: a2)` at compile time.
+pub(crate) fn instantiate_shot_call(
+    call: &str,
+    line_no: usize,
+    consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
+) -> Result<String, DslError> {
+    let (raw_name, rest) = call.split_once('(').ok_or_else(|| DslError::Parse {
+        line: line_no,
+        message: format!("expected parameterized shot call 'name(...)', found '{call}'"),
+    })?;
+    let args_str = rest.strip_suffix(')').ok_or_else(|| DslError::Parse {
+        line: line_no,
+        message: format!("missing closing ')' in shot call '{call}'"),
+    })?;
+    let tmpl_name = raw_name.trim();
+    let tmpl = shot_env
+        .templates
+        .get(tmpl_name)
+        .cloned()
+        .ok_or_else(|| DslError::UnknownShot {
+            name: tmpl_name.to_owned(),
+            line: line_no,
+        })?;
+
+    let mut local_consts = consts.clone();
+    let mut bound = vec![false; tmpl.params.len()];
+    let raw_args: Vec<&str> = if args_str.trim().is_empty() {
+        Vec::new()
+    } else {
+        split_top_level(args_str, ',')
+    };
+    if raw_args.len() != tmpl.params.len() {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!(
+                "shot template '{tmpl_name}' expects {} argument(s), found {}",
+                tmpl.params.len(),
+                raw_args.len()
+            ),
+        });
+    }
+    for (idx, raw) in raw_args.iter().enumerate() {
+        let arg = raw.trim();
+        let (param_idx, val_expr) = if let Some((k, v)) = arg.split_once(':') {
+            let key = k.trim();
+            let pos = tmpl
+                .params
+                .iter()
+                .position(|p| p == key)
+                .ok_or_else(|| DslError::Parse {
+                    line: line_no,
+                    message: format!("unknown parameter '{key}' for shot template '{tmpl_name}'"),
+                })?;
+            (pos, v.trim())
+        } else {
+            (idx, arg)
+        };
+        if bound[param_idx] {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "duplicate argument for parameter '{}' in shot template '{tmpl_name}'",
+                    tmpl.params[param_idx]
+                ),
+            });
+        }
+        bound[param_idx] = true;
+        let val = eval_const_val(val_expr, consts, line_no)?;
+        local_consts.insert(tmpl.params[param_idx].clone(), val);
+    }
+
+    let synthetic_name = format!("__inst_{tmpl_name}_{}", shot_env.shots.len());
+    let (decl, _) = parse_shot_block(
+        shot_env.lines,
+        tmpl.start_idx,
+        Some(synthetic_name.clone()),
+        &local_consts,
+        shot_env,
+    )?;
+    shot_env.shots.push(decl);
+    Ok(synthetic_name)
+}
 
 pub(crate) fn parse_shot_block(
     lines: &[(usize, &str)],
     start_idx: usize,
-    prior_shots: &[ShotDecl],
+    override_name: Option<String>,
     consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
 ) -> Result<(ShotDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
-    let (name, base_name) = parse_shot_header(header, header_line)?;
+    let (parsed_name, _, base_expr) = parse_shot_header_full(header, header_line)?;
+    let name = override_name.unwrap_or(parsed_name);
 
-    let inherited = match base_name {
-        Some(base) => Some(
-            prior_shots
-                .iter()
-                .find(|s| s.name == base)
-                .ok_or_else(|| DslError::UnknownShot {
-                    name: base.to_owned(),
-                    line: header_line,
-                })?,
-        ),
+    let inherited_owned = match base_expr {
+        Some(base) => {
+            let resolved_base = resolve_shot_ref(&base, header_line, consts, shot_env)?;
+            Some(
+                shot_env
+                    .shots
+                    .iter()
+                    .find(|s| s.name == resolved_base)
+                    .cloned()
+                    .ok_or_else(|| DslError::UnknownShot {
+                        name: resolved_base,
+                        line: header_line,
+                    })?,
+            )
+        }
         None => None,
     };
+    let inherited = inherited_owned.as_ref();
 
     let mut trajectory: Option<TrajectoryExpr> = inherited.map(|b| b.trajectory.clone());
     let mut sdf: Option<SdfExpr> = inherited.map(|b| b.sdf.clone());
@@ -179,37 +318,87 @@ pub(crate) fn parse_shot_block(
     ))
 }
 
-fn parse_shot_header(header: &str, line: usize) -> Result<(String, Option<String>), DslError> {
+fn parse_shot_header_full(
+    header: &str,
+    line: usize,
+) -> Result<(String, Vec<String>, Option<String>), DslError> {
     let rest = header
         .strip_prefix("shot ")
         .and_then(|s| s.strip_suffix('{'))
         .map(str::trim)
         .ok_or_else(|| DslError::Parse {
             line,
-            message: "expected 'shot <name> [: <base>] {'".to_owned(),
+            message: "expected 'shot <name>[(p1, ...)] [: <base>] {'".to_owned(),
         })?;
-    if let Some((child, base)) = rest.split_once(':') {
-        let child = child.trim();
-        let base = base.trim();
-        if child.is_empty()
-            || child.contains(char::is_whitespace)
-            || base.is_empty()
-            || base.contains(char::is_whitespace)
-        {
+    let (lhs, base) = match split_header_inheritance(rest) {
+        Some((c, b)) => {
+            let b = b.trim();
+            if b.is_empty() {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("missing base shot after ':' in 'shot {rest}'"),
+                });
+            }
+            (c.trim(), Some(b.to_owned()))
+        }
+        None => (rest, None),
+    };
+    if let Some((raw_name, param_rest)) = lhs.split_once('(') {
+        let raw_name = raw_name.trim();
+        let params_str = param_rest.strip_suffix(')').ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("unclosed parameter list in 'shot {rest}'"),
+        })?;
+        if raw_name.is_empty() || raw_name.contains(char::is_whitespace) {
             return Err(DslError::Parse {
                 line,
-                message: format!("invalid shot inheritance header 'shot {rest}'"),
+                message: format!("invalid shot identifier '{raw_name}'"),
             });
         }
-        return Ok((child.to_owned(), Some(base.to_owned())));
+        let mut params = Vec::new();
+        for p in params_str.split(',') {
+            let p = p.trim();
+            if p.is_empty() {
+                continue;
+            }
+            if !p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                || !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("invalid shot parameter name '{p}'"),
+                });
+            }
+            params.push(p.to_owned());
+        }
+        if params.is_empty() {
+            return Err(DslError::Parse {
+                line,
+                message: format!("empty parameter list in 'shot {rest}'"),
+            });
+        }
+        return Ok((raw_name.to_owned(), params, base));
     }
-    if rest.is_empty() || rest.contains(char::is_whitespace) {
+    if lhs.is_empty() || lhs.contains(char::is_whitespace) {
         return Err(DslError::Parse {
             line,
-            message: format!("invalid shot identifier '{rest}'"),
+            message: format!("invalid shot identifier '{lhs}'"),
         });
     }
-    Ok((rest.to_owned(), None))
+    Ok((lhs.to_owned(), Vec::new(), base))
+}
+
+fn split_header_inheritance(rest: &str) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (idx, ch) in rest.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => return Some((&rest[..idx], &rest[idx + 1..])),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn parse_symbol(value: &str, field: &str, line_no: usize) -> Result<String, DslError> {
@@ -650,10 +839,18 @@ fn apply_trigger_patch_line(
         patch.lifecycle = LifecycleAction::Kill;
         return Ok(());
     }
+    if let Some(args) = strip_call(text, "turn") {
+        let (yaw_deg, pitch_deg) = parse_turn_args(args, line_no, consts)?;
+        patch.turn_yaw_rad = Some(yaw_deg.to_radians());
+        if pitch_deg != 0.0 {
+            patch.turn_pitch_rad = Some(pitch_deg.to_radians());
+        }
+        return Ok(());
+    }
     let (k, v) = text.split_once(':').ok_or_else(|| DslError::Parse {
         line: line_no,
         message: format!(
-            "expected 'key: value', 'reset[(all|style|speed)]', or 'kill' inside trigger block, got '{text}'"
+            "expected 'key: value', 'turn(...)', 'reset[(all|style|speed)]', or 'kill' inside trigger block, got '{text}'"
         ),
     })?;
     match k.trim() {
@@ -666,6 +863,16 @@ fn apply_trigger_patch_line(
                 });
             }
             patch.speed_scale = Some(scale);
+        }
+        "set_speed" | "speed" => {
+            let spd = parse_f64(v.trim(), line_no, consts)?;
+            if !spd.is_finite() || spd < 0.0 {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "set_speed must be finite and >= 0".to_owned(),
+                });
+            }
+            patch.set_speed = Some(spd);
         }
         "angular_scale" => {
             let scale = parse_f64(v.trim(), line_no, consts)?;
@@ -858,4 +1065,40 @@ fn parse_timed_action(
         target_tag,
         speed,
     })
+}
+
+fn parse_turn_args(
+    args: &str,
+    line_no: usize,
+    consts: &ConstEnv,
+) -> Result<(f64, f64), DslError> {
+    let parts = split_top_level(args, ',');
+    if parts.is_empty() || parts.len() > 2 || args.trim().is_empty() {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!("turn(...) expects 'turn(yaw_deg[, pitch_deg])' or 'turn(yaw: d, pitch: d)', found '{args}'"),
+        });
+    }
+    let mut yaw = 0.0;
+    let mut pitch = 0.0;
+    for (idx, raw) in parts.iter().enumerate() {
+        let arg = raw.trim();
+        if let Some((k, v)) = arg.split_once(':') {
+            match k.trim() {
+                "yaw" => yaw = parse_f64(v.trim(), line_no, consts)?,
+                "pitch" => pitch = parse_f64(v.trim(), line_no, consts)?,
+                other => {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!("unknown turn(...) argument '{other}'"),
+                    });
+                }
+            }
+        } else if idx == 0 {
+            yaw = parse_f64(arg, line_no, consts)?;
+        } else {
+            pitch = parse_f64(arg, line_no, consts)?;
+        }
+    }
+    Ok((yaw, pitch))
 }

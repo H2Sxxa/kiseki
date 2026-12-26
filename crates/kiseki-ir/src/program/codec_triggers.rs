@@ -188,6 +188,24 @@ pub(crate) fn encode_trigger_patch(out: &mut Vec<u8>, patch: &TriggerPatch) -> R
     )?;
     write_opt_f64(
         out,
+        patch.set_speed,
+        |s| s.is_finite() && s >= 0.0,
+        "TriggerPatch set_speed must be finite and >= 0",
+    )?;
+    write_opt_f64(
+        out,
+        patch.turn_yaw_rad,
+        f64::is_finite,
+        "TriggerPatch turn_yaw_rad must be finite",
+    )?;
+    write_opt_f64(
+        out,
+        patch.turn_pitch_rad,
+        f64::is_finite,
+        "TriggerPatch turn_pitch_rad must be finite",
+    )?;
+    write_opt_f64(
+        out,
         patch.angular_scale,
         f64::is_finite,
         "TriggerPatch angular_scale must be finite",
@@ -222,6 +240,24 @@ pub(crate) fn decode_trigger_patch(cursor: &mut ByteCursor<'_>) -> Result<Trigge
         "decoded TriggerPatch speed_scale is invalid",
         "invalid TriggerPatch speed_scale flag",
     )?;
+    let set_speed = read_opt_f64(
+        cursor,
+        |s| s.is_finite() && s >= 0.0,
+        "decoded TriggerPatch set_speed is invalid",
+        "invalid TriggerPatch set_speed flag",
+    )?;
+    let turn_yaw_rad = read_opt_f64(
+        cursor,
+        f64::is_finite,
+        "decoded TriggerPatch turn_yaw_rad is non-finite",
+        "invalid TriggerPatch turn_yaw_rad flag",
+    )?;
+    let turn_pitch_rad = read_opt_f64(
+        cursor,
+        f64::is_finite,
+        "decoded TriggerPatch turn_pitch_rad is non-finite",
+        "invalid TriggerPatch turn_pitch_rad flag",
+    )?;
     let angular_scale = read_opt_f64(
         cursor,
         f64::is_finite,
@@ -252,6 +288,9 @@ pub(crate) fn decode_trigger_patch(cursor: &mut ByteCursor<'_>) -> Result<Trigge
     let lifecycle = LifecycleAction::from_tag(cursor.read_u8()?)?;
     Ok(TriggerPatch {
         speed_scale,
+        set_speed,
+        turn_yaw_rad,
+        turn_pitch_rad,
         angular_scale,
         angular_velocity_rad,
         acceleration,

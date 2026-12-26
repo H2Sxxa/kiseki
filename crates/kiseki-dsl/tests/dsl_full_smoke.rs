@@ -430,3 +430,74 @@ fn math_builtins_hsv_new_patterns_wave_and_hit_policy_roundtrip() {
     assert!(compile_dmk_to_program("shot s { trajectory: linear(1.0)\n sdf: sphere(0.1)\n lifetime: 1.0 }\nspell old { emit s(at: 0.0) }").is_err());
     assert!(compile_dmk_to_program("shot s { trajectory: linear(1.0)\n sdf: sphere(0.1)\n lifetime: 1.0 }\npattern bad { duration: 5.0\n emit s(at: 0.0) }").is_err());
 }
+
+#[test]
+fn typed_let_parameterized_shots_beam_ring_and_turn_triggers() {
+    let src = r#"
+        import asset { star_5, beam_rainbow, energy_ring }
+
+        let CYAN = hsv(190.0, 0.85, 1.0)
+        let MUZZLE = (0.5, 0.0, 0.0)
+
+        shot main_beam {
+            trajectory: static(MUZZLE)
+            sdf: beam(length: 32.0, radius: 1.5)
+            lifetime: 4.0
+            color: CYAN
+            emissive: 3.2
+            asset: beam_rainbow
+            hit: pierce
+        }
+
+        shot shock_ring {
+            trajectory: linear(16.0)
+            sdf: ring(2.2)
+            lifetime: 1.5
+            color: CYAN
+            asset: energy_ring
+            hit: none
+        }
+
+        shot colored_star(hue, spd) {
+            trajectory: linear(spd)
+            sdf: sphere(0.25)
+            lifetime: 3.0
+            color: hsv(hue, 0.85, 1.0)
+            asset: star_5
+            on time(0.6) {
+                turn(yaw: 45.0, pitch: 8.0)
+                set_speed: 14.0
+            }
+        }
+
+        shot rose_star : colored_star(320.0, 9.5) {
+            emissive: 2.8
+        }
+
+        emitter star_fan {
+            repeat 5 fan(spread: 60.0, radius: 1.0): alt(colored_star(48.0, 10.0), colored_star(hue: 190.0, spd: 11.0), rose_star)
+        }
+
+        pattern modern_showcase {
+            emit main_beam(at: 0.0)
+            emit shock_ring(at: 0.2)
+            emit star_fan(at: 0.4)
+        }
+    "#;
+    let program = compile_dmk_to_program(src).expect("compile modern DSL features");
+    assert_eq!(program.emit_ops.len(), 3);
+    assert!(program.templates.iter().any(|t| {
+        t.triggers.iter().any(|r| {
+            matches!(
+                r,
+                kiseki_ir::TriggerRule::TimedPatch { patch, .. }
+                    if patch.set_speed == Some(14.0)
+                        && patch.turn_yaw_rad.is_some()
+                        && patch.turn_pitch_rad.is_some()
+            )
+        })
+    }));
+    let bytes = program.encode().expect("encode modern .kir");
+    let decoded = KirProgram::decode(&bytes, CURRENT_SCHEMA_VERSION).expect("decode modern .kir");
+    assert_eq!(decoded, program);
+}

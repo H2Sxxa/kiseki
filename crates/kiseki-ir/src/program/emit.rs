@@ -181,7 +181,7 @@ pub fn sample_pattern(
             } else {
                 i_f / f64::from(count - 1)
             };
-            let angle = (phase_deg + phase_offset_deg + frac * spread_deg).to_radians();
+            let angle = (phase_deg + phase_offset_deg + (frac - 0.5) * spread_deg).to_radians();
             let pitch = pitch_deg.to_radians();
             let (sin_a, cos_a) = angle.sin_cos();
             let (sin_p, cos_p) = pitch.sin_cos();

@@ -2,10 +2,20 @@
 
 use std::collections::HashMap;
 
+use kiseki_ir::Vec3;
+
 use crate::error::DslError;
 
-/// Compile-time table of scalar `let <name> = <expr>` constants.
-pub(crate) type ConstEnv = HashMap<String, f64>;
+/// Typed compile-time value bound by `let <name> = <expr>` or a template parameter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ConstVal {
+    Scalar(f64),
+    Vec3(Vec3),
+    Color([f32; 4]),
+}
+
+/// Compile-time table of typed `let <name> = <expr>` constants and active template parameters.
+pub(crate) type ConstEnv = HashMap<String, ConstVal>;
 
 /// Evaluates a scalar numeric expression (`+`, `-`, `*`, `/`, `%`, unary `-`/`+`, parentheses,
 /// numeric literals, built-in constants `pi`/`tau`/`e`, built-in math functions, and `let`
@@ -193,7 +203,21 @@ impl<'a> ExprParser<'a> {
                     return eval_builtin_fn(ident, &args, self.line);
                 }
                 if let Some(&val) = self.consts.get(ident) {
-                    return Ok(val);
+                    return match val {
+                        ConstVal::Scalar(v) => Ok(v),
+                        ConstVal::Vec3(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is a 3D vector, cannot be used as a scalar"
+                            ),
+                        }),
+                        ConstVal::Color(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is a color, cannot be used as a scalar"
+                            ),
+                        }),
+                    };
                 }
                 match ident {
                     "pi" | "PI" => Ok(std::f64::consts::PI),

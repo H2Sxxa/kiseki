@@ -392,6 +392,29 @@ pub(crate) fn parse_sdf_expr(
     if let Some(inner) = text.strip_prefix("capsule(").and_then(|s| s.strip_suffix(')')) {
         return parse_capsule_expr(inner.trim(), line, consts);
     }
+    if let Some(inner) = text.strip_prefix("beam(").and_then(|s| s.strip_suffix(')')) {
+        return parse_beam_sdf_expr(inner.trim(), line, consts);
+    }
+    if let Some(inner) = text.strip_prefix("ring(").and_then(|s| s.strip_suffix(')')) {
+        let inner = inner.trim();
+        let r_str = if let Some((k, v)) = inner.split_once(':') {
+            if k.trim() != "radius" {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown ring(...) SDF argument '{}'", k.trim()),
+                });
+            }
+            v.trim()
+        } else {
+            inner
+        };
+        let radius = parse_f64(r_str, line, consts)?;
+        return Ok(SdfExpr::Capsule {
+            start: Vec3::ZERO,
+            end: Vec3::new(0.04, 0.0, 0.0),
+            radius,
+        });
+    }
     if let Some(inner) = text.strip_prefix("union(").and_then(|s| s.strip_suffix(')')) {
         let args = split_top_level(inner, ',');
         if args.len() != 2 {
@@ -473,6 +496,82 @@ pub(crate) fn parse_sdf_expr(
     Err(DslError::Parse {
         line,
         message: format!("unknown SDF expression '{text}'"),
+    })
+}
+
+fn parse_beam_sdf_expr(
+    inner: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<SdfExpr, DslError> {
+    let args = split_top_level(inner, ',');
+    if args.is_empty() || args.len() > 3 {
+        return Err(DslError::Parse {
+            line,
+            message: format!(
+                "beam(...) expects 'beam(length: L, radius: R)' or 'beam(L, R)', found '{inner}'"
+            ),
+        });
+    }
+    let mut length: Option<f64> = None;
+    let mut radius: Option<f64> = None;
+    let mut centered = false;
+    for (idx, raw) in args.iter().enumerate() {
+        let arg = raw.trim();
+        if let Some((k, v)) = arg.split_once(':') {
+            match k.trim() {
+                "length" | "len" => length = Some(parse_f64(v.trim(), line, consts)?),
+                "radius" | "r" => radius = Some(parse_f64(v.trim(), line, consts)?),
+                "centered" => {
+                    centered = match v.trim() {
+                        "true" => true,
+                        "false" => false,
+                        other => {
+                            return Err(DslError::Parse {
+                                line,
+                                message: format!("beam centered must be true or false, found '{other}'"),
+                            });
+                        }
+                    };
+                }
+                other => {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!("unknown beam(...) argument '{other}'"),
+                    });
+                }
+            }
+        } else {
+            match idx {
+                0 => length = Some(parse_f64(arg, line, consts)?),
+                1 => radius = Some(parse_f64(arg, line, consts)?),
+                _ => {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!("unexpected positional argument '{arg}' in beam(...)"),
+                    });
+                }
+            }
+        }
+    }
+    let len = length.ok_or_else(|| DslError::Parse {
+        line,
+        message: "beam(...) is missing required 'length'".to_owned(),
+    })?;
+    let r = radius.ok_or_else(|| DslError::Parse {
+        line,
+        message: "beam(...) is missing required 'radius'".to_owned(),
+    })?;
+    let (start, end) = if centered {
+        let half = 0.5 * len;
+        (Vec3::new(-half, 0.0, 0.0), Vec3::new(half, 0.0, 0.0))
+    } else {
+        (Vec3::ZERO, Vec3::new(len, 0.0, 0.0))
+    };
+    Ok(SdfExpr::Capsule {
+        start,
+        end,
+        radius: r,
     })
 }
 
