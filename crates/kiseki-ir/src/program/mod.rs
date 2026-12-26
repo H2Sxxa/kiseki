@@ -475,6 +475,41 @@ pub struct BindingManifest {
     pub required_tags: Vec<String>,
 }
 
+/// Pattern-level cast orientation policy declared in `.dmk` (`pose: look | horizontal | world`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum PoseMode {
+    /// Follow full caster look orientation (`yaw` + `pitch`, default).
+    #[default]
+    Look = 0,
+    /// Follow horizontal `yaw` only, keeping the pattern level (`pitch = 0`).
+    Horizontal = 1,
+    /// Ignore caster orientation completely (`yaw = 0`, `pitch = 0`; world-aligned).
+    World = 2,
+}
+
+impl PoseMode {
+    pub(crate) fn from_tag(tag: u8) -> Result<Self, IrError> {
+        match tag {
+            0 => Ok(Self::Look),
+            1 => Ok(Self::Horizontal),
+            2 => Ok(Self::World),
+            _ => Err(IrError::InvalidBytecode {
+                reason: "unknown KirProgram PoseMode tag",
+            }),
+        }
+    }
+
+    /// Filters host-supplied `(yaw_rad, pitch_rad)` according to this orientation policy.
+    #[inline]
+    pub const fn filter_angles(self, yaw_rad: f32, pitch_rad: f32) -> (f32, f32) {
+        match self {
+            Self::Look => (yaw_rad, pitch_rad),
+            Self::Horizontal => (yaw_rad, 0.0),
+            Self::World => (0.0, 0.0),
+        }
+    }
+}
+
 /// Versioned, self-contained `.kir` simulation program.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KirProgram {
@@ -490,6 +525,8 @@ pub struct KirProgram {
     pub burst_ops: Vec<EmitOp>,
     /// Static resource bindings and required entity tags validated at load time.
     pub manifest: BindingManifest,
+    /// Pattern-level host orientation policy (`look` / `horizontal` / `world`).
+    pub pose: PoseMode,
 }
 
 impl KirProgram {
@@ -522,6 +559,13 @@ impl KirProgram {
             emit_ops,
             burst_ops,
             manifest,
+            pose: PoseMode::Look,
         }
+    }
+
+    /// Sets the pattern-level [`PoseMode`] orientation policy.
+    pub const fn with_pose(mut self, pose: PoseMode) -> Self {
+        self.pose = pose;
+        self
     }
 }

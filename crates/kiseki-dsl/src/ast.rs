@@ -1,7 +1,7 @@
 //! Syntax tree for declarative `.dmk` patterns, emitters, shots, phases, and SDF expressions.
 
 use kiseki_ir::{
-    AttachMode, BindingKind, ColorCycle, HitPolicy, LifecycleEnvelope, TriggerRule, Vec3,
+    AttachMode, BindingKind, ColorCycle, HitPolicy, LifecycleEnvelope, PoseMode, TriggerRule, Vec3,
 };
 pub use kiseki_ir::SpawnPattern;
 
@@ -243,6 +243,8 @@ pub struct PatternDecl {
     pub name: String,
     /// 1-based declaration line number.
     pub line: usize,
+    /// Pattern-level host orientation policy (`look`, `horizontal`, or `world`).
+    pub pose: PoseMode,
     /// Direct top-level `emit` invocations (shorthand for single-stage patterns).
     pub emits: Vec<PhaseEmitDecl>,
     /// Ordered named phases for multi-stage patterns.

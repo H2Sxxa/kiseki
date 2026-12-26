@@ -13,7 +13,7 @@ use crate::program::codec_triggers::{
 };
 use crate::program::{
     AttachMode, BindingManifest, ColorCycle, CurveTemplate, EmitOp, HitPolicy, KIR_HEADER_BYTES,
-    KirProgram, LifecycleEnvelope, SpawnInstance, TriggerRule,
+    KirProgram, LifecycleEnvelope, PoseMode, SpawnInstance, TriggerRule,
 };
 use crate::version::{ProgramHeader, SchemaVersion};
 
@@ -26,6 +26,7 @@ const TRAILER_TAG_SPAWN_PITCHES: u8 = 6;
 const TRAILER_TAG_EMIT_OPS: u8 = 7;
 const TRAILER_TAG_TEMPLATE_ENVELOPES: u8 = 8;
 const TRAILER_TAG_TEMPLATE_HIT_POLICY: u8 = 9;
+const TRAILER_TAG_POSE_MODE: u8 = 10;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
@@ -54,6 +55,10 @@ impl KirProgram {
         encode_emit_ops_trailer(&mut out, &self.emit_ops, &self.burst_ops, self.templates.len())?;
         encode_envelope_trailer(&mut out, &self.templates)?;
         encode_hit_policy_trailer(&mut out, &self.templates)?;
+        if self.pose != PoseMode::Look {
+            out.push(TRAILER_TAG_POSE_MODE);
+            out.push(self.pose as u8);
+        }
 
         let payload_len =
             u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
@@ -115,12 +120,14 @@ impl KirProgram {
 
         let mut emit_ops = Vec::new();
         let mut burst_ops = Vec::new();
+        let mut pose = PoseMode::Look;
         decode_trailers(
             &mut cursor,
             &mut templates,
             &mut spawns,
             &mut emit_ops,
             &mut burst_ops,
+            &mut pose,
         )?;
 
         if cursor.remaining() != 0 {
@@ -136,6 +143,7 @@ impl KirProgram {
             emit_ops,
             burst_ops,
             manifest,
+            pose,
         };
         // Validate expanded instance count does not overflow on untrusted bytecode.
         let _ = program.total_instance_count()?;
@@ -480,8 +488,9 @@ fn decode_trailers(
     spawns: &mut [SpawnInstance],
     emit_ops: &mut Vec<EmitOp>,
     burst_ops: &mut Vec<EmitOp>,
+    pose: &mut PoseMode,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 10];
+    let mut seen = [false; 11];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -510,6 +519,7 @@ fn decode_trailers(
             }
             TRAILER_TAG_TEMPLATE_ENVELOPES => decode_envelope_trailer(cursor, templates)?,
             TRAILER_TAG_TEMPLATE_HIT_POLICY => decode_hit_policy_trailer(cursor, templates)?,
+            TRAILER_TAG_POSE_MODE => *pose = PoseMode::from_tag(cursor.read_u8()?)?,
             _ => unreachable!(),
         }
     }

@@ -194,6 +194,11 @@ All 10 patterns accept optional `at: <f64>` (local birth delay), `group: <u32>`,
 
 A `.dmk` program's top-level timeline block is `pattern <name> { ... }`. Its total duration is automatically inferred from the emitted shots' birth times and lifetimes (no manual `duration:` field).
 
+An optional `pose:` property controls how host-supplied cast orientation (`yaw`, `pitch`) is applied:
+- `pose: look` *(default)* — follows full caster look direction (`yaw` + `pitch`), suitable for lasers and aimed shots.
+- `pose: horizontal` — follows horizontal `yaw` only (`pitch = 0`), suitable for horizontal fans and ground waves.
+- `pose: world` — ignores caster orientation (`yaw = 0`, `pitch = 0`), suitable for world-aligned arena rings and fireworks.
+
 Inside `pattern` (or inside named `phase` blocks for multi-stage choreography), `emit` accepts **either an `emitter` name OR a `shot` name directly**:
 
 ```dmk

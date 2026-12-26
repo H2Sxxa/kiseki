@@ -307,7 +307,8 @@ pub fn lower_module_with_budget(
         ctx.emit_ops,
         ctx.burst_ops,
         manifest,
-    ))
+    )
+    .with_pose(module.patterns.first().map(|p| p.pose).unwrap_or_default()))
 }
 
 struct LoweringContext<'a> {

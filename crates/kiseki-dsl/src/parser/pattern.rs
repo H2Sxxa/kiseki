@@ -1,6 +1,6 @@
 //! Parser for `.dmk` `emitter`, `pattern`, `phase`, `repeat`, and 2D/3D spawn pattern calls.
 
-use kiseki_ir::Vec3;
+use kiseki_ir::{PoseMode, Vec3};
 
 use crate::ast::{EmissionDecl, EmitterDecl, PatternDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern};
 use crate::error::DslError;
@@ -72,6 +72,7 @@ pub(crate) fn parse_pattern_block(
     let (header_line, header) = lines[start_idx];
     let name = parse_named_block_header(header, "pattern", header_line)?.to_string();
 
+    let mut pose = PoseMode::Look;
     let mut emits = Vec::new();
     let mut phases = Vec::new();
     let mut idx = start_idx + 1;
@@ -95,11 +96,26 @@ pub(crate) fn parse_pattern_block(
         } else if let Some(rest) = text.strip_prefix("emit ") {
             emits.push(parse_phase_emit(rest.trim(), line_no, consts)?);
             idx += 1;
+        } else if let Some(rest) = text.strip_prefix("pose:") {
+            pose = match rest.trim() {
+                "look" => PoseMode::Look,
+                "horizontal" => PoseMode::Horizontal,
+                "world" => PoseMode::World,
+                other => {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!(
+                            "unknown pose mode '{other}' (expected 'look', 'horizontal', or 'world')"
+                        ),
+                    });
+                }
+            };
+            idx += 1;
         } else {
             return Err(DslError::Parse {
                 line: line_no,
                 message: format!(
-                    "expected 'emit <target>(...)' or 'phase <name> {{ ... }}' inside pattern '{name}', found '{text}'"
+                    "expected 'pose:', 'emit <target>(...)', or 'phase <name> {{ ... }}' inside pattern '{name}', found '{text}'"
                 ),
             });
         }
@@ -116,6 +132,7 @@ pub(crate) fn parse_pattern_block(
         PatternDecl {
             name,
             line: header_line,
+            pose,
             emits,
             phases,
         },
