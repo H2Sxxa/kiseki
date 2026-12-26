@@ -25,6 +25,7 @@ fn columnar_evaluation_matches_canonical_eval_across_all_archetypes_splits_kills
         color_cycle: None,
         envelope: None,
         envelope_lifetime: f64::INFINITY,
+        scale: kiseki_ir::ScaleSpec::IDENTITY,
     };
 
     let root_anchor = world

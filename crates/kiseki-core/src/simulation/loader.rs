@@ -112,6 +112,7 @@ impl SimulationWorld {
     ) -> Result<Vec<UnitId>, CoreError> {
         let program = KirProgram::decode(bytes, CURRENT_SCHEMA_VERSION)?;
         host_bindings.validate_manifest(&program.manifest)?;
+        self.pose = program.pose;
 
         if let ProgramOrigin::AttachedAnchor(anchor_id)
         | ProgramOrigin::BirthSampledAnchor(anchor_id) = origin
@@ -169,6 +170,9 @@ impl SimulationWorld {
             {
                 base_appearance = base_appearance.with_envelope(env, tpl.lifetime);
             }
+            if !tpl.scale.is_identity() {
+                base_appearance = base_appearance.with_scale(tpl.scale);
+            }
             let capsule = extract_capsule_geometry(tpl.sdf.node());
             let pre_interned_appearance = if capsule.is_none() {
                 Some(self.appearances.intern(base_appearance))
@@ -212,6 +216,12 @@ impl SimulationWorld {
                 origin,
             )?;
 
+            if let (Some(aid), Some((c_origin, cyaw, cpitch))) = (unit_anchor, cast_pose) {
+                self.anchors
+                    .seed_default_pose_if_unset(aid, c_origin, cyaw, cpitch)?;
+            }
+
+            let apply_static_pose = unit_anchor.is_none() && tpl.attach_mode != AttachMode::World;
             let (final_offset, bounding_radius, appearance, appearance_id) =
                 if let Some((local_mid, local_half, tube_radius)) = prep.capsule {
                     let pitched_mid = rotate_pitch_vec3(local_mid, spawn.pitch_rad);
@@ -219,7 +229,7 @@ impl SimulationWorld {
                     let rot_mid = rotate_yaw(pitched_mid, spawn.yaw_rad);
                     let mut rot_half = rotate_yaw(pitched_half, spawn.yaw_rad);
                     if let Some((_, cyaw, cpitch)) = cast_pose
-                        && tpl.attach_mode != AttachMode::World
+                        && apply_static_pose
                     {
                         rot_half = rotate_pose_vec3(rot_half, cyaw, cpitch);
                     }
@@ -247,7 +257,7 @@ impl SimulationWorld {
                 spawn.pitch_rad,
             )?;
             let trajectory = if let Some((c_origin, cyaw, cpitch)) = cast_pose
-                && tpl.attach_mode != AttachMode::World
+                && apply_static_pose
             {
                 apply_cast_pose_to_trajectory(&local_traj, c_origin, cyaw, cpitch)?
             } else {
@@ -414,6 +424,9 @@ where
             && !env.is_none()
         {
             base_appearance = base_appearance.with_envelope(env, tpl.lifetime);
+        }
+        if !tpl.scale.is_identity() {
+            base_appearance = base_appearance.with_scale(tpl.scale);
         }
         let capsule = extract_capsule_geometry(tpl.sdf.node());
         prepared.push((base_appearance, capsule));
@@ -750,26 +763,18 @@ mod tests {
 
     #[test]
     fn stream_static_kir_matches_world_load() {
-        let tpl = CurveTemplate {
-            trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(8.0, 0.0, 0.0))
+        let mut tpl = CurveTemplate::new(
+            TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(8.0, 0.0, 0.0))
                 .expect("valid linear"),
-            sdf: SdfNode::Primitive(SdfPrimitive::sphere(Vec3::ZERO, 0.2).expect("sphere"))
+            SdfNode::Primitive(SdfPrimitive::sphere(Vec3::ZERO, 0.2).expect("sphere"))
                 .validate()
                 .expect("sdf"),
-            bounding_radius: 0.2,
-            lifetime: 3.0,
-            color_rgba: [1.0, 0.5, 0.25, 1.0],
-            emissive: 2.0,
-            atlas_id: 3,
-            asset_symbol: None,
-            attach_mode: AttachMode::Default,
-            anchor_symbol: None,
-            triggers: Vec::new(),
-            color_cycle: None,
-            envelope: None,
-            hit_policy: kiseki_ir::HitPolicy::Despawn,
-            shot_name: None,
-        };
+            0.2,
+            3.0,
+        );
+        tpl.color_rgba = [1.0, 0.5, 0.25, 1.0];
+        tpl.emissive = 2.0;
+        tpl.atlas_id = 3;
         let op = EmitOp {
             pattern: SpawnPattern::Ring {
                 radius: 2.0,

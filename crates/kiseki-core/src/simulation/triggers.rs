@@ -316,9 +316,8 @@ impl SimulationWorld {
             }
             _ => TrajectoryPrimitive::linear(start_pos, reflected)?,
         };
-        let mut next_header = win.seg.header;
+        let mut next_header = advance_header_for_split(win.seg.header, hit.t_hit - win.seg.t_start);
         next_header.bounce_count = next_header.bounce_count.saturating_add(1);
-        next_header.trigger_generation = next_header.trigger_generation.saturating_add(1);
         Ok(Some(PendingTriggerEvent {
             t: hit.t_hit,
             unit: win.unit,
@@ -366,8 +365,7 @@ impl SimulationWorld {
         }
         let vel = Vec3::new(aim_dir.x * speed, aim_dir.y * speed, aim_dir.z * speed);
         let next_traj = TrajectoryPrimitive::linear(cur_pos, vel)?;
-        let mut next_header = win.seg.header;
-        next_header.trigger_generation = next_header.trigger_generation.saturating_add(1);
+        let next_header = advance_header_for_split(win.seg.header, t_split - win.seg.t_start);
         Ok(Some(PendingTriggerEvent {
             t: t_split,
             unit: win.unit,
@@ -509,7 +507,7 @@ impl SimulationWorld {
         let tau_split = t_split - win.seg.t_start;
         let cur_pos = self.eval_segment_position(win.unit, win.tail_seg_id, t_split)?;
         let next_traj = self.build_patched_trajectory(win.unit, &win.seg.trajectory, cur_pos, tau_split, patch)?;
-        let next_header = self.build_patched_header(win.unit, win.seg.header, patch);
+        let next_header = self.build_patched_header(win.unit, win.seg.header, tau_split, patch);
         Ok((next_traj, next_header))
     }
 
@@ -616,9 +614,11 @@ impl SimulationWorld {
     fn build_patched_header(
         &self,
         unit: UnitId,
-        mut next_header: SegmentHeader,
+        header: SegmentHeader,
+        tau_split: f64,
         patch: &TriggerPatch,
     ) -> SegmentHeader {
+        let mut next_header = advance_header_for_split(header, tau_split);
         match patch.appearance {
             AppearancePatch::Keep => {}
             AppearancePatch::SetColor(rgba) => {
@@ -637,7 +637,12 @@ impl SimulationWorld {
         if let Some(em) = patch.emissive {
             next_header.appearance.base_emissive = em;
         }
-        next_header.trigger_generation = next_header.trigger_generation.saturating_add(1);
+        if let Some(sc) = patch.scale {
+            next_header.appearance.scale.base = sc;
+        }
+        if let Some(sr) = patch.scale_rate {
+            next_header.appearance.scale.rate = sr;
+        }
         next_header
     }
 
@@ -732,4 +737,15 @@ fn rotate_velocity_yaw_pitch(vel: Vec3, yaw_rad: f64, pitch_rad: f64) -> Vec3 {
     let (sin_y, cos_y) = new_yaw.sin_cos();
     let (sin_p, cos_p) = new_pitch.sin_cos();
     Vec3::new(speed * cos_p * cos_y, speed * sin_p, -speed * cos_p * sin_y)
+}
+
+/// Advances event-baked segment metadata to `tau_split`, carrying forward any active dynamic
+/// `scale(tau_split)` and incrementing `trigger_generation`.
+#[inline]
+fn advance_header_for_split(mut header: SegmentHeader, tau_split: f64) -> SegmentHeader {
+    if !header.appearance.scale.is_identity() {
+        header.appearance.scale.base = header.appearance.scale.eval(tau_split) as f32;
+    }
+    header.trigger_generation = header.trigger_generation.saturating_add(1);
+    header
 }

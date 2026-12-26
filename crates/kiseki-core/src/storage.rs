@@ -82,6 +82,7 @@ struct AppearanceKey {
     cycle_colors: [[u32; 4]; 4],
     envelope_bits: [u32; 3],
     envelope_lifetime: u64,
+    scale_bits: [u32; 2],
 }
 
 impl From<&AppearanceProgram> for AppearanceKey {
@@ -120,6 +121,7 @@ impl From<&AppearanceProgram> for AppearanceKey {
             cycle_colors,
             envelope_bits,
             envelope_lifetime,
+            scale_bits: [p.scale.base.to_bits(), p.scale.rate.to_bits()],
         }
     }
 }
@@ -199,6 +201,53 @@ pub struct SegmentRecord {
     pub header: SegmentHeader,
 }
 
+impl SegmentRecord {
+    /// Returns the unscaled collision radius (capsule tube radius if capsule, else `bounding_radius`).
+    #[inline]
+    pub fn base_collision_radius(&self) -> f64 {
+        if self.header.appearance.shape_extent[3] > 0.0 {
+            f64::from(self.header.appearance.shape_extent[3])
+        } else {
+            self.header.bounding_radius
+        }
+    }
+
+    /// Evaluates the instantaneous scaled bounding radius at global timestamp `t`.
+    #[inline]
+    pub fn radius_at(&self, t: SimTime) -> f64 {
+        self.header.bounding_radius * self.header.appearance.scale.eval(t - self.t_start)
+    }
+
+    /// Evaluates the instantaneous scaled collision radius at global timestamp `t`.
+    #[inline]
+    pub fn collision_radius_at(&self, t: SimTime) -> f64 {
+        self.base_collision_radius() * self.header.appearance.scale.eval(t - self.t_start)
+    }
+
+    /// Returns a conservative upper bound of the scaled bounding radius over `local_window`.
+    #[inline]
+    pub fn max_radius_over(&self, local_window: kiseki_ir::TimeInterval) -> f64 {
+        self.header.bounding_radius * self.header.appearance.scale.max_over(local_window.end())
+    }
+
+    /// Returns the upper bound on radial expansion speed (`>= 0.0`) for conservative advancement.
+    #[inline]
+    pub fn radius_growth_bound(&self) -> f64 {
+        self.base_collision_radius() * f64::from(self.header.appearance.scale.rate.max(0.0))
+    }
+
+    /// Evaluates the conservative local-space swept AABB over `local_window`, accounting for `scale`.
+    #[inline]
+    pub fn swept_aabb_local(
+        &self,
+        local_window: kiseki_ir::TimeInterval,
+    ) -> Result<kiseki_ir::Aabb3, CoreError> {
+        Ok(self
+            .trajectory
+            .swept_aabb(local_window, self.max_radius_over(local_window))?)
+    }
+}
+
 /// Append-only pool of immutable [`SegmentRecord`] entries.
 ///
 /// Existing records are never overwritten in place; Copy-on-Time-Split appends
@@ -264,6 +313,9 @@ pub struct AnchorRecord {
     pub t_origin: SimTime,
     /// Closed-form anchor translation trajectory.
     pub trajectory: TrajectoryPrimitive,
+    /// Optional live orientation `(yaw_rad, pitch_rad)` for host-driven rotating anchors.
+    /// When `None`, the anchor applies pure translation (zero rotation overhead).
+    pub orientation: Option<[f64; 2]>,
 }
 
 /// Append-only table of immutable transform anchors enforcing [`kiseki_ir::MAX_ANCHOR_DEPTH`].
@@ -312,6 +364,7 @@ impl AnchorTable {
             depth,
             t_origin,
             trajectory,
+            orientation: None,
         });
         Ok(id)
     }
@@ -380,6 +433,7 @@ impl AnchorTable {
                 depth: 0,
                 t_origin: 0.0,
                 trajectory: TrajectoryPrimitive::Static { origin: Vec3::ZERO },
+                orientation: None,
             });
         }
         Ok(())
@@ -406,6 +460,119 @@ impl AnchorTable {
         rec.t_origin = t_origin;
         rec.trajectory = trajectory;
         Ok(())
+    }
+
+    /// Updates an existing anchor's origin timestamp, trajectory, and live orientation `(yaw_rad, pitch_rad)`.
+    pub fn update_pose(
+        &mut self,
+        anchor: AnchorId,
+        t_origin: SimTime,
+        trajectory: TrajectoryPrimitive,
+        yaw_rad: f64,
+        pitch_rad: f64,
+    ) -> Result<(), CoreError> {
+        if !t_origin.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t_origin,
+                context: "AnchorTable::update_pose",
+            });
+        }
+        if !yaw_rad.is_finite() || !pitch_rad.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: if !yaw_rad.is_finite() { yaw_rad } else { pitch_rad },
+                context: "AnchorTable::update_pose(orientation)",
+            });
+        }
+        let rec = self
+            .anchors
+            .get_mut(anchor.0 as usize)
+            .ok_or(CoreError::UnknownAnchor(anchor))?;
+        rec.t_origin = t_origin;
+        rec.trajectory = trajectory;
+        rec.orientation = Some([yaw_rad, pitch_rad]);
+        Ok(())
+    }
+
+    /// Seeds a default static pose on `anchor` only if it is currently at the zero unoriented default.
+    pub fn seed_default_pose_if_unset(
+        &mut self,
+        anchor: AnchorId,
+        origin: Vec3,
+        yaw_rad: f64,
+        pitch_rad: f64,
+    ) -> Result<(), CoreError> {
+        let rec = self
+            .anchors
+            .get_mut(anchor.0 as usize)
+            .ok_or(CoreError::UnknownAnchor(anchor))?;
+        let is_zero_static = matches!(
+            rec.trajectory,
+            TrajectoryPrimitive::Static { origin: o } if o == Vec3::ZERO
+        );
+        if is_zero_static && rec.orientation.is_none() {
+            rec.trajectory = TrajectoryPrimitive::Static { origin };
+            rec.orientation = Some([yaw_rad, pitch_rad]);
+        }
+        Ok(())
+    }
+
+    /// Evaluates the cumulative `(yaw_rad, pitch_rad)` orientation along `anchor`'s parent chain.
+    /// Returns `Ok(None)` when no anchor in the chain specifies a live orientation.
+    pub fn eval_world_orientation(&self, anchor: AnchorId) -> Result<Option<[f64; 2]>, CoreError> {
+        let mut any = false;
+        let mut yaw = 0.0_f64;
+        let mut pitch = 0.0_f64;
+        let mut current = Some(anchor);
+        while let Some(id) = current {
+            let rec = self
+                .anchors
+                .get(id.0 as usize)
+                .ok_or(CoreError::UnknownAnchor(id))?;
+            if let Some([y, p]) = rec.orientation {
+                any = true;
+                yaw += y;
+                pitch += p;
+            }
+            current = rec.parent;
+        }
+        Ok(if any { Some([yaw, pitch]) } else { None })
+    }
+
+    /// Transforms an anchor-local direction vector (velocity or capsule half-axis) into world space
+    /// using `anchor`'s live orientation filtered by `pose` (`PoseMode::World` leaves it unchanged).
+    pub fn apply_anchor_direction(
+        &self,
+        anchor: AnchorId,
+        local_dir: Vec3,
+        pose: kiseki_ir::PoseMode,
+    ) -> Result<Vec3, CoreError> {
+        if pose == kiseki_ir::PoseMode::World {
+            return Ok(local_dir);
+        }
+        let Some([yaw, pitch]) = self.eval_world_orientation(anchor)? else {
+            return Ok(local_dir);
+        };
+        let eff_pitch = if pose == kiseki_ir::PoseMode::Horizontal {
+            0.0
+        } else {
+            pitch
+        };
+        let pitched = kiseki_ir::rotate_pitch_vec3(local_dir, eff_pitch);
+        Ok(kiseki_ir::rotate_yaw_vec3(pitched, yaw))
+    }
+
+    /// Transforms an anchor-local point into world space at `t`, applying `anchor`'s filtered live
+    /// orientation (when present) followed by cumulative world translation.
+    pub fn apply_anchor_point(
+        &self,
+        anchor: AnchorId,
+        t: SimTime,
+        local_pos: Vec3,
+        pose: kiseki_ir::PoseMode,
+    ) -> Result<Vec3, CoreError> {
+        let rotated = self.apply_anchor_direction(anchor, local_pos, pose)?;
+        let offset = self.eval_world_offset(anchor, t)?;
+        Ok(rotated + offset)
     }
 
     /// Returns the depth of a registered anchor.

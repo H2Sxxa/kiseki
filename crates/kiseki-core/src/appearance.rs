@@ -3,7 +3,7 @@
 //! `kiseki-core` owns material semantics without referencing any graphics API,
 //! GPU resource handle, or host engine type.
 
-use kiseki_ir::{ColorCycle, ColorCycleMode, LifecycleEnvelope};
+use kiseki_ir::{ColorCycle, ColorCycleMode, LifecycleEnvelope, ScaleSpec};
 
 use crate::math::SimTime;
 use crate::storage::SegmentRecord;
@@ -21,6 +21,8 @@ pub struct AppearanceState {
     pub dissolve: f32,
     /// Texture atlas identifier defined by the host material schema.
     pub atlas_id: u32,
+    /// Evaluated closed-form scale multiplier (`>= 0.01`, default `1.0`).
+    pub scale: f32,
     /// Generic material parameters for backend-agnostic shaders.
     pub params: [f32; 4],
     /// Optional 3D primitive extent `[half_axis_x, half_axis_y, half_axis_z, tube_radius]`.
@@ -58,6 +60,8 @@ pub struct AppearanceProgram {
     pub envelope: Option<LifecycleEnvelope>,
     /// Segment lifetime in seconds used to evaluate the `collapse` tail of `envelope`.
     pub envelope_lifetime: f64,
+    /// Closed-form dynamic scale (`base` + linear `rate` per second).
+    pub scale: ScaleSpec,
 }
 
 impl AppearanceProgram {
@@ -76,6 +80,7 @@ impl AppearanceProgram {
             color_cycle: None,
             envelope: None,
             envelope_lifetime: f64::INFINITY,
+            scale: ScaleSpec::IDENTITY,
         }
     }
 
@@ -95,6 +100,12 @@ impl AppearanceProgram {
     pub const fn with_envelope(mut self, envelope: LifecycleEnvelope, lifetime: f64) -> Self {
         self.envelope = Some(envelope);
         self.envelope_lifetime = lifetime;
+        self
+    }
+
+    /// Attaches a closed-form dynamic scale (`base` + linear `rate` per second).
+    pub const fn with_scale(mut self, scale: ScaleSpec) -> Self {
+        self.scale = scale;
         self
     }
 }
@@ -168,13 +179,20 @@ pub fn eval_appearance_program(
         dissolve = 1.0 - (1.0 - dissolve) * env_fade;
     }
 
+    let scale = prog.scale.eval(clamped_dt) as f32;
+    let mut shape_extent = prog.shape_extent;
+    if shape_extent[3] > 0.0 {
+        shape_extent[3] *= scale;
+    }
+
     AppearanceState {
         color_rgba,
         emissive,
         dissolve,
         atlas_id: prog.atlas_id,
+        scale,
         params,
-        shape_extent: prog.shape_extent,
+        shape_extent,
     }
 }
 

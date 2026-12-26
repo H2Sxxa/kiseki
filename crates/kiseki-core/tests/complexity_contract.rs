@@ -149,6 +149,7 @@ fn ten_thousand_unit_hot_eval_determinism_contract() {
         color_cycle: None,
         envelope: None,
         envelope_lifetime: f64::INFINITY,
+        scale: kiseki_ir::ScaleSpec::IDENTITY,
     };
 
     for i in 0..unit_count {

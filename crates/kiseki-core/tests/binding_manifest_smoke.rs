@@ -27,25 +27,16 @@ fn build_program_with_manifest() -> Vec<u8> {
         ],
         required_tags: vec!["player".to_string()],
     };
+    let mut tpl = CurveTemplate::new(
+        TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)).expect("linear"),
+        sdf,
+        0.25,
+        5.0,
+    );
+    tpl.color_rgba = [1.0, 0.5, 0.2, 1.0];
+    tpl.asset_symbol = Some("bullet_mesh".to_string());
     let program = KirProgram::with_manifest(
-        vec![CurveTemplate {
-            trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0))
-                .expect("linear"),
-            sdf,
-            bounding_radius: 0.25,
-            lifetime: 5.0,
-            color_rgba: [1.0, 0.5, 0.2, 1.0],
-            emissive: 1.0,
-            atlas_id: 0,
-            asset_symbol: Some("bullet_mesh".to_string()),
-            attach_mode: kiseki_ir::AttachMode::Default,
-            anchor_symbol: None,
-            triggers: Vec::new(),
-            color_cycle: None,
-            envelope: None,
-            hit_policy: kiseki_ir::HitPolicy::default(),
-            shot_name: None,
-        }],
+        vec![tpl],
         vec![SpawnInstance {
             template_id: 0,
             t_birth: 0.0,

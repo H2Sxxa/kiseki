@@ -689,23 +689,7 @@ fn lower_shot_segments(
             for (idx, traj) in chain.into_iter().enumerate() {
                 out.push((
                     (idx as f64) * seg_dt,
-                    CurveTemplate {
-                        trajectory: traj,
-                        sdf: sdf.clone(),
-                        bounding_radius,
-                        lifetime: seg_dt,
-                        color_rgba: shot.color_rgba,
-                        emissive: shot.emissive,
-                        atlas_id: 0,
-                        asset_symbol: shot.asset_symbol.clone(),
-                        attach_mode: shot.attach_mode,
-                        anchor_symbol: shot.anchor_symbol.clone(),
-                        triggers: triggers.to_vec(),
-                        color_cycle: shot.color_cycle,
-                        envelope: shot.envelope,
-                        hit_policy: shot.hit_policy,
-                        shot_name: Some(logical_shot_name(&shot.name).to_owned()),
-                    },
+                    build_shot_template(shot, traj, sdf.clone(), bounding_radius, seg_dt, triggers),
                 ));
             }
             Ok(out)
@@ -714,26 +698,40 @@ fn lower_shot_segments(
             let trajectory = lower_single_trajectory(other)?;
             Ok(vec![(
                 0.0,
-                CurveTemplate {
+                build_shot_template(
+                    shot,
                     trajectory,
-                    sdf: sdf.clone(),
+                    sdf.clone(),
                     bounding_radius,
-                    lifetime: shot.lifetime,
-                    color_rgba: shot.color_rgba,
-                    emissive: shot.emissive,
-                    atlas_id: 0,
-                    asset_symbol: shot.asset_symbol.clone(),
-                    attach_mode: shot.attach_mode,
-                    anchor_symbol: shot.anchor_symbol.clone(),
-                    triggers: triggers.to_vec(),
-                    color_cycle: shot.color_cycle,
-                    envelope: shot.envelope,
-                    hit_policy: shot.hit_policy,
-                    shot_name: Some(logical_shot_name(&shot.name).to_owned()),
-                },
+                    shot.lifetime,
+                    triggers,
+                ),
             )])
         }
     }
+}
+
+fn build_shot_template(
+    shot: &ShotDecl,
+    trajectory: TrajectoryPrimitive,
+    sdf: kiseki_ir::ValidatedSdf,
+    bounding_radius: f64,
+    lifetime: f64,
+    triggers: &[kiseki_ir::TriggerRule],
+) -> CurveTemplate {
+    let mut tpl = CurveTemplate::new(trajectory, sdf, bounding_radius, lifetime);
+    tpl.color_rgba = shot.color_rgba;
+    tpl.emissive = shot.emissive;
+    tpl.asset_symbol = shot.asset_symbol.clone();
+    tpl.attach_mode = shot.attach_mode;
+    tpl.anchor_symbol = shot.anchor_symbol.clone();
+    tpl.triggers = triggers.to_vec();
+    tpl.color_cycle = shot.color_cycle;
+    tpl.envelope = shot.envelope;
+    tpl.hit_policy = shot.hit_policy;
+    tpl.scale = shot.scale;
+    tpl.shot_name = Some(logical_shot_name(&shot.name).to_owned());
+    tpl
 }
 
 fn lower_single_trajectory(expr: &TrajectoryExpr) -> Result<TrajectoryPrimitive, DslError> {
@@ -847,6 +845,8 @@ fn hash_curve_template(tpl: &CurveTemplate) -> u64 {
     tpl.shot_name.hash(&mut h);
     tpl.attach_mode.hash(&mut h);
     tpl.hit_policy.hash(&mut h);
+    norm_f32(tpl.scale.base).hash(&mut h);
+    norm_f32(tpl.scale.rate).hash(&mut h);
     tpl.anchor_symbol.hash(&mut h);
     tpl.triggers.len().hash(&mut h);
     tpl.color_cycle.is_some().hash(&mut h);

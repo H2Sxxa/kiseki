@@ -47,6 +47,7 @@ fn bench_kernel_hot_paths() {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::default(),
+            scale: kiseki_ir::ScaleSpec::IDENTITY,
             shot_name: None,
         }];
         let spawns: Vec<SpawnInstance> = (0..800)

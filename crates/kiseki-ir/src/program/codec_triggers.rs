@@ -229,7 +229,30 @@ pub(crate) fn encode_trigger_patch(out: &mut Vec<u8>, patch: &TriggerPatch) -> R
         }
         None => out.push(0),
     }
-    out.push(patch.lifecycle as u8);
+    let mut lifecycle_byte = patch.lifecycle as u8;
+    if patch.scale.is_some() {
+        lifecycle_byte |= 0x40;
+    }
+    if patch.scale_rate.is_some() {
+        lifecycle_byte |= 0x80;
+    }
+    out.push(lifecycle_byte);
+    if let Some(sc) = patch.scale {
+        if !sc.is_finite() || sc <= 0.0 {
+            return Err(IrError::InvalidBytecode {
+                reason: "TriggerPatch scale must be finite and > 0",
+            });
+        }
+        write_f32(out, sc);
+    }
+    if let Some(sr) = patch.scale_rate {
+        if !sr.is_finite() {
+            return Err(IrError::InvalidBytecode {
+                reason: "TriggerPatch scale_rate must be finite",
+            });
+        }
+        write_f32(out, sr);
+    }
     Ok(())
 }
 
@@ -285,7 +308,30 @@ pub(crate) fn decode_trigger_patch(cursor: &mut ByteCursor<'_>) -> Result<Trigge
             });
         }
     };
-    let lifecycle = LifecycleAction::from_tag(cursor.read_u8()?)?;
+    let lifecycle_byte = cursor.read_u8()?;
+    let lifecycle = LifecycleAction::from_tag(lifecycle_byte & 0x3F)?;
+    let scale = if (lifecycle_byte & 0x40) != 0 {
+        let sc = cursor.read_f32()?;
+        if !sc.is_finite() || sc <= 0.0 {
+            return Err(IrError::InvalidBytecode {
+                reason: "decoded TriggerPatch scale is non-finite or <= 0",
+            });
+        }
+        Some(sc)
+    } else {
+        None
+    };
+    let scale_rate = if (lifecycle_byte & 0x80) != 0 {
+        let sr = cursor.read_f32()?;
+        if !sr.is_finite() {
+            return Err(IrError::InvalidBytecode {
+                reason: "decoded TriggerPatch scale_rate is non-finite",
+            });
+        }
+        Some(sr)
+    } else {
+        None
+    };
     Ok(TriggerPatch {
         speed_scale,
         set_speed,
@@ -296,6 +342,8 @@ pub(crate) fn decode_trigger_patch(cursor: &mut ByteCursor<'_>) -> Result<Trigge
         acceleration,
         appearance,
         emissive,
+        scale,
+        scale_rate,
         lifecycle,
     })
 }

@@ -300,21 +300,8 @@ impl SlidingSpatialHash {
                 continue;
             }
 
-            let local_window = TimeInterval::new(t_now - seg.t_start, clipped_end - seg.t_start)?;
-            let mut swept = seg
-                .trajectory
-                .swept_aabb(local_window, seg.header.bounding_radius)?;
-
-            // Include parent anchor offset AABB if attached.
-            if let Some(anchor_id) = world.units().anchor[raw_idx] {
-                let offset_start = world.anchors().eval_world_offset(anchor_id, t_now)?;
-                let offset_end = world.anchors().eval_world_offset(anchor_id, clipped_end)?;
-                let min_off = offset_start.min_components(offset_end);
-                let max_off = offset_start.max_components(offset_end);
-                swept = Aabb3::new(swept.min() + min_off, swept.max() + max_off)?;
-            }
-
             let global_window = TimeInterval::new(t_now, clipped_end)?;
+            let swept = world.eval_segment_swept_aabb(unit, &seg, global_window)?;
             self.upsert(unit, seg_id, swept, global_window);
         }
         Ok(())

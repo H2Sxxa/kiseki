@@ -121,6 +121,7 @@ pub struct SimulationWorld {
     has_kills: bool,
     has_splits: bool,
     cold: ColdSideTable,
+    pose: kiseki_ir::PoseMode,
     shot_names: Vec<String>,
     shot_units_by_name: HashMap<String, Vec<UnitId>>,
     entity_snapshots: HashMap<String, Vec<(SimTime, EntitySnapshot)>>,
@@ -159,6 +160,12 @@ impl SimulationWorld {
         } else {
             self.segments.get(segment_id).copied()
         }
+    }
+
+    /// Returns the active [`kiseki_ir::PoseMode`] governing oriented anchor filtering.
+    #[inline]
+    pub fn pose(&self) -> kiseki_ir::PoseMode {
+        self.pose
     }
 
     /// Returns read-only access to the anchor table.
@@ -220,6 +227,19 @@ impl SimulationWorld {
         trajectory: TrajectoryPrimitive,
     ) -> Result<(), CoreError> {
         self.anchors.update_trajectory(anchor, t_origin, trajectory)
+    }
+
+    /// Updates a host-driven dynamic anchor's position trajectory and live orientation `(yaw_rad, pitch_rad)`.
+    pub fn update_anchor_pose(
+        &mut self,
+        anchor: AnchorId,
+        t_origin: SimTime,
+        trajectory: TrajectoryPrimitive,
+        yaw_rad: f64,
+        pitch_rad: f64,
+    ) -> Result<(), CoreError> {
+        self.anchors
+            .update_pose(anchor, t_origin, trajectory, yaw_rad, pitch_rad)
     }
 
     /// Spawns a unit with an initial immutable trajectory segment.
@@ -478,10 +498,9 @@ impl SimulationWorld {
         let local_pos = seg.trajectory.eval(t - seg.t_start)?;
         match self.units.anchor[idx] {
             None => Ok(local_pos),
-            Some(anchor_id) => {
-                let offset = self.anchors.eval_world_offset(anchor_id, t)?;
-                Ok(local_pos + offset)
-            }
+            Some(anchor_id) => self
+                .anchors
+                .apply_anchor_point(anchor_id, t, local_pos, self.pose),
         }
     }
 
@@ -506,10 +525,97 @@ impl SimulationWorld {
         match self.units.anchor[idx] {
             None => Ok(Some(local_vel)),
             Some(anchor_id) => {
+                let rot_vel = self
+                    .anchors
+                    .apply_anchor_direction(anchor_id, local_vel, self.pose)?;
                 let anchor_vel = self.anchors.eval_world_velocity(anchor_id, t)?;
-                Ok(Some(local_vel + anchor_vel))
+                Ok(Some(rot_vel + anchor_vel))
             }
         }
+    }
+
+    /// Evaluates the conservative world-space swept AABB of `seg` over `global_window`,
+    /// unifying dynamic `scale` upper bounds and live anchor translation/orientation padding.
+    pub fn eval_segment_swept_aabb(
+        &self,
+        unit: UnitId,
+        seg: &SegmentRecord,
+        global_window: kiseki_ir::TimeInterval,
+    ) -> Result<kiseki_ir::Aabb3, CoreError> {
+        let local_window = kiseki_ir::TimeInterval::new(
+            (global_window.start() - seg.t_start).max(0.0),
+            (global_window.end() - seg.t_start).max(0.0),
+        )?;
+        let max_radius = seg.max_radius_over(local_window);
+        let swept = seg.trajectory.swept_aabb(local_window, max_radius)?;
+        let idx = self.units.index(unit)?;
+        let Some(anchor_id) = self.units.anchor[idx] else {
+            return Ok(swept);
+        };
+        let off0 = self.anchors.eval_world_offset(anchor_id, global_window.start())?;
+        let off1 = self.anchors.eval_world_offset(anchor_id, global_window.end())?;
+        let min_off = off0.min_components(off1);
+        let max_off = off0.max_components(off1);
+        if self.anchors.eval_world_orientation(anchor_id)?.is_some() {
+            let smin = swept.min();
+            let smax = swept.max();
+            let r0 = (smin.x * smin.x + smin.y * smin.y + smin.z * smin.z).sqrt();
+            let r1 = (smax.x * smax.x + smax.y * smax.y + smax.z * smax.z).sqrt();
+            let reach = r0.max(r1) + max_radius;
+            let pad = Vec3::new(reach, reach, reach);
+            Ok(kiseki_ir::Aabb3::new(min_off - pad, max_off + pad)?)
+        } else {
+            Ok(kiseki_ir::Aabb3::new(swept.min() + min_off, swept.max() + max_off)?)
+        }
+    }
+
+    /// Evaluates the world-space `shape_extent` (`[half_axis.xyz, tube_radius]` for capsules,
+    /// or normalized `[vel_dir.xyz, 0.0]` for directional point meshes), applying oriented
+    /// anchor rotation when attached.
+    pub fn eval_segment_extent(
+        &self,
+        unit: UnitId,
+        seg: &SegmentRecord,
+        dt: SimTime,
+        mut extent: [f32; 4],
+    ) -> [f32; 4] {
+        let unit_anchor = self.units.anchor.get(unit.0 as usize).copied().flatten();
+        if extent[3] > 0.0 {
+            if let Some(aid) = unit_anchor
+                && let Ok(rot) = self.anchors.apply_anchor_direction(
+                    aid,
+                    Vec3::new(
+                        f64::from(extent[0]),
+                        f64::from(extent[1]),
+                        f64::from(extent[2]),
+                    ),
+                    self.pose,
+                )
+            {
+                extent[0] = rot.x as f32;
+                extent[1] = rot.y as f32;
+                extent[2] = rot.z as f32;
+            }
+        } else {
+            let raw_vel = eval_trajectory_velocity(&seg.trajectory, dt);
+            let vel = match unit_anchor {
+                Some(aid) => self
+                    .anchors
+                    .apply_anchor_direction(aid, raw_vel, self.pose)
+                    .unwrap_or(raw_vel),
+                None => raw_vel,
+            };
+            let len = (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z).sqrt();
+            if len > 1e-6 {
+                extent = [
+                    (vel.x / len) as f32,
+                    (vel.y / len) as f32,
+                    (vel.z / len) as f32,
+                    0.0,
+                ];
+            }
+        }
+        extent
     }
 
     /// Returns the source `.dmk` `shot <name>` for `unit` from the cold side-table (`""` if unnamed).
@@ -614,7 +720,9 @@ impl SimulationWorld {
             let local_pos = seg.trajectory.eval(t - seg.t_start)?;
             let world_position = match anchors[i] {
                 None => local_pos,
-                Some(anchor_id) => local_pos + self.anchors.eval_world_offset(anchor_id, t)?,
+                Some(anchor_id) => self
+                    .anchors
+                    .apply_anchor_point(anchor_id, t, local_pos, self.pose)?,
             };
 
             visitor(ActiveUnitSample {

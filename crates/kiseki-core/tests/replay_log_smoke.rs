@@ -28,6 +28,7 @@ fn sample_kir_bytes() -> Vec<u8> {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::default(),
+            scale: kiseki_ir::ScaleSpec::IDENTITY,
             shot_name: None,
         }],
         vec![
@@ -200,6 +201,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                 color_cycle: None,
             envelope: None,
                 hit_policy: kiseki_ir::HitPolicy::default(),
+            scale: kiseki_ir::ScaleSpec::IDENTITY,
             shot_name: None,
             },
             CurveTemplate {
@@ -222,6 +224,7 @@ fn columnar_zero_pool_duplication_and_trigger_replay() {
                 color_cycle: None,
             envelope: None,
                 hit_policy: kiseki_ir::HitPolicy::default(),
+            scale: kiseki_ir::ScaleSpec::IDENTITY,
             shot_name: None,
             },
         ],

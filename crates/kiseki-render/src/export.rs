@@ -377,8 +377,13 @@ impl GpuSegmentBatch {
                 continue;
             }
 
+            let scale_base = if seg.p3[2] > 0.0 { seg.p3[2] } else { 1.0 };
+            let dyn_scale = (scale_base + seg.p3[3] * tau).max(0.01);
+
             let mut shape_extent = seg.shape_extent;
-            if shape_extent[3] == 0.0 {
+            if shape_extent[3] > 0.0 {
+                shape_extent[3] *= dyn_scale;
+            } else {
                 let [vx, vy, vz] = eval_gpu_segment_vel(seg, tau);
                 let vlen = (vx * vx + vy * vy + vz * vz).sqrt();
                 if vlen > 1e-5 {
@@ -387,7 +392,7 @@ impl GpuSegmentBatch {
             }
 
             out.push(ExportInstanceAbi {
-                pos_radius: [rel[0], rel[1], rel[2], seg.time_meta[2]],
+                pos_radius: [rel[0], rel[1], rel[2], seg.time_meta[2] * dyn_scale],
                 color_rgba,
                 material_meta: [seg.mat_meta[0], dissolve, seg.mat_meta[3], 0.0],
                 params,
@@ -495,7 +500,7 @@ fn pack_segment_abi(
     header: &SegmentHeader,
 ) -> GpuSegmentAbi {
     let prog = &header.appearance;
-    let (traj_kind, p0, p1, p2, p3) = match *trajectory {
+    let (traj_kind, p0, p1, p2, mut p3) = match *trajectory {
         TrajectoryPrimitive::Static { origin } => (
             0.0_f32,
             [origin.x as f32, origin.y as f32, origin.z as f32, 0.0],
@@ -584,6 +589,9 @@ fn pack_segment_abi(
     } else {
         1e30_f32
     };
+
+    p3[2] = prog.scale.base;
+    p3[3] = prog.scale.rate;
 
     GpuSegmentAbi {
         time_meta: [

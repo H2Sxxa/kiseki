@@ -4,7 +4,7 @@ use bytemuck::Zeroable;
 use kiseki_core::{
     AdvancementConfig, COLUMN_CHUNK_CAPACITY, ChunkPositionScratch, ColumnarSample, CoreError,
     EnvironmentField, SimTime, SimulationWorld, WallBarrier, eval_appearance,
-    eval_appearance_program, eval_trajectory_velocity,
+    eval_appearance_program,
 };
 use rayon::prelude::*;
 
@@ -35,63 +35,97 @@ impl KisekiEngine {
         Self
     }
 
-    fn for_each_visible_instance<F>(
+    fn for_each_visible_instance_filtered<P, F>(
         world: &SimulationWorld,
         camera: &CameraSnapshot,
         lod_thresholds: &LodThresholds,
         timestamp: SimTime,
+        mut keep: P,
         mut on_visible: F,
-    ) -> Result<(usize, usize), CoreError>
+    ) -> Result<(usize, usize, usize), CoreError>
     where
+        P: FnMut(kiseki_core::UnitId) -> Result<bool, CoreError>,
         F: FnMut(SemanticInstance),
     {
         let frustum = ViewFrustum::from_camera(camera);
         let mut culled_count = 0usize;
         let mut appearance_eval_count = 0usize;
+        let mut filtered_out = 0usize;
+        let mut filter_error: Option<CoreError> = None;
 
         world.for_each_alive_position(timestamp, |sample| {
+            if filter_error.is_some() {
+                return;
+            }
             let world_pos = sample.world_position;
-            let radius = sample.segment.header.bounding_radius;
+            let radius = sample.segment.radius_at(timestamp);
 
             if !frustum.intersects_sphere(world_pos, radius) {
                 culled_count += 1;
                 return;
             }
 
-            let dist = camera.distance_to(world_pos);
-            let Some(lod) = lod_thresholds.classify(dist) else {
+            let rel = world_pos - camera.position;
+            let dist_sq = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
+            let Some(lod) = lod_thresholds.classify_dist_sq(dist_sq) else {
                 culled_count += 1;
                 return;
             };
 
+            match keep(sample.unit_id) {
+                Ok(true) => {}
+                Ok(false) => {
+                    filtered_out += 1;
+                    culled_count += 1;
+                    return;
+                }
+                Err(err) => {
+                    filter_error = Some(err);
+                    return;
+                }
+            }
+
             // Post-cull appearance evaluation only (Corollary 6.2).
             let dt = timestamp - sample.segment.t_start;
             let mut appearance = eval_appearance(sample.segment, dt);
-            if appearance.shape_extent[3] == 0.0 {
-                let vel = eval_trajectory_velocity(&sample.segment.trajectory, dt);
-                let len = (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z).sqrt();
-                if len > 1e-6 {
-                    appearance.shape_extent = [
-                        (vel.x / len) as f32,
-                        (vel.y / len) as f32,
-                        (vel.z / len) as f32,
-                        0.0,
-                    ];
-                }
-            }
+            appearance.shape_extent =
+                world.eval_segment_extent(sample.unit_id, sample.segment, dt, appearance.shape_extent);
             appearance_eval_count += 1;
 
-            let camera_relative_pos = camera.world_to_camera_relative_f32(world_pos);
             on_visible(SemanticInstance {
                 unit_id: sample.unit_id,
-                camera_relative_pos,
+                camera_relative_pos: [rel.x as f32, rel.y as f32, rel.z as f32],
                 bounding_radius: radius as f32,
                 lod,
                 appearance,
             });
         })?;
 
-        Ok((culled_count, appearance_eval_count))
+        if let Some(err) = filter_error {
+            return Err(err);
+        }
+        Ok((culled_count, appearance_eval_count, filtered_out))
+    }
+
+    fn for_each_visible_instance<F>(
+        world: &SimulationWorld,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+        on_visible: F,
+    ) -> Result<(usize, usize), CoreError>
+    where
+        F: FnMut(SemanticInstance),
+    {
+        let (culled, app_evals, _) = Self::for_each_visible_instance_filtered(
+            world,
+            camera,
+            lod_thresholds,
+            timestamp,
+            |_| Ok(true),
+            on_visible,
+        )?;
+        Ok((culled, app_evals))
     }
 
     /// Extracts a Tier-1 `repr(Rust)` [`SemanticRenderFrame`] from `world` at `timestamp`.
@@ -148,83 +182,28 @@ impl KisekiEngine {
         camera: &CameraSnapshot,
         lod_thresholds: &LodThresholds,
         timestamp: SimTime,
-        mut on_visible: F,
+        on_visible: F,
     ) -> Result<(usize, usize, usize), CoreError>
     where
         E: EnvironmentField,
         F: FnMut(SemanticInstance),
     {
-        let frustum = ViewFrustum::from_camera(camera);
-        let mut culled_count = 0usize;
-        let mut appearance_eval_count = 0usize;
-        let mut wall_clamped = 0;
-        let mut barrier_error: Option<CoreError> = None;
-
-        world.for_each_alive_position(timestamp, |sample| {
-            if barrier_error.is_some() {
-                return;
-            }
-            let world_pos = sample.world_position;
-            let radius = sample.segment.header.bounding_radius;
-            if !frustum.intersects_sphere(world_pos, radius) {
-                culled_count += 1;
-                return;
-            }
-
-            let rel = world_pos - camera.position;
-            let dist_sq = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
-            let Some(lod) = lod_thresholds.classify_dist_sq(dist_sq) else {
-                culled_count += 1;
-                return;
-            };
-
-            match terrain.barrier.is_alive(
-                world,
-                terrain.env,
-                sample.unit_id,
-                timestamp,
-                terrain.advancement,
-            ) {
-                Ok(true) => {}
-                Ok(false) => {
-                    wall_clamped += 1;
-                    culled_count += 1;
-                    return;
-                }
-                Err(err) => {
-                    barrier_error = Some(err);
-                    return;
-                }
-            }
-
-            let dt = timestamp - sample.segment.t_start;
-            let mut appearance = eval_appearance(sample.segment, dt);
-            if appearance.shape_extent[3] == 0.0 {
-                let vel = eval_trajectory_velocity(&sample.segment.trajectory, dt);
-                let len = (vel.x * vel.x + vel.y * vel.y + vel.z * vel.z).sqrt();
-                if len > 1e-6 {
-                    appearance.shape_extent = [
-                        (vel.x / len) as f32,
-                        (vel.y / len) as f32,
-                        (vel.z / len) as f32,
-                        0.0,
-                    ];
-                }
-            }
-            appearance_eval_count += 1;
-            on_visible(SemanticInstance {
-                unit_id: sample.unit_id,
-                camera_relative_pos: [rel.x as f32, rel.y as f32, rel.z as f32],
-                bounding_radius: radius as f32,
-                lod,
-                appearance,
-            });
-        })?;
-
-        if let Some(err) = barrier_error {
-            return Err(err);
-        }
-        Ok((culled_count, appearance_eval_count, wall_clamped))
+        Self::for_each_visible_instance_filtered(
+            world,
+            camera,
+            lod_thresholds,
+            timestamp,
+            |unit_id| {
+                terrain.barrier.is_alive(
+                    world,
+                    terrain.env,
+                    unit_id,
+                    timestamp,
+                    terrain.advancement,
+                )
+            },
+            on_visible,
+        )
     }
 
     /// Extracts a Tier-1 `repr(Rust)` [`SemanticRenderFrame`] while enforcing full
@@ -569,19 +548,20 @@ impl KisekiEngine {
         timestamp: SimTime,
     ) -> Option<(LodTier, ExportInstanceAbi)> {
         let world_pos = sample.world_position;
-        let radius = sample.bounding_radius;
+        let prog = appearances.get(sample.appearance_id)?;
+        let dt = timestamp - sample.t_start;
+        let radius = sample.bounding_radius * prog.scale.eval(dt);
         if !frustum.intersects_sphere(world_pos, radius) {
             return None;
         }
         let rel = world_pos - camera.position;
         let dist_sq = rel.x * rel.x + rel.y * rel.y + rel.z * rel.z;
         let lod = lod_thresholds.classify_dist_sq(dist_sq)?;
-        let prog = appearances.get(sample.appearance_id)?;
         let appearance = eval_appearance_program(
             prog,
             sample.bounce_count,
             sample.trigger_generation,
-            timestamp - sample.t_start,
+            dt,
         );
         Some((
             lod,

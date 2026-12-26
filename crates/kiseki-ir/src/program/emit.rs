@@ -920,29 +920,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::program::{AttachMode, BindingManifest, HitPolicy};
+    use crate::program::BindingManifest;
     use crate::sdf::{SdfNode, SdfPrimitive};
 
     fn sample_template(trajectory: TrajectoryPrimitive, lifetime: f64) -> CurveTemplate {
-        CurveTemplate {
+        CurveTemplate::new(
             trajectory,
-            sdf: SdfNode::Primitive(SdfPrimitive::sphere(Vec3::ZERO, 0.25).expect("valid sphere"))
+            SdfNode::Primitive(SdfPrimitive::sphere(Vec3::ZERO, 0.25).expect("valid sphere"))
                 .validate()
                 .expect("valid sdf"),
-            bounding_radius: 0.25,
+            0.25,
             lifetime,
-            color_rgba: [1.0; 4],
-            emissive: 1.0,
-            atlas_id: 0,
-            asset_symbol: None,
-            attach_mode: AttachMode::Default,
-            anchor_symbol: None,
-            triggers: Vec::new(),
-            color_cycle: None,
-            envelope: None,
-            hit_policy: HitPolicy::Despawn,
-            shot_name: None,
-        }
+        )
     }
 
     #[test]

@@ -170,7 +170,6 @@ pub fn query_entity_contacts_direct(
                 let unit = UnitId(raw_idx as u32);
                 let seg_offset = units.seg_offset[raw_idx];
                 let seg_count = units.seg_count[raw_idx];
-                let anchor_id = units.anchor[raw_idx];
 
                 for k in 0..seg_count {
                     let seg_id = SegmentId(seg_offset.wrapping_add(k));
@@ -183,20 +182,8 @@ pub fn query_entity_contacts_direct(
                         continue;
                     }
 
-                    let local_win = TimeInterval::new(
-                        (seg_start - seg.t_start).max(0.0),
-                        (seg_end - seg.t_start).max(0.0),
-                    )?;
-                    let mut swept = seg
-                        .trajectory
-                        .swept_aabb(local_win, seg.header.bounding_radius)?;
-                    if let Some(aid) = anchor_id {
-                        let off0 = world.anchors().eval_world_offset(aid, seg_start)?;
-                        let off1 = world.anchors().eval_world_offset(aid, seg_end)?;
-                        let min_off = off0.min_components(off1);
-                        let max_off = off0.max_components(off1);
-                        swept = Aabb3::new(swept.min() + min_off, swept.max() + max_off)?;
-                    }
+                    let seg_window = TimeInterval::new(seg_start, seg_end)?;
+                    let swept = world.eval_segment_swept_aabb(unit, &seg, seg_window)?;
                     if !swept.intersects(union_aabb) {
                         continue;
                     }
@@ -301,24 +288,29 @@ fn sweep_unit_segment_against_entity(
         (shared_start - seg.t_start).max(0.0),
         (shared_end - seg.t_start).max(0.0),
     )?;
-    let v_rel_max = max_speed_bound(&seg.trajectory, local_win) + entity_speed;
     let shape_ext = seg.header.appearance.shape_extent;
     let is_capsule = shape_ext[3] > 0.0;
-    let unit_radius = if is_capsule {
-        f64::from(shape_ext[3])
-    } else {
-        seg.header.bounding_radius
-    };
-    let half_axis = Vec3::new(
+    let v_rel_max =
+        max_speed_bound(&seg.trajectory, local_win) + entity_speed + seg.radius_growth_bound();
+    let raw_half_axis = Vec3::new(
         f64::from(shape_ext[0]),
         f64::from(shape_ext[1]),
         f64::from(shape_ext[2]),
     );
+    let half_axis = match world.units().anchor[idx] {
+        Some(aid) if is_capsule => {
+            world
+                .anchors()
+                .apply_anchor_direction(aid, raw_half_axis, world.pose())?
+        }
+        _ => raw_half_axis,
+    };
 
     let mut t = shared_start;
     for _ in 0..cfg.max_iterations {
         let up = world.eval_segment_position(unit, segment_id, t)?;
         let ep = entity_pos_at(entity, t - window.start());
+        let unit_radius = seg.collision_radius_at(t);
         let (clearance, sample_pt) =
             eval_unit_to_entity_clearance(up, ep, is_capsule, half_axis, unit_radius, &entity.shape);
         if clearance <= cfg.epsilon {
@@ -340,12 +332,13 @@ fn sweep_unit_segment_against_entity(
         if next_t > shared_end {
             let up_end = world.eval_segment_position(unit, segment_id, shared_end)?;
             let ep_end = entity_pos_at(entity, shared_end - window.start());
+            let end_radius = seg.collision_radius_at(shared_end);
             let (end_c, end_pt) = eval_unit_to_entity_clearance(
                 up_end,
                 ep_end,
                 is_capsule,
                 half_axis,
-                unit_radius,
+                end_radius,
                 &entity.shape,
             );
             if end_c <= cfg.epsilon {

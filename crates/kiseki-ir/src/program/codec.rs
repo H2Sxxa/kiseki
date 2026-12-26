@@ -12,8 +12,8 @@ use crate::program::codec_triggers::{
     encode_trigger_rule,
 };
 use crate::program::{
-    AttachMode, BindingManifest, ColorCycle, CurveTemplate, EmitOp, HitPolicy, KIR_HEADER_BYTES,
-    KirProgram, LifecycleEnvelope, PoseMode, SpawnInstance, TriggerRule,
+    AttachMode, BindingManifest, CurveTemplate, EmitOp, HitPolicy, KIR_HEADER_BYTES, KirProgram,
+    LifecycleEnvelope, PoseMode, ScaleSpec, SpawnInstance,
 };
 use crate::version::{ProgramHeader, SchemaVersion};
 
@@ -28,6 +28,7 @@ const TRAILER_TAG_TEMPLATE_ENVELOPES: u8 = 8;
 const TRAILER_TAG_TEMPLATE_HIT_POLICY: u8 = 9;
 const TRAILER_TAG_POSE_MODE: u8 = 10;
 const TRAILER_TAG_TEMPLATE_SHOT_NAMES: u8 = 11;
+const TRAILER_TAG_TEMPLATE_SCALES: u8 = 12;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
@@ -61,6 +62,7 @@ impl KirProgram {
             out.push(self.pose as u8);
         }
         encode_shot_name_trailer(&mut out, &self.templates)?;
+        encode_scale_trailer(&mut out, &self.templates)?;
 
         let payload_len =
             u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
@@ -214,177 +216,202 @@ fn encode_origin_trailer(payload: &mut Vec<u8>, spawns: &[SpawnInstance]) -> Res
     Ok(())
 }
 
-fn encode_asset_trailer(
+fn encode_indexed_trailer<'a, T, V>(
     payload: &mut Vec<u8>,
-    templates: &[CurveTemplate],
+    tag: u8,
+    items: &'a [T],
+    mut extract: impl FnMut(&'a T) -> Option<V>,
+    mut encode_val: impl FnMut(&mut Vec<u8>, V) -> Result<(), IrError>,
 ) -> Result<(), IrError> {
-    let overrides: Vec<(u32, &str)> = templates
+    let overrides: Vec<(u32, V)> = items
         .iter()
         .enumerate()
-        .filter_map(|(idx, tpl)| tpl.asset_symbol.as_deref().map(|s| (idx as u32, s)))
+        .filter_map(|(idx, item)| extract(item).map(|v| (idx as u32, v)))
         .collect();
     if overrides.is_empty() {
         return Ok(());
     }
-    payload.push(TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS);
+    payload.push(tag);
     write_u32(payload, overrides.len())?;
-    for (idx, symbol) in overrides {
+    for (idx, val) in overrides {
         payload.extend_from_slice(&idx.to_le_bytes());
-        write_string(payload, symbol)?;
+        encode_val(payload, val)?;
     }
     Ok(())
+}
+
+fn decode_indexed_trailer<T>(
+    cursor: &mut ByteCursor<'_>,
+    items: &mut [T],
+    mut apply: impl FnMut(&mut ByteCursor<'_>, &mut T) -> Result<(), IrError>,
+) -> Result<(), IrError> {
+    let count = cursor.read_u32()? as usize;
+    if count > items.len() {
+        return Err(IrError::InvalidBytecode {
+            reason: "trailer override count exceeds item count",
+        });
+    }
+    for _ in 0..count {
+        let idx = cursor.read_u32()? as usize;
+        let item = items.get_mut(idx).ok_or(IrError::InvalidBytecode {
+            reason: "decoded trailer override index out of range",
+        })?;
+        apply(cursor, item)?;
+    }
+    Ok(())
+}
+
+fn encode_asset_trailer(
+    payload: &mut Vec<u8>,
+    templates: &[CurveTemplate],
+) -> Result<(), IrError> {
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_ASSET_SYMBOLS,
+        templates,
+        |tpl| tpl.asset_symbol.as_deref(),
+        write_string,
+    )
 }
 
 fn encode_attach_trailer(
     payload: &mut Vec<u8>,
     templates: &[CurveTemplate],
 ) -> Result<(), IrError> {
-    let overrides: Vec<(u32, AttachMode, Option<&str>)> = templates
-        .iter()
-        .enumerate()
-        .filter(|(_, tpl)| tpl.attach_mode != AttachMode::Default || tpl.anchor_symbol.is_some())
-        .map(|(idx, tpl)| (idx as u32, tpl.attach_mode, tpl.anchor_symbol.as_deref()))
-        .collect();
-    if overrides.is_empty() {
-        return Ok(());
-    }
-    payload.push(TRAILER_TAG_TEMPLATE_ATTACH);
-    write_u32(payload, overrides.len())?;
-    for (idx, mode, symbol) in overrides {
-        payload.extend_from_slice(&idx.to_le_bytes());
-        payload.push(mode as u8);
-        match symbol {
-            Some(sym) => {
-                payload.push(1);
-                write_string(payload, sym)?;
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_ATTACH,
+        templates,
+        |tpl| {
+            (tpl.attach_mode != AttachMode::Default || tpl.anchor_symbol.is_some())
+                .then_some((tpl.attach_mode, tpl.anchor_symbol.as_deref()))
+        },
+        |out, (mode, symbol)| {
+            out.push(mode as u8);
+            match symbol {
+                Some(sym) => {
+                    out.push(1);
+                    write_string(out, sym)
+                }
+                None => {
+                    out.push(0);
+                    Ok(())
+                }
             }
-            None => payload.push(0),
-        }
-    }
-    Ok(())
+        },
+    )
 }
 
 fn encode_trigger_trailer(
     payload: &mut Vec<u8>,
     templates: &[CurveTemplate],
 ) -> Result<(), IrError> {
-    let overrides: Vec<(u32, &[TriggerRule])> = templates
-        .iter()
-        .enumerate()
-        .filter(|(_, tpl)| !tpl.triggers.is_empty())
-        .map(|(idx, tpl)| (idx as u32, tpl.triggers.as_slice()))
-        .collect();
-    if overrides.is_empty() {
-        return Ok(());
-    }
-    payload.push(TRAILER_TAG_TEMPLATE_TRIGGERS);
-    write_u32(payload, overrides.len())?;
-    for (idx, rules) in overrides {
-        payload.extend_from_slice(&idx.to_le_bytes());
-        write_u32(payload, rules.len())?;
-        for rule in rules {
-            encode_trigger_rule(payload, rule)?;
-        }
-    }
-    Ok(())
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_TRIGGERS,
+        templates,
+        |tpl| (!tpl.triggers.is_empty()).then_some(tpl.triggers.as_slice()),
+        |out, rules| {
+            write_u32(out, rules.len())?;
+            for rule in rules {
+                encode_trigger_rule(out, rule)?;
+            }
+            Ok(())
+        },
+    )
 }
 
 fn encode_cycle_trailer(
     payload: &mut Vec<u8>,
     templates: &[CurveTemplate],
 ) -> Result<(), IrError> {
-    let overrides: Vec<(u32, ColorCycle)> = templates
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, tpl)| tpl.color_cycle.map(|c| (idx as u32, c)))
-        .collect();
-    if overrides.is_empty() {
-        return Ok(());
-    }
-    payload.push(TRAILER_TAG_TEMPLATE_COLOR_CYCLES);
-    write_u32(payload, overrides.len())?;
-    for (idx, cycle) in overrides {
-        payload.extend_from_slice(&idx.to_le_bytes());
-        encode_color_cycle(payload, &cycle)?;
-    }
-    Ok(())
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_COLOR_CYCLES,
+        templates,
+        |tpl| tpl.color_cycle,
+        |out, cycle| encode_color_cycle(out, &cycle),
+    )
 }
 
 fn encode_envelope_trailer(
     payload: &mut Vec<u8>,
     templates: &[CurveTemplate],
 ) -> Result<(), IrError> {
-    let overrides: Vec<(u32, LifecycleEnvelope)> = templates
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, tpl)| tpl.envelope.filter(|e| !e.is_none()).map(|e| (idx as u32, e)))
-        .collect();
-    if overrides.is_empty() {
-        return Ok(());
-    }
-    payload.push(TRAILER_TAG_TEMPLATE_ENVELOPES);
-    write_u32(payload, overrides.len())?;
-    for (idx, env) in overrides {
-        if !env.telegraph.is_finite()
-            || !env.expand.is_finite()
-            || !env.collapse.is_finite()
-            || env.telegraph < 0.0
-            || env.expand < 0.0
-            || env.collapse < 0.0
-        {
-            return Err(IrError::InvalidBytecode {
-                reason: "template lifecycle envelope contains negative or non-finite duration",
-            });
-        }
-        payload.extend_from_slice(&idx.to_le_bytes());
-        write_f32(payload, env.telegraph);
-        write_f32(payload, env.expand);
-        write_f32(payload, env.collapse);
-    }
-    Ok(())
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_ENVELOPES,
+        templates,
+        |tpl| tpl.envelope.filter(|e| !e.is_none()),
+        |out, env| {
+            if !env.telegraph.is_finite()
+                || !env.expand.is_finite()
+                || !env.collapse.is_finite()
+                || env.telegraph < 0.0
+                || env.expand < 0.0
+                || env.collapse < 0.0
+            {
+                return Err(IrError::InvalidBytecode {
+                    reason: "template lifecycle envelope contains negative or non-finite duration",
+                });
+            }
+            write_f32(out, env.telegraph);
+            write_f32(out, env.expand);
+            write_f32(out, env.collapse);
+            Ok(())
+        },
+    )
 }
 
 fn encode_hit_policy_trailer(
     payload: &mut Vec<u8>,
     templates: &[CurveTemplate],
 ) -> Result<(), IrError> {
-    let overrides: Vec<(u32, HitPolicy)> = templates
-        .iter()
-        .enumerate()
-        .filter(|(_, tpl)| tpl.hit_policy != HitPolicy::Despawn)
-        .map(|(idx, tpl)| (idx as u32, tpl.hit_policy))
-        .collect();
-    if overrides.is_empty() {
-        return Ok(());
-    }
-    payload.push(TRAILER_TAG_TEMPLATE_HIT_POLICY);
-    write_u32(payload, overrides.len())?;
-    for (idx, policy) in overrides {
-        payload.extend_from_slice(&idx.to_le_bytes());
-        payload.push(policy as u8);
-    }
-    Ok(())
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_HIT_POLICY,
+        templates,
+        |tpl| (tpl.hit_policy != HitPolicy::Despawn).then_some(tpl.hit_policy),
+        |out, policy| {
+            out.push(policy as u8);
+            Ok(())
+        },
+    )
 }
 
 fn encode_shot_name_trailer(
     payload: &mut Vec<u8>,
     templates: &[CurveTemplate],
 ) -> Result<(), IrError> {
-    let overrides: Vec<(u32, &str)> = templates
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, tpl)| tpl.shot_name.as_deref().map(|s| (idx as u32, s)))
-        .collect();
-    if overrides.is_empty() {
-        return Ok(());
-    }
-    payload.push(TRAILER_TAG_TEMPLATE_SHOT_NAMES);
-    write_u32(payload, overrides.len())?;
-    for (idx, name) in overrides {
-        payload.extend_from_slice(&idx.to_le_bytes());
-        write_string(payload, name)?;
-    }
-    Ok(())
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_SHOT_NAMES,
+        templates,
+        |tpl| tpl.shot_name.as_deref(),
+        write_string,
+    )
+}
+
+fn encode_scale_trailer(
+    payload: &mut Vec<u8>,
+    templates: &[CurveTemplate],
+) -> Result<(), IrError> {
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_SCALES,
+        templates,
+        |tpl| (!tpl.scale.is_identity()).then_some(tpl.scale),
+        |out, scale| {
+            if !scale.base.is_finite() || scale.base <= 0.0 || !scale.rate.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "template scale base must be finite > 0 and rate must be finite",
+                });
+            }
+            write_f32(out, scale.base);
+            write_f32(out, scale.rate);
+            Ok(())
+        },
+    )
 }
 
 fn encode_pitch_trailer(payload: &mut Vec<u8>, spawns: &[SpawnInstance]) -> Result<(), IrError> {
@@ -463,6 +490,7 @@ fn decode_templates(cursor: &mut ByteCursor<'_>) -> Result<Vec<CurveTemplate>, I
             color_cycle: None,
             envelope: None,
             hit_policy: HitPolicy::Despawn,
+            scale: ScaleSpec::IDENTITY,
             shot_name: None,
         });
     }
@@ -514,7 +542,7 @@ fn decode_trailers(
     burst_ops: &mut Vec<EmitOp>,
     pose: &mut PoseMode,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 12];
+    let mut seen = [false; 13];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -545,6 +573,7 @@ fn decode_trailers(
             TRAILER_TAG_TEMPLATE_HIT_POLICY => decode_hit_policy_trailer(cursor, templates)?,
             TRAILER_TAG_POSE_MODE => *pose = PoseMode::from_tag(cursor.read_u8()?)?,
             TRAILER_TAG_TEMPLATE_SHOT_NAMES => decode_shot_name_trailer(cursor, templates)?,
+            TRAILER_TAG_TEMPLATE_SCALES => decode_scale_trailer(cursor, templates)?,
             _ => unreachable!(),
         }
     }
@@ -555,18 +584,8 @@ fn decode_origin_trailer(
     cursor: &mut ByteCursor<'_>,
     spawns: &mut [SpawnInstance],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > spawns.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "origin timestamp override count exceeds spawn count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, spawns, |cursor, spawn| {
         let t_origin = cursor.read_f64()?;
-        let spawn = spawns.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded origin timestamp override index out of range",
-        })?;
         if !t_origin.is_finite() {
             return Err(IrError::InvalidBytecode {
                 reason: "decoded spawn t_origin is non-finite",
@@ -578,48 +597,31 @@ fn decode_origin_trailer(
             });
         }
         spawn.t_origin = Some(t_origin);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn decode_asset_trailer(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > templates.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "template asset symbol count exceeds template count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
         let symbol = cursor.read_string()?;
-        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded template asset symbol index out of range",
-        })?;
         if tpl.asset_symbol.is_some() {
             return Err(IrError::InvalidBytecode {
                 reason: "duplicate template asset symbol override",
             });
         }
         tpl.asset_symbol = Some(symbol);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn decode_attach_trailer(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > templates.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "template attach override count exceeds template count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
         let mode = AttachMode::from_tag(cursor.read_u8()?)?;
         let symbol = match cursor.read_u8()? {
             0 => None,
@@ -630,9 +632,6 @@ fn decode_attach_trailer(
                 });
             }
         };
-        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded template attach index out of range",
-        })?;
         if tpl.attach_mode != AttachMode::Default || tpl.anchor_symbol.is_some() {
             return Err(IrError::InvalidBytecode {
                 reason: "duplicate template attach override",
@@ -640,25 +639,15 @@ fn decode_attach_trailer(
         }
         tpl.attach_mode = mode;
         tpl.anchor_symbol = symbol;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn decode_trigger_trailer(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > templates.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "template trigger override count exceeds template count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
-        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded template trigger index out of range",
-        })?;
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
         if !tpl.triggers.is_empty() {
             return Err(IrError::InvalidBytecode {
                 reason: "duplicate template trigger override",
@@ -670,48 +659,31 @@ fn decode_trigger_trailer(
             rules.push(decode_trigger_rule(cursor)?);
         }
         tpl.triggers = rules;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn decode_cycle_trailer(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > templates.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "template color cycle count exceeds template count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
         let cycle = decode_color_cycle(cursor)?;
-        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded template color cycle index out of range",
-        })?;
         if tpl.color_cycle.is_some() {
             return Err(IrError::InvalidBytecode {
                 reason: "duplicate template color cycle override",
             });
         }
         tpl.color_cycle = Some(cycle);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn decode_envelope_trailer(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > templates.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "template envelope count exceeds template count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
         let telegraph = cursor.read_f32()?;
         let expand = cursor.read_f32()?;
         let collapse = cursor.read_f32()?;
@@ -726,9 +698,6 @@ fn decode_envelope_trailer(
                 reason: "decoded template lifecycle envelope has invalid duration",
             });
         }
-        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded template envelope index out of range",
-        })?;
         if tpl.envelope.is_some() {
             return Err(IrError::InvalidBytecode {
                 reason: "duplicate template lifecycle envelope override",
@@ -739,78 +708,70 @@ fn decode_envelope_trailer(
             expand,
             collapse,
         });
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn decode_hit_policy_trailer(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > templates.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "template hit_policy override count exceeds template count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
         let policy = HitPolicy::from_tag(cursor.read_u8()?)?;
-        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded template hit_policy index out of range",
-        })?;
         if tpl.hit_policy != HitPolicy::Despawn {
             return Err(IrError::InvalidBytecode {
                 reason: "duplicate template hit_policy override",
             });
         }
         tpl.hit_policy = policy;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn decode_shot_name_trailer(
     cursor: &mut ByteCursor<'_>,
     templates: &mut [CurveTemplate],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > templates.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "template shot_name count exceeds template count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
         let name = cursor.read_string()?;
-        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded template shot_name index out of range",
-        })?;
         if tpl.shot_name.is_some() {
             return Err(IrError::InvalidBytecode {
                 reason: "duplicate template shot_name override",
             });
         }
         tpl.shot_name = Some(name);
-    }
-    Ok(())
+        Ok(())
+    })
+}
+
+fn decode_scale_trailer(
+    cursor: &mut ByteCursor<'_>,
+    templates: &mut [CurveTemplate],
+) -> Result<(), IrError> {
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
+        let base = cursor.read_f32()?;
+        let rate = cursor.read_f32()?;
+        if !base.is_finite() || base <= 0.0 || !rate.is_finite() {
+            return Err(IrError::InvalidBytecode {
+                reason: "decoded template scale is non-finite or non-positive base",
+            });
+        }
+        if !tpl.scale.is_identity() {
+            return Err(IrError::InvalidBytecode {
+                reason: "duplicate template scale override",
+            });
+        }
+        tpl.scale = ScaleSpec { base, rate };
+        Ok(())
+    })
 }
 
 fn decode_pitch_trailer(
     cursor: &mut ByteCursor<'_>,
     spawns: &mut [SpawnInstance],
 ) -> Result<(), IrError> {
-    let count = cursor.read_u32()? as usize;
-    if count > spawns.len() {
-        return Err(IrError::InvalidBytecode {
-            reason: "spawn pitch override count exceeds spawn count",
-        });
-    }
-    for _ in 0..count {
-        let idx = cursor.read_u32()? as usize;
+    decode_indexed_trailer(cursor, spawns, |cursor, spawn| {
         let pitch_rad = cursor.read_f64()?;
-        let spawn = spawns.get_mut(idx).ok_or(IrError::InvalidBytecode {
-            reason: "decoded spawn pitch override index out of range",
-        })?;
         if !pitch_rad.is_finite() {
             return Err(IrError::InvalidBytecode {
                 reason: "decoded spawn pitch_rad is non-finite",
@@ -822,6 +783,6 @@ fn decode_pitch_trailer(
             });
         }
         spawn.pitch_rad = pitch_rad;
-    }
-    Ok(())
+        Ok(())
+    })
 }

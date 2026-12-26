@@ -1,7 +1,8 @@
 //! Syntax tree for declarative `.dmk` patterns, emitters, shots, phases, and SDF expressions.
 
 use kiseki_ir::{
-    AttachMode, BindingKind, ColorCycle, HitPolicy, LifecycleEnvelope, PoseMode, TriggerRule, Vec3,
+    AttachMode, BindingKind, ColorCycle, HitPolicy, LifecycleEnvelope, PoseMode, ScaleSpec,
+    TriggerRule, Vec3,
 };
 pub use kiseki_ir::SpawnPattern;
 
@@ -172,6 +173,8 @@ pub struct ShotDecl {
     pub envelope: Option<LifecycleEnvelope>,
     /// Entity collision and despawn policy (`Despawn`, `Pierce`, or `None`).
     pub hit_policy: HitPolicy,
+    /// Closed-form dynamic scale (`base` + linear `rate` per second).
+    pub scale: ScaleSpec,
     /// Compile-time 1->N burst splits (`on time(t): burst(child_emitter)`).
     pub bursts: Vec<(f64, String)>,
 }

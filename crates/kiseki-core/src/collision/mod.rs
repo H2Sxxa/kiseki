@@ -94,7 +94,20 @@ pub fn sweep_environment<E: EnvironmentField>(
     radius: f64,
     cfg: &AdvancementConfig,
 ) -> Result<Option<ContactHit>, CoreError> {
-    if !radius.is_finite() || radius < 0.0 {
+    sweep_environment_scaled(env, trajectory, window, radius, kiseki_ir::ScaleSpec::IDENTITY, cfg)
+}
+
+/// Sweeps a dynamically scaled sphere (`base_radius * scale.eval(t)`) along `trajectory` over
+/// local `window` against a read-only [`EnvironmentField`] using Conservative Advancement.
+pub fn sweep_environment_scaled<E: EnvironmentField>(
+    env: &E,
+    trajectory: &TrajectoryPrimitive,
+    window: TimeInterval,
+    base_radius: f64,
+    scale: kiseki_ir::ScaleSpec,
+    cfg: &AdvancementConfig,
+) -> Result<Option<ContactHit>, CoreError> {
+    if !base_radius.is_finite() || base_radius < 0.0 {
         return Err(CoreError::InvalidCollisionConfig {
             param: "radius",
             reason: "bounding radius must be finite and >= 0",
@@ -102,7 +115,7 @@ pub fn sweep_environment<E: EnvironmentField>(
     }
 
     // Fast exact 3D DDA path for point-like linear rays through pure voxel space.
-    if radius == 0.0
+    if base_radius == 0.0
         && env.supports_voxel_dda()
         && let TrajectoryPrimitive::Linear { origin, velocity } = *trajectory
         && let Some(hit) = dda_linear_voxel_sweep(env, origin, velocity, window)
@@ -112,11 +125,14 @@ pub fn sweep_environment<E: EnvironmentField>(
 
     let lipschitz = env.lipschitz_bound().value();
     let v_max = max_speed_bound(trajectory, window);
+    let r_growth_bound = base_radius * f64::from(scale.rate.max(0.0));
+    let step_denom = lipschitz * v_max + r_growth_bound;
     let mut t = window.start();
     let t_end = window.end();
 
     for _ in 0..cfg.max_iterations {
         let pos = trajectory.eval(t)?;
+        let radius = base_radius * scale.eval(t);
         let clearance = env.signed_distance(pos) - radius;
         if clearance <= cfg.epsilon {
             let normal = estimate_normal(env, pos, cfg.normal_epsilon);
@@ -126,11 +142,11 @@ pub fn sweep_environment<E: EnvironmentField>(
                 normal,
             }));
         }
-        if v_max == 0.0 || !clearance.is_finite() {
+        if step_denom <= 1e-12 || !clearance.is_finite() {
             return Ok(None);
         }
 
-        let dt = clearance / (lipschitz * v_max);
+        let dt = clearance / step_denom;
         if dt <= 0.0 {
             let normal = estimate_normal(env, pos, cfg.normal_epsilon);
             return Ok(Some(ContactHit {
@@ -144,7 +160,8 @@ pub fn sweep_environment<E: EnvironmentField>(
         if next_t > t_end {
             // Check endpoint once to ensure boundary contacts are never missed.
             let end_pos = trajectory.eval(t_end)?;
-            if env.signed_distance(end_pos) - radius <= cfg.epsilon {
+            let end_radius = base_radius * scale.eval(t_end);
+            if env.signed_distance(end_pos) - end_radius <= cfg.epsilon {
                 let normal = estimate_normal(env, end_pos, cfg.normal_epsilon);
                 return Ok(Some(ContactHit {
                     t_hit: t_end,
@@ -159,6 +176,7 @@ pub fn sweep_environment<E: EnvironmentField>(
 
     // Conservative non-tunneling fallback if iteration cap is reached while very close.
     let pos = trajectory.eval(t)?;
+    let radius = base_radius * scale.eval(t);
     if env.signed_distance(pos) - radius <= cfg.epsilon * 2.0 {
         let normal = estimate_normal(env, pos, cfg.normal_epsilon);
         return Ok(Some(ContactHit {
@@ -429,20 +447,13 @@ impl WallBarrier {
         }
 
         let local_window = TimeInterval::new(t_now - seg.t_start, clamped_end - seg.t_start)?;
-        let swept_aabb = seg
-            .trajectory
-            .swept_aabb(local_window, seg.header.bounding_radius)?;
-
-        let sweep_radius = if seg.header.appearance.shape_extent[3] > 0.0 {
-            f64::from(seg.header.appearance.shape_extent[3])
-        } else {
-            seg.header.bounding_radius
-        };
-        let mut hit = sweep_environment(
+        let swept_aabb = seg.swept_aabb_local(local_window)?;
+        let mut hit = sweep_environment_scaled(
             env,
             &seg.trajectory,
             local_window,
-            sweep_radius,
+            seg.base_collision_radius(),
+            seg.header.appearance.scale,
             cfg,
         )?;
         if let Some(ref mut contact) = hit {
@@ -518,9 +529,7 @@ pub fn resolve_pair_interactions(
             (window.start() - seg_a.t_start).max(0.0),
             (window.end().min(seg_a.t_end) - seg_a.t_start).max(0.0),
         )?;
-        let aabb_a = seg_a
-            .trajectory
-            .swept_aabb(local_a, seg_a.header.bounding_radius)?;
+        let aabb_a = seg_a.swept_aabb_local(local_a)?;
 
         let group_a = world.units().collision_group[raw_idx];
         let mask_a = world.units().collision_mask[raw_idx];
@@ -573,7 +582,6 @@ pub fn resolve_pair_interactions(
                 seg_a: seg_first,
                 unit_b: pair.1,
                 seg_b: seg_second,
-                combined_radius: seg_a.header.bounding_radius + seg_b.header.bounding_radius,
             };
             if let Some(hit_t) = find_relative_sphere_contact(
                 world,
@@ -609,7 +617,6 @@ struct PairSweepTarget {
     seg_a: SegmentId,
     unit_b: UnitId,
     seg_b: SegmentId,
-    combined_radius: f64,
 }
 
 fn find_relative_sphere_contact(
@@ -628,7 +635,9 @@ fn find_relative_sphere_contact(
     let local_a = TimeInterval::new(window.start() - seg_a.t_start, window.end() - seg_a.t_start)?;
     let local_b = TimeInterval::new(window.start() - seg_b.t_start, window.end() - seg_b.t_start)?;
     let v_rel_max = max_speed_bound(&seg_a.trajectory, local_a)
-        + max_speed_bound(&seg_b.trajectory, local_b);
+        + max_speed_bound(&seg_b.trajectory, local_b)
+        + seg_a.radius_growth_bound()
+        + seg_b.radius_growth_bound();
 
     let mut t = window.start();
     let t_end = window.end();
@@ -636,11 +645,11 @@ fn find_relative_sphere_contact(
     for _ in 0..cfg.max_iterations {
         let pa = world.eval_segment_position(target.unit_a, target.seg_a, t)?;
         let pb = world.eval_segment_position(target.unit_b, target.seg_b, t)?;
-        let clearance = vec3_len(pa - pb) - target.combined_radius;
+        let clearance = vec3_len(pa - pb) - (seg_a.radius_at(t) + seg_b.radius_at(t));
         if clearance <= cfg.epsilon {
             return Ok(Some(t));
         }
-        if v_rel_max == 0.0 {
+        if v_rel_max <= 1e-12 {
             return Ok(None);
         }
         let dt = clearance / v_rel_max;
@@ -648,7 +657,9 @@ fn find_relative_sphere_contact(
         if next_t > t_end {
             let pa_end = world.eval_segment_position(target.unit_a, target.seg_a, t_end)?;
             let pb_end = world.eval_segment_position(target.unit_b, target.seg_b, t_end)?;
-            if vec3_len(pa_end - pb_end) - target.combined_radius <= cfg.epsilon {
+            if vec3_len(pa_end - pb_end) - (seg_a.radius_at(t_end) + seg_b.radius_at(t_end))
+                <= cfg.epsilon
+            {
                 return Ok(Some(t_end));
             }
             return Ok(None);

@@ -353,3 +353,127 @@ fn touhou_phantasm_timestop_aimed_fan_and_burst_compile_and_replay() {
     assert!((p_freeze_a.x - p_freeze_b.x).abs() < 1e-6);
     assert!((p_freeze_a.z - p_freeze_b.z).abs() < 1e-6);
 }
+
+#[test]
+fn dynamic_scale_growth_and_oriented_anchor_follow() {
+    use kiseki_core::{
+        AdvancementConfig, AnalyticSolid, BindingKind, EntityVolume, HostBindings, ProgramOrigin,
+        TrajectoryPrimitive, Vec3, query_entity_contacts_direct,
+    };
+    use kiseki_ir::TimeInterval;
+
+    // 1. Dynamic scale growth (`scale` + `scale_rate`) expands both appearance and collision hitbox.
+    let scale_dmk = r#"
+        shot hisouten_orb {
+            trajectory: static((0.0, 0.0, 0.0))
+            sdf: sphere(0.5)
+            scale: 1.0
+            scale_rate: 2.0
+            lifetime: 4.0
+            color: rgb(255, 80, 80)
+        }
+        pattern grow_test {
+            emit hisouten_orb(at: 0.0)
+        }
+    "#;
+    let kir = compile_dmk_to_kir(scale_dmk).expect("compile scale_dmk");
+    let mut sim = SimulationWorld::new();
+    let units = sim.load_kir_program(&kir).expect("load scale_dmk");
+    assert_eq!(units.len(), 1);
+    let seg_id = sim
+        .locate_segment_random(units[0], 1.5)
+        .expect("locate")
+        .expect("alive");
+    let app = sim
+        .eval_segment_appearance(units[0], seg_id, 1.5)
+        .expect("appearance");
+    assert!((app.scale - 4.0).abs() < 1e-4, "scale at t=1.5 should be 1 + 2*1.5 = 4.0, got {}", app.scale);
+
+    // Entity placed at x = 1.8 misses at t=0..0.1 (radius 0.5..0.6) but is hit once radius grows past 1.6.
+    let target = EntityVolume {
+        entity_id: 7,
+        tag_bits: 1,
+        collision_group: 1,
+        collision_mask: 1,
+        position: Vec3::new(1.8, 0.0, 0.0),
+        velocity: Vec3::ZERO,
+        shape: AnalyticSolid::Sphere {
+            center: Vec3::ZERO,
+            radius: 0.2,
+        },
+    };
+    let cfg = AdvancementConfig::new(64, 1e-4, 1e-4).expect("cfg");
+    let early = query_entity_contacts_direct(
+        &sim,
+        &[target],
+        TimeInterval::new(0.0, 0.1).expect("win"),
+        &cfg,
+    )
+    .expect("early sweep");
+    assert!(early.is_empty(), "growing orb should not hit x=1.8 at t=0.1");
+
+    let grown = query_entity_contacts_direct(
+        &sim,
+        &[target],
+        TimeInterval::new(0.0, 1.5).expect("win"),
+        &cfg,
+    )
+    .expect("grown sweep");
+    assert_eq!(grown.len(), 1, "growing orb must hit x=1.8 once expanded");
+    assert!(
+        (grown[0].t_hit - 1.1).abs() < 0.05,
+        "expected contact around t=1.1 (0.5*(1+2*1.1)+0.2=1.8), got {}",
+        grown[0].t_hit
+    );
+
+    // 2. Oriented anchor follow (`pose: look` + `attach: follow` + `update_anchor_pose`).
+    let spark_dmk = r#"
+        import anchor { caster_eye }
+        shot spark_beam {
+            trajectory: static((0.0, 0.0, 0.0))
+            sdf: beam(length: 10.0, radius: 0.5)
+            lifetime: 3.0
+            color: rgb(255, 255, 180)
+            anchor: caster_eye
+            attach: follow
+        }
+        pattern spark_test {
+            pose: look
+            emit spark_beam(at: 0.0)
+        }
+    "#;
+    let spark_kir = compile_dmk_to_kir(spark_dmk).expect("compile spark_dmk");
+    let mut sim2 = SimulationWorld::new();
+    let aid = sim2
+        .add_anchor(
+            None,
+            0.0,
+            TrajectoryPrimitive::static_at(Vec3::ZERO).expect("static"),
+        )
+        .expect("add anchor");
+    let bindings = HostBindings::new().bind(BindingKind::Anchor, "caster_eye", aid.0 as f64);
+    let spark_units = sim2
+        .load_kir_program_with_origin(&spark_kir, &bindings, ProgramOrigin::WorldOrigin)
+        .expect("load spark");
+    assert_eq!(spark_units.len(), 1);
+
+    // Rotate caster yaw by +90 deg (+X -> -Z in kiseki right-handed yaw convention) at origin (1, 2, 3).
+    sim2.update_anchor_pose(
+        aid,
+        0.0,
+        TrajectoryPrimitive::static_at(Vec3::new(1.0, 2.0, 3.0)).expect("static"),
+        std::f64::consts::FRAC_PI_2,
+        0.0,
+    )
+    .expect("update_anchor_pose");
+
+    let beam_mid = sim2
+        .eval_position_at(spark_units[0], 0.5)
+        .expect("eval")
+        .expect("alive");
+    // Unrotated beam midpoint is (5, 0, 0); rotated +90 deg yaw around +Y maps +X to (0, 0, -5) or (0, 0, +5),
+    // shifted by anchor (1, 2, 3) => x ≈ 1.0, y ≈ 2.0, |z - 3.0| ≈ 5.0.
+    assert!((beam_mid.x - 1.0).abs() < 1e-4, "beam_mid.x={}", beam_mid.x);
+    assert!((beam_mid.y - 2.0).abs() < 1e-4, "beam_mid.y={}", beam_mid.y);
+    assert!(((beam_mid.z - 3.0).abs() - 5.0).abs() < 1e-4, "beam_mid.z={}", beam_mid.z);
+}

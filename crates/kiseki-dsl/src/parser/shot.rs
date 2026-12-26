@@ -2,7 +2,7 @@
 
 use kiseki_ir::{
     AppearancePatch, AttachMode, ColorCycle, ColorCycleMode, HitPolicy, LifecycleAction,
-    LifecycleEnvelope, ProximityKind, TagFilter, TriggerPatch, TriggerRule,
+    LifecycleEnvelope, ProximityKind, ScaleSpec, TagFilter, TriggerPatch, TriggerRule,
 };
 
 use crate::ast::{SdfExpr, ShotDecl, TrajectoryExpr};
@@ -188,6 +188,7 @@ pub(crate) fn parse_shot_block(
     let mut color_cycle: Option<ColorCycle> = inherited.and_then(|b| b.color_cycle);
     let mut envelope: Option<LifecycleEnvelope> = inherited.and_then(|b| b.envelope);
     let mut hit_policy: HitPolicy = inherited.map_or(HitPolicy::Despawn, |b| b.hit_policy);
+    let mut scale: ScaleSpec = inherited.map_or(ScaleSpec::IDENTITY, |b| b.scale);
     let mut bursts: Vec<(f64, String)> = inherited.map_or_else(Vec::new, |b| b.bursts.clone());
 
     let mut idx = start_idx + 1;
@@ -225,6 +226,26 @@ pub(crate) fn parse_shot_block(
             "color_cycle" => color_cycle = Some(parse_color_cycle(value, line_no, consts)?),
             "envelope" => envelope = Some(parse_envelope(value, line_no, consts)?),
             "hit" => hit_policy = parse_hit_policy(value, line_no)?,
+            "scale" => {
+                let s = parse_f32(value, line_no, consts)?;
+                if !s.is_finite() || s <= 0.0 {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "shot 'scale' must be finite and > 0".to_owned(),
+                    });
+                }
+                scale.base = s;
+            }
+            "scale_rate" => {
+                let r = parse_f32(value, line_no, consts)?;
+                if !r.is_finite() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "shot 'scale_rate' must be finite".to_owned(),
+                    });
+                }
+                scale.rate = r;
+            }
             "emissive" => emissive = parse_f32(value, line_no, consts)?,
             "aim" => triggers.push(parse_aim_field(value, line_no, consts)?),
             "asset" => asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
@@ -312,6 +333,7 @@ pub(crate) fn parse_shot_block(
             color_cycle,
             envelope,
             hit_policy,
+            scale,
             bursts,
         },
         idx,
@@ -903,6 +925,26 @@ fn apply_trigger_patch_line(
             patch.appearance = AppearancePatch::SetCycle(parse_color_cycle(v.trim(), line_no, consts)?);
         }
         "emissive" => patch.emissive = Some(parse_f32(v.trim(), line_no, consts)?),
+        "scale" => {
+            let s = parse_f32(v.trim(), line_no, consts)?;
+            if !s.is_finite() || s <= 0.0 {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "trigger patch 'scale' must be finite and > 0".to_owned(),
+                });
+            }
+            patch.scale = Some(s);
+        }
+        "scale_rate" => {
+            let r = parse_f32(v.trim(), line_no, consts)?;
+            if !r.is_finite() {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "trigger patch 'scale_rate' must be finite".to_owned(),
+                });
+            }
+            patch.scale_rate = Some(r);
+        }
         other => {
             return Err(DslError::Parse {
                 line: line_no,

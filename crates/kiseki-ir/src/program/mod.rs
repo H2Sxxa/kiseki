@@ -146,8 +146,62 @@ pub struct TriggerPatch {
     pub appearance: AppearancePatch,
     /// Optional emissive intensity override.
     pub emissive: Option<f32>,
+    /// Optional explicit scale multiplier override applied at the split timestamp (`> 0.0`).
+    pub scale: Option<f32>,
+    /// Optional linear scale growth/shrink rate per second from the split timestamp.
+    pub scale_rate: Option<f32>,
     /// Lifecycle action (`Continue` or `Kill`).
     pub lifecycle: LifecycleAction,
+}
+
+/// Closed-form linear scale specification (`scale(tau) = max(0.01, base + rate * tau)`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScaleSpec {
+    /// Initial scale multiplier at segment start (`> 0.0`, default `1.0`).
+    pub base: f32,
+    /// Linear scale change per second (`0.0` = constant scale; positive = grow; negative = shrink).
+    pub rate: f32,
+}
+
+impl ScaleSpec {
+    /// Identity static scale (`base = 1.0`, `rate = 0.0`).
+    pub const IDENTITY: Self = Self {
+        base: 1.0,
+        rate: 0.0,
+    };
+
+    /// Minimum evaluated scale factor to prevent degenerate zero/negative radii.
+    pub const MIN_SCALE: f64 = 0.01;
+
+    /// Returns `true` when this scale spec is effectively static `1.0`.
+    #[inline]
+    pub fn is_identity(self) -> bool {
+        (self.base - 1.0).abs() <= 1e-6 && self.rate.abs() <= 1e-6
+    }
+
+    /// Evaluates the closed-form scale multiplier at local segment age `tau >= 0.0`.
+    #[inline]
+    pub fn eval(self, tau: f64) -> f64 {
+        let clamped_tau = if tau.is_finite() && tau > 0.0 { tau } else { 0.0 };
+        (f64::from(self.base) + f64::from(self.rate) * clamped_tau).max(Self::MIN_SCALE)
+    }
+
+    /// Returns a conservative upper bound of `eval(tau)` over `[0, duration]`.
+    #[inline]
+    pub fn max_over(self, duration: f64) -> f64 {
+        let start = f64::from(self.base).max(Self::MIN_SCALE);
+        if self.rate <= 0.0 || !duration.is_finite() || duration <= 0.0 {
+            start
+        } else {
+            (f64::from(self.base) + f64::from(self.rate) * duration).max(start)
+        }
+    }
+}
+
+impl Default for ScaleSpec {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
 }
 
 /// Declarative trigger combinator attached to a [`CurveTemplate`] (Corollary 7.2).
@@ -281,8 +335,39 @@ pub struct CurveTemplate {
     pub envelope: Option<LifecycleEnvelope>,
     /// Entity collision and despawn policy (`Despawn`, `Pierce`, or `None` for pure visual shots).
     pub hit_policy: HitPolicy,
+    /// Closed-form dynamic scale (`base` + linear `rate` per second).
+    pub scale: ScaleSpec,
     /// Optional source `shot <name>` identifier from `.dmk` (cold metadata; `None` if unnamed).
     pub shot_name: Option<String>,
+}
+
+impl CurveTemplate {
+    /// Constructs a [`CurveTemplate`] with default visual/attachment/trigger metadata.
+    pub fn new(
+        trajectory: TrajectoryPrimitive,
+        sdf: ValidatedSdf,
+        bounding_radius: f64,
+        lifetime: f64,
+    ) -> Self {
+        Self {
+            trajectory,
+            sdf,
+            bounding_radius,
+            lifetime,
+            color_rgba: [1.0; 4],
+            emissive: 1.0,
+            atlas_id: 0,
+            asset_symbol: None,
+            attach_mode: AttachMode::Default,
+            anchor_symbol: None,
+            triggers: Vec::new(),
+            color_cycle: None,
+            envelope: None,
+            hit_policy: HitPolicy::Despawn,
+            scale: ScaleSpec::IDENTITY,
+            shot_name: None,
+        }
+    }
 }
 
 /// Closed-form 4-stage lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
