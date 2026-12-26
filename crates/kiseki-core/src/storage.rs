@@ -338,6 +338,54 @@ impl AnchorTable {
         Ok(total)
     }
 
+    /// Returns the number of registered anchors.
+    pub fn len(&self) -> usize {
+        self.anchors.len()
+    }
+
+    /// Returns `true` if no anchors have been registered.
+    pub fn is_empty(&self) -> bool {
+        self.anchors.is_empty()
+    }
+
+    /// Ensures `anchor` exists in the table by padding missing root slots with static zero
+    /// trajectories. Used when loading programs that bind host-driven dynamic anchors.
+    pub fn ensure_slot(&mut self, anchor: AnchorId) -> Result<(), CoreError> {
+        let target_len = (anchor.0 as usize).saturating_add(1);
+        while self.anchors.len() < target_len {
+            self.anchors.push(AnchorRecord {
+                parent: None,
+                depth: 0,
+                t_origin: 0.0,
+                trajectory: TrajectoryPrimitive::Static { origin: Vec3::ZERO },
+            });
+        }
+        Ok(())
+    }
+
+    /// Updates an existing anchor's origin timestamp and closed-form trajectory (for host-driven
+    /// dynamic entity anchors whose pose is sampled periodically and analytically extrapolated).
+    pub fn update_trajectory(
+        &mut self,
+        anchor: AnchorId,
+        t_origin: SimTime,
+        trajectory: TrajectoryPrimitive,
+    ) -> Result<(), CoreError> {
+        if !t_origin.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t_origin,
+                context: "AnchorTable::update_trajectory",
+            });
+        }
+        let rec = self
+            .anchors
+            .get_mut(anchor.0 as usize)
+            .ok_or(CoreError::UnknownAnchor(anchor))?;
+        rec.t_origin = t_origin;
+        rec.trajectory = trajectory;
+        Ok(())
+    }
+
     /// Returns the depth of a registered anchor.
     pub fn depth(&self, anchor: AnchorId) -> Result<u16, CoreError> {
         self.anchors

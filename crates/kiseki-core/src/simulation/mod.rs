@@ -204,6 +204,22 @@ impl SimulationWorld {
         self.anchors.insert(parent, t_origin, trajectory)
     }
 
+    /// Ensures `anchor` slot exists in the world's [`AnchorTable`] (padding with static zero
+    /// anchors if needed).
+    pub fn ensure_anchor_slot(&mut self, anchor: AnchorId) -> Result<(), CoreError> {
+        self.anchors.ensure_slot(anchor)
+    }
+
+    /// Updates a host-driven dynamic anchor's origin timestamp and closed-form trajectory.
+    pub fn update_anchor(
+        &mut self,
+        anchor: AnchorId,
+        t_origin: SimTime,
+        trajectory: TrajectoryPrimitive,
+    ) -> Result<(), CoreError> {
+        self.anchors.update_trajectory(anchor, t_origin, trajectory)
+    }
+
     /// Spawns a unit with an initial immutable trajectory segment.
     pub fn spawn_unit(&mut self, spec: SpawnUnitSpec) -> Result<UnitId, CoreError> {
         if !spec.t_birth.is_finite() {
@@ -743,11 +759,27 @@ impl SimulationWorld {
         }
     }
 
+    /// Returns `true` if any unit in this world has declarative trigger rules.
+    pub fn has_triggers(&self) -> bool {
+        !self.unit_triggers.is_empty()
+    }
+
     /// Returns the declarative [`TriggerRule`] slice attached to `unit`, if any.
     pub fn unit_triggers(&self, unit: UnitId) -> &[TriggerRule] {
         self.unit_triggers
             .get(&unit)
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// Returns the [`SegmentHeader`] of `unit`'s current tail segment.
+    pub fn tail_segment_header(&self, unit: UnitId) -> Result<SegmentHeader, CoreError> {
+        let idx = self.units.index(unit)?;
+        let count = self.units.seg_count[idx];
+        let seg_id = SegmentId(self.units.seg_offset[idx].wrapping_add(count.saturating_sub(1)));
+        let rec = self
+            .segment_record(seg_id)
+            .ok_or(CoreError::UnknownUnit(unit))?;
+        Ok(rec.header)
     }
 }
 
