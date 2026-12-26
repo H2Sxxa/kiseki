@@ -338,6 +338,28 @@ impl AnchorTable {
         Ok(total)
     }
 
+    /// Evaluates the cumulative world-space analytical velocity of `anchor` at time `t` in `O(depth)` time.
+    pub fn eval_world_velocity(&self, anchor: AnchorId, t: SimTime) -> Result<Vec3, CoreError> {
+        if !t.is_finite() {
+            return Err(CoreError::NonFiniteTime {
+                time: t,
+                context: "AnchorTable::eval_world_velocity",
+            });
+        }
+        let mut total = Vec3::ZERO;
+        let mut current = Some(anchor);
+        while let Some(id) = current {
+            let rec = self
+                .anchors
+                .get(id.0 as usize)
+                .ok_or(CoreError::UnknownAnchor(id))?;
+            let local = crate::simulation::eval_trajectory_velocity(&rec.trajectory, t - rec.t_origin);
+            total = total + local;
+            current = rec.parent;
+        }
+        Ok(total)
+    }
+
     /// Returns the number of registered anchors.
     pub fn len(&self) -> usize {
         self.anchors.len()

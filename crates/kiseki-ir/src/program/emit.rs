@@ -941,6 +941,7 @@ mod tests {
             color_cycle: None,
             envelope: None,
             hit_policy: HitPolicy::Despawn,
+            shot_name: None,
         }
     }
 

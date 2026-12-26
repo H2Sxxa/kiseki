@@ -80,6 +80,8 @@ struct PreparedTemplate {
     /// Optional local capsule geometry `(mid, half_vec, radius)` extracted once per template.
     capsule: Option<(Vec3, Vec3, f64)>,
     has_triggers: bool,
+    /// 1-based index into `SimulationWorld::shot_names` (`0` = unnamed).
+    shot_name_id: u64,
 }
 
 impl SimulationWorld {
@@ -158,12 +160,24 @@ impl SimulationWorld {
             } else {
                 None
             };
+            let shot_name_id = match tpl.shot_name.as_deref() {
+                Some(name) if !name.is_empty() => {
+                    if let Some(pos) = self.shot_names.iter().position(|s| s == name) {
+                        (pos + 1) as u64
+                    } else {
+                        self.shot_names.push(name.to_string());
+                        self.shot_names.len() as u64
+                    }
+                }
+                _ => 0,
+            };
             prepared.push(PreparedTemplate {
                 effective_anchor: resolved_anchors[tpl_idx].or(origin_anchor),
                 base_appearance,
                 pre_interned_appearance,
                 capsule,
                 has_triggers: !tpl.triggers.is_empty(),
+                shot_name_id,
             });
         }
 
@@ -266,7 +280,9 @@ impl SimulationWorld {
             self.units.collision_group.push(spawn.collision_group);
             self.units.collision_mask.push(spawn.collision_mask);
             self.units.hit_policy.push(tpl.hit_policy);
-            self.cold.push(ColdPayload::default());
+            self.cold.push(ColdPayload {
+                slots: [prep.shot_name_id, 0, 0, 0],
+            });
 
             if prep.has_triggers {
                 let base_vel = eval_trajectory_velocity(&trajectory, 0.0);
@@ -729,6 +745,7 @@ mod tests {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::Despawn,
+            shot_name: None,
         };
         let op = EmitOp {
             pattern: SpawnPattern::Ring {

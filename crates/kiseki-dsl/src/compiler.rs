@@ -621,6 +621,7 @@ fn lower_shot_segments(
                         color_cycle: shot.color_cycle,
                         envelope: shot.envelope,
                         hit_policy: shot.hit_policy,
+                        shot_name: Some(shot.name.clone()),
                     },
                 ));
             }
@@ -645,6 +646,7 @@ fn lower_shot_segments(
                     color_cycle: shot.color_cycle,
                     envelope: shot.envelope,
                     hit_policy: shot.hit_policy,
+                    shot_name: Some(shot.name.clone()),
                 },
             )])
         }
@@ -759,6 +761,7 @@ fn hash_curve_template(tpl: &CurveTemplate) -> u64 {
     norm_f32(tpl.emissive).hash(&mut h);
     tpl.atlas_id.hash(&mut h);
     tpl.asset_symbol.hash(&mut h);
+    tpl.shot_name.hash(&mut h);
     tpl.attach_mode.hash(&mut h);
     tpl.hit_policy.hash(&mut h);
     tpl.anchor_symbol.hash(&mut h);

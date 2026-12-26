@@ -121,6 +121,7 @@ pub struct SimulationWorld {
     has_kills: bool,
     has_splits: bool,
     cold: ColdSideTable,
+    shot_names: Vec<String>,
     entity_snapshots: HashMap<String, Vec<(SimTime, EntitySnapshot)>>,
     tag_bits_registry: HashMap<String, u64>,
     unit_triggers: HashMap<UnitId, Vec<TriggerRule>>,
@@ -489,6 +490,41 @@ impl SimulationWorld {
             None => Ok(None),
             Some(seg_id) => Ok(Some(self.eval_segment_position(unit, seg_id, t)?)),
         }
+    }
+
+    /// Evaluates a unit's analytical world-space velocity at timestamp `t` (`O(log n)` locate + `O(1)` eval).
+    pub fn eval_velocity_at(&self, unit: UnitId, t: SimTime) -> Result<Option<Vec3>, CoreError> {
+        let Some(seg_id) = self.locate_segment_random(unit, t)? else {
+            return Ok(None);
+        };
+        let idx = self.units.index(unit)?;
+        let seg = self
+            .segment_record(seg_id)
+            .ok_or(CoreError::EmptySegmentSlice(unit))?;
+        let local_vel = eval_trajectory_velocity(&seg.trajectory, t - seg.t_start);
+        match self.units.anchor[idx] {
+            None => Ok(Some(local_vel)),
+            Some(anchor_id) => {
+                let anchor_vel = self.anchors.eval_world_velocity(anchor_id, t)?;
+                Ok(Some(local_vel + anchor_vel))
+            }
+        }
+    }
+
+    /// Returns the source `.dmk` `shot <name>` for `unit` from the cold side-table (`""` if unnamed).
+    #[inline]
+    pub fn unit_shot_name(&self, unit: UnitId) -> &str {
+        let Some(payload) = self.cold.get(unit) else {
+            return "";
+        };
+        let slot = payload.slots[0] as usize;
+        if slot == 0 {
+            return "";
+        }
+        self.shot_names
+            .get(slot - 1)
+            .map(String::as_str)
+            .unwrap_or("")
     }
 
     /// Evaluates a located segment's pure-data [`AppearanceState`] in `O(1)` time.

@@ -79,6 +79,7 @@ fn circular_arc_eval_aabb_kir_roundtrip_and_wall_sweep() {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::default(),
+            shot_name: None,
         }],
         vec![SpawnInstance {
             template_id: 0,
@@ -165,6 +166,7 @@ fn cubic_hermite_baking_aabb_kir_roundtrip_and_budget_enforcement() {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::default(),
+            shot_name: None,
         }],
         vec![SpawnInstance {
             template_id: 0,
@@ -214,6 +216,7 @@ fn spline_birth_sampled_anchor_is_continuous_across_segment_knots() {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::default(),
+            shot_name: None,
         })
         .collect();
 

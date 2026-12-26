@@ -281,6 +281,8 @@ pub struct CurveTemplate {
     pub envelope: Option<LifecycleEnvelope>,
     /// Entity collision and despawn policy (`Despawn`, `Pierce`, or `None` for pure visual shots).
     pub hit_policy: HitPolicy,
+    /// Optional source `shot <name>` identifier from `.dmk` (cold metadata; `None` if unnamed).
+    pub shot_name: Option<String>,
 }
 
 /// Closed-form 4-stage lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).

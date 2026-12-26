@@ -27,6 +27,7 @@ const TRAILER_TAG_EMIT_OPS: u8 = 7;
 const TRAILER_TAG_TEMPLATE_ENVELOPES: u8 = 8;
 const TRAILER_TAG_TEMPLATE_HIT_POLICY: u8 = 9;
 const TRAILER_TAG_POSE_MODE: u8 = 10;
+const TRAILER_TAG_TEMPLATE_SHOT_NAMES: u8 = 11;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
@@ -59,6 +60,7 @@ impl KirProgram {
             out.push(TRAILER_TAG_POSE_MODE);
             out.push(self.pose as u8);
         }
+        encode_shot_name_trailer(&mut out, &self.templates)?;
 
         let payload_len =
             u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
@@ -364,6 +366,27 @@ fn encode_hit_policy_trailer(
     Ok(())
 }
 
+fn encode_shot_name_trailer(
+    payload: &mut Vec<u8>,
+    templates: &[CurveTemplate],
+) -> Result<(), IrError> {
+    let overrides: Vec<(u32, &str)> = templates
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, tpl)| tpl.shot_name.as_deref().map(|s| (idx as u32, s)))
+        .collect();
+    if overrides.is_empty() {
+        return Ok(());
+    }
+    payload.push(TRAILER_TAG_TEMPLATE_SHOT_NAMES);
+    write_u32(payload, overrides.len())?;
+    for (idx, name) in overrides {
+        payload.extend_from_slice(&idx.to_le_bytes());
+        write_string(payload, name)?;
+    }
+    Ok(())
+}
+
 fn encode_pitch_trailer(payload: &mut Vec<u8>, spawns: &[SpawnInstance]) -> Result<(), IrError> {
     let count = spawns.iter().filter(|s| s.pitch_rad != 0.0).count();
     if count == 0 {
@@ -440,6 +463,7 @@ fn decode_templates(cursor: &mut ByteCursor<'_>) -> Result<Vec<CurveTemplate>, I
             color_cycle: None,
             envelope: None,
             hit_policy: HitPolicy::Despawn,
+            shot_name: None,
         });
     }
     Ok(templates)
@@ -490,7 +514,7 @@ fn decode_trailers(
     burst_ops: &mut Vec<EmitOp>,
     pose: &mut PoseMode,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 11];
+    let mut seen = [false; 12];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -520,6 +544,7 @@ fn decode_trailers(
             TRAILER_TAG_TEMPLATE_ENVELOPES => decode_envelope_trailer(cursor, templates)?,
             TRAILER_TAG_TEMPLATE_HIT_POLICY => decode_hit_policy_trailer(cursor, templates)?,
             TRAILER_TAG_POSE_MODE => *pose = PoseMode::from_tag(cursor.read_u8()?)?,
+            TRAILER_TAG_TEMPLATE_SHOT_NAMES => decode_shot_name_trailer(cursor, templates)?,
             _ => unreachable!(),
         }
     }
@@ -740,6 +765,32 @@ fn decode_hit_policy_trailer(
             });
         }
         tpl.hit_policy = policy;
+    }
+    Ok(())
+}
+
+fn decode_shot_name_trailer(
+    cursor: &mut ByteCursor<'_>,
+    templates: &mut [CurveTemplate],
+) -> Result<(), IrError> {
+    let count = cursor.read_u32()? as usize;
+    if count > templates.len() {
+        return Err(IrError::InvalidBytecode {
+            reason: "template shot_name count exceeds template count",
+        });
+    }
+    for _ in 0..count {
+        let idx = cursor.read_u32()? as usize;
+        let name = cursor.read_string()?;
+        let tpl = templates.get_mut(idx).ok_or(IrError::InvalidBytecode {
+            reason: "decoded template shot_name index out of range",
+        })?;
+        if tpl.shot_name.is_some() {
+            return Err(IrError::InvalidBytecode {
+                reason: "duplicate template shot_name override",
+            });
+        }
+        tpl.shot_name = Some(name);
     }
     Ok(())
 }

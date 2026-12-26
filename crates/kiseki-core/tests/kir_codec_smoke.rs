@@ -27,6 +27,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
         color_cycle: None,
         envelope: None,
         hit_policy: kiseki_ir::HitPolicy::default(),
+        shot_name: None,
     };
 
     KirProgram {
@@ -57,6 +58,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
         emit_ops: Vec::new(),
         burst_ops: Vec::new(),
         manifest: BindingManifest::default(),
+        pose: kiseki_ir::PoseMode::Look,
     }
 }
 
@@ -147,6 +149,7 @@ fn parametric_emit_op_3d_pitch_and_burst_stream_load_into_world() {
         color_cycle: None,
         envelope: None,
         hit_policy: kiseki_ir::HitPolicy::default(),
+        shot_name: None,
     };
     let child_tpl = CurveTemplate {
         trajectory: TrajectoryPrimitive::linear(Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0))
@@ -164,6 +167,7 @@ fn parametric_emit_op_3d_pitch_and_burst_stream_load_into_world() {
         color_cycle: None,
         envelope: None,
         hit_policy: kiseki_ir::HitPolicy::default(),
+        shot_name: None,
     };
 
     let child_op = EmitOp {

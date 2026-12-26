@@ -44,6 +44,7 @@ fn build_program_with_manifest() -> Vec<u8> {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::default(),
+            shot_name: None,
         }],
         vec![SpawnInstance {
             template_id: 0,
