@@ -165,8 +165,7 @@ shot main_cannon {
     hit: pierce
 }
 
-spell beam_demo {
-    duration: 6.0
+pattern beam_demo {
     phase blast {
         emit warning_line(at: 0.0)
         emit main_cannon(at: 1.2)

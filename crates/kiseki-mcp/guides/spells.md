@@ -173,14 +173,20 @@ All 10 patterns accept optional `at: <f64>` (local birth delay), `group: <u32>`,
 
 ---
 
-## 5. Scheduling in `spell` & `phase`
+## 5. Scheduling in `pattern` & `phase`
 
-Inside `phase`, `emit` accepts **either an `emitter` name OR a `shot` name directly** (no dummy 1-shot wrapper `emitter` needed!):
+A `.dmk` program's top-level timeline block is `pattern <name> { ... }`. Its total duration is automatically inferred from the emitted shots' birth times and lifetimes (no manual `duration:` field).
+
+Inside `pattern` (or inside named `phase` blocks for multi-stage choreography), `emit` accepts **either an `emitter` name OR a `shot` name directly**:
 
 ```dmk
-spell my_spell {
-    duration: 12.0
+// Minimal single-shot or simple burst (no `phase` required)
+pattern option_needle {
+    emit needle(at: 0.0)
+}
 
+// Multi-stage pattern with named `phase` blocks
+pattern my_pattern {
     phase act_one {
         emit warning_beam(at: 0.0)                                        // direct shot!
         emit gyro_ring(at: 0.5, repeat: 6, every: 1.0, phase: 0.0, phase_step: 15.0)

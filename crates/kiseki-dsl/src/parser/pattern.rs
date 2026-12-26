@@ -1,8 +1,8 @@
-//! Parser for `.dmk` `emitter`, `spell`, `phase`, `repeat`, and 2D/3D spawn pattern calls.
+//! Parser for `.dmk` `emitter`, `pattern`, `phase`, `repeat`, and 2D/3D spawn pattern calls.
 
 use kiseki_ir::Vec3;
 
-use crate::ast::{EmissionDecl, EmitterDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern, SpellDecl};
+use crate::ast::{EmissionDecl, EmitterDecl, PatternDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern};
 use crate::error::DslError;
 use crate::parser::const_expr::ConstEnv;
 use crate::parser::{parse_f64, parse_named_block_header, parse_u32, parse_vec3, split_top_level};
@@ -60,15 +60,15 @@ pub(crate) fn parse_emitter_block(
     ))
 }
 
-pub(crate) fn parse_spell_block(
+pub(crate) fn parse_pattern_block(
     lines: &[(usize, &str)],
     start_idx: usize,
     consts: &ConstEnv,
-) -> Result<(SpellDecl, usize), DslError> {
+) -> Result<(PatternDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
-    let name = parse_named_block_header(header, "spell", header_line)?.to_string();
+    let name = parse_named_block_header(header, "pattern", header_line)?.to_string();
 
-    let mut duration = 10.0;
+    let mut emits = Vec::new();
     let mut phases = Vec::new();
     let mut idx = start_idx + 1;
     let mut closed = false;
@@ -88,23 +88,15 @@ pub(crate) fn parse_spell_block(
             let (phase, next_idx) = parse_phase_block(lines, idx, consts)?;
             phases.push(phase);
             idx = next_idx;
-        } else if let Some((k, v)) = text.split_once(':') {
-            match k.trim() {
-                "duration" => {
-                    duration = parse_f64(v.trim(), line_no, consts)?;
-                    idx += 1;
-                }
-                other => {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: format!("unknown spell field '{other}'"),
-                    });
-                }
-            }
+        } else if let Some(rest) = text.strip_prefix("emit ") {
+            emits.push(parse_phase_emit(rest.trim(), line_no, consts)?);
+            idx += 1;
         } else {
             return Err(DslError::Parse {
                 line: line_no,
-                message: format!("unexpected statement inside spell '{name}': '{text}'"),
+                message: format!(
+                    "expected 'emit <target>(...)' or 'phase <name> {{ ... }}' inside pattern '{name}', found '{text}'"
+                ),
             });
         }
     }
@@ -112,15 +104,15 @@ pub(crate) fn parse_spell_block(
     if !closed {
         return Err(DslError::Parse {
             line: header_line,
-            message: format!("unclosed spell block '{name}'"),
+            message: format!("unclosed pattern block '{name}'"),
         });
     }
 
     Ok((
-        SpellDecl {
+        PatternDecl {
             name,
             line: header_line,
-            duration,
+            emits,
             phases,
         },
         idx,

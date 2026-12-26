@@ -11,7 +11,7 @@ pub(crate) enum BlockKind {
     Shot,
     Emitter,
     Repeat,
-    Spell,
+    Pattern,
     Phase,
 }
 
@@ -61,8 +61,8 @@ pub(crate) fn enclosing_block_kind(source: &str, target_line: usize) -> BlockKin
                 BlockKind::Emitter
             } else if trimmed.starts_with("repeat ") {
                 BlockKind::Repeat
-            } else if trimmed.starts_with("spell ") {
-                BlockKind::Spell
+            } else if trimmed.starts_with("pattern ") {
+                BlockKind::Pattern
             } else if trimmed.starts_with("phase ") {
                 BlockKind::Phase
             } else {

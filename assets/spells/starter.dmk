@@ -1,4 +1,4 @@
-// Minimal starter spell: constants, shot inheritance, alternating ring emitter, and a single phase.
+// Minimal starter pattern: constants, shot inheritance, and an alternating ring emitter.
 
 import asset { orb_glow, star_5 }
 
@@ -23,10 +23,6 @@ emitter simple_ring {
     repeat RING_COUNT ring(radius: 0.8, phase: 0.0): alt(cyan_orb, pink_star)
 }
 
-spell starter {
-    duration: 8.0
-
-    phase main {
-        emit simple_ring(at: 0.0, repeat: 6, every: 0.8, phase_step: 11.25)
-    }
+pattern starter {
+    emit simple_ring(at: 0.0, repeat: 6, every: 0.8, phase_step: 11.25)
 }

@@ -241,7 +241,7 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
                 | "import"
                 | "shot"
                 | "emitter"
-                | "spell"
+                | "pattern"
                 | "phase"
                 | "repeat"
                 | "emit"
@@ -269,7 +269,7 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
 
 fn is_decl_head(word: &str, lang: LanguageKind) -> bool {
     match lang {
-        LanguageKind::Dmk => matches!(word, "let" | "shot" | "emitter" | "spell" | "phase"),
+        LanguageKind::Dmk => matches!(word, "let" | "shot" | "emitter" | "pattern" | "phase"),
         LanguageKind::World => matches!(word, "world" | "entity" | "solid"),
     }
 }

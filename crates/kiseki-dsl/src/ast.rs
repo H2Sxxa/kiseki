@@ -1,4 +1,4 @@
-//! Syntax tree for declarative `.dmk` spells, emitters, shots, patterns, and SDF expressions.
+//! Syntax tree for declarative `.dmk` patterns, emitters, shots, phases, and SDF expressions.
 
 use kiseki_ir::{
     AttachMode, BindingKind, ColorCycle, HitPolicy, LifecycleEnvelope, TriggerRule, Vec3,
@@ -31,8 +31,8 @@ pub struct DmkModule {
     pub shots: Vec<ShotDecl>,
     /// Named reusable `emitter` declarations.
     pub emitters: Vec<EmitterDecl>,
-    /// Top-level `spell` timeline declarations.
-    pub spells: Vec<SpellDecl>,
+    /// Top-level `pattern` timeline declarations.
+    pub patterns: Vec<PatternDecl>,
     /// Direct top-level emission directives (`repeat ...`).
     pub emissions: Vec<EmissionDecl>,
 }
@@ -206,7 +206,7 @@ pub struct EmitterDecl {
     pub emissions: Vec<EmissionDecl>,
 }
 
-/// Scheduled invocation of a named `emitter` inside a `spell` phase.
+/// Scheduled invocation of a named `emitter` or `shot` inside a `pattern` or `phase`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhaseEmitDecl {
     /// 1-based invocation line number.
@@ -225,26 +225,26 @@ pub struct PhaseEmitDecl {
     pub phase_step_deg: f64,
 }
 
-/// Named phase within a `spell` timeline.
+/// Named phase within a `pattern` timeline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhaseDecl {
     /// Phase identifier.
     pub name: String,
     /// 1-based declaration line number.
     pub line: usize,
-    /// Ordered emitter invocations in this phase.
+    /// Ordered emitter or shot invocations in this phase.
     pub emits: Vec<PhaseEmitDecl>,
 }
 
-/// Top-level `spell <name> { ... }` encounter timeline declaration.
+/// Top-level `pattern <name> { ... }` danmaku program declaration.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SpellDecl {
-    /// Spell identifier.
+pub struct PatternDecl {
+    /// Pattern identifier.
     pub name: String,
     /// 1-based declaration line number.
     pub line: usize,
-    /// Declared spell duration in seconds.
-    pub duration: f64,
-    /// Ordered spell phases.
+    /// Direct top-level `emit` invocations (shorthand for single-stage patterns).
+    pub emits: Vec<PhaseEmitDecl>,
+    /// Ordered named phases for multi-stage patterns.
     pub phases: Vec<PhaseDecl>,
 }

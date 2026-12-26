@@ -945,14 +945,6 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         example: Some("on wall_hit: kill"),
     },
     KeywordSpec {
-        name: "duration",
-        badge: "Field",
-        signature: "duration: <seconds>",
-        summary: "Total loop duration of the enclosing `spell` timeline in seconds.",
-        params: &[],
-        example: Some("duration: 12.0"),
-    },
-    KeywordSpec {
         name: "radius",
         badge: "Field",
         signature: "radius: <world_units>",
@@ -980,15 +972,15 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         name: "emitter",
         badge: "Declaration",
         signature: "emitter <name> { repeat N ring|fan|spiral(...): shot }",
-        summary: "Declares a reusable firing pattern referenced by spell phases.",
+        summary: "Declares a reusable firing pattern referenced by `pattern` or `phase` blocks.",
         params: &[],
         example: None,
     },
     KeywordSpec {
-        name: "spell",
+        name: "pattern",
         badge: "Declaration",
-        signature: "spell <name> { duration: <sec>  phase ... }",
-        summary: "Top-level deterministic spell card timeline.",
+        signature: "pattern <name> { emit ... | phase <name> { emit ... } }",
+        summary: "Top-level deterministic danmaku program (single shot, burst, or multi-phase timeline).",
         params: &[],
         example: None,
     },
@@ -1365,7 +1357,7 @@ mod tests {
             "shot s3 {\n    trajectory: accel(origin: (0, 0, 0), vel: (4, 2, 0), acc: (0, -2, 0))\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}\n",
             "shot s4 {\n    trajectory: arc(center: (0, 0, 0), radius: 3.0, angle: 0.0, omega: 90.0, vy: 0.5)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n    envelope: (telegraph: 0.6, expand: 0.15, collapse: 0.2)\n    on wall_hit: reflect(restitution: 0.9, max_bounces: 3)\n}\n",
             "emitter e1 {\n    repeat 8 ring(radius: 1.2, phase: 0.0, tilt: 15.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 fan(spread: 60.0, radius: 1.0, phase: -30.0, pitch: 10.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.5, dt: 0.04, phase: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 1 point(x: 0.0, y: 1.0, z: 0.0, yaw: 0.0, pitch: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 sphere(radius: 1.0, phase: 0.0, at: 0.1, group: 1, mask: 0): s1\n}\n",
-            "spell sp {\n    duration: 5.0\n    phase p {\n        emit e1(at: 0.0, repeat: 3, every: 0.5, phase: 10.0, phase_step: 15.0)\n    }\n}\n",
+            "pattern sp {\n    emit e1(at: 0.0)\n    phase p {\n        emit e1(at: 0.0, repeat: 3, every: 0.5, phase: 10.0, phase_step: 15.0)\n    }\n}\n",
         ];
         let full = named_checks.concat();
         parse_dmk(&full).unwrap_or_else(|err| panic!("named-arg parity check failed: {err}"));

@@ -543,15 +543,39 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             }
             items
         }
-        BlockKind::Spell => vec![
-            snippet_item("duration", "f64 (s)", "duration: ${1:12.0}", "Total spell card loop duration in seconds."),
-            snippet_item(
-                "phase",
-                "phase <name> { }",
-                "phase ${1:opening} {\n    \n}",
-                "Named timeline phase scheduling deterministic emitter waves.",
-            ),
-        ],
+        BlockKind::Pattern => {
+            let mut items = vec![
+                snippet_item(
+                    "emit",
+                    "emit <emitter|shot>(...)",
+                    "emit ${1:ring_burst}(at: ${2:0.0})",
+                    "Schedule an emitter or direct shot directly inside this pattern.",
+                ),
+                snippet_item(
+                    "phase",
+                    "phase <name> { }",
+                    "phase ${1:opening} {\n    \n}",
+                    "Named timeline phase scheduling deterministic emitter waves.",
+                ),
+            ];
+            for name in declared_emitters {
+                items.push(snippet_item(
+                    &format!("emit {name}"),
+                    "emitter wave",
+                    &format!("emit {name}(at: ${{1:0.0}}, repeat: ${{2:1}}, every: ${{3:0.5}}, phase_step: ${{4:0.0}})"),
+                    "Emit this declared emitter inside the current pattern.",
+                ));
+            }
+            for name in declared_shots {
+                items.push(snippet_item(
+                    &format!("emit {name}"),
+                    "direct shot",
+                    &format!("emit {name}(at: ${{1:0.0}})"),
+                    "Emit this declared shot directly at the origin inside the current pattern.",
+                ));
+            }
+            items
+        }
         BlockKind::Phase => {
             let mut items = vec![snippet_item(
                 "emit",
@@ -610,10 +634,10 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     "Declare a reusable timed emission unit.",
                 ),
                 snippet_item(
-                    "spell",
-                    "spell <name> { }",
-                    "spell ${1:boss_card} {\n    duration: ${2:12.0}\n    phase ${3:opening} {\n        emit ${4:ring_burst}(at: 0.0, repeat: 4, every: 0.5, phase_step: 7.5)\n    }\n}",
-                    "Declare a top-level spell timeline.",
+                    "pattern",
+                    "pattern <name> { }",
+                    "pattern ${1:my_pattern} {\n    emit ${2:ring_burst}(at: 0.0, repeat: 4, every: 0.5, phase_step: 7.5)\n}",
+                    "Declare a top-level danmaku pattern program.",
                 ),
             ];
             items.extend(repeat_pattern_snippets());

@@ -130,9 +130,7 @@ emitter firework_volley {
     repeat 6 ring(radius: 1.0, phase: 0.0, tilt: 22.0): burst_heart
 }
 
-spell touhou_phantasm {
-    duration: 12.0
-
+pattern touhou_phantasm {
     phase act_gyro_timestop {
         emit gyro_cage(at: 0.0, repeat: 2, every: 1.6, phase_step: 18.0)
     }

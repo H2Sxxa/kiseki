@@ -54,8 +54,7 @@ emitter spiral_wave {
     }
 }
 
-spell demo_card {
-    duration: 10.0
+pattern demo_card {
     phase opening {
         emit spiral_wave(at: 0.0, repeat: 2, every: 1.0)
     }
@@ -63,8 +62,8 @@ spell demo_card {
 "#;
     assert!(diagnose_dmk(spell_dmk).is_empty());
 
-    // Hover on `spiral_wave` inside `emit spiral_wave(...)` on line 15.
-    let hover = hover_dmk(spell_dmk, Position::new(15, 16)).expect("emitter hover");
+    // Hover on `spiral_wave` inside `emit spiral_wave(...)` on line 14.
+    let hover = hover_dmk(spell_dmk, Position::new(14, 16)).expect("emitter hover");
     let HoverContents::Markup(markup) = hover.contents else {
         panic!("expected markdown hover");
     };
@@ -72,7 +71,7 @@ spell demo_card {
 
     // Go-to-definition on `spiral_wave` jumps to line 6 (`emitter spiral_wave {`).
     let uri = Url::parse("file:///spell_demo.dmk").expect("uri");
-    let loc = goto_definition_dmk(spell_dmk, &uri, Position::new(15, 16)).expect("emitter def");
+    let loc = goto_definition_dmk(spell_dmk, &uri, Position::new(14, 16)).expect("emitter def");
     assert_eq!(loc.range.start.line, 6);
 
     // Trajectory completion includes `arc` and `spline`.

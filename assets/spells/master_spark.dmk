@@ -180,11 +180,9 @@ emitter finale_nova {
     repeat 28 ring(radius: 0.6, phase: 0.0): alt(finale_star, star_cyan, star_magenta)
 }
 
-// Spell timeline
+// Pattern timeline
 
-spell master_spark {
-    duration: 10.5
-
+pattern master_spark {
     phase charge {
         emit charge_seal(at: 0.0)
         emit spark_main_beam(at: 0.05)

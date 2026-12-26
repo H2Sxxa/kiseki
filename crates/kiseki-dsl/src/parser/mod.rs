@@ -1,4 +1,4 @@
-//! Line-structured parser for `.dmk` spells, emitters, shots, multi-pattern emissions,
+//! Line-structured parser for `.dmk` patterns, emitters, shots, multi-pattern emissions,
 //! analytical curves, splines, and SDF expressions.
 
 mod const_expr;
@@ -11,7 +11,7 @@ use kiseki_ir::{BindingKind, Vec3};
 use crate::ast::{BindingDecl, DmkModule};
 use crate::error::DslError;
 use crate::parser::const_expr::{ConstEnv, eval_f64_expr};
-use crate::parser::pattern::{parse_emitter_block, parse_repeat_block, parse_spell_block};
+use crate::parser::pattern::{parse_emitter_block, parse_pattern_block, parse_repeat_block};
 use crate::parser::shot::parse_shot_block;
 
 /// Parses a `.dmk` source string into a [`DmkModule`] AST.
@@ -25,7 +25,7 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
     let mut required_tags = Vec::new();
     let mut shots = Vec::new();
     let mut emitters = Vec::new();
-    let mut spells = Vec::new();
+    let mut patterns = Vec::new();
     let mut emissions = Vec::new();
 
     while idx < lines.len() {
@@ -50,9 +50,9 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
             let (parsed, next_idx) = parse_emitter_block(&lines, idx, &consts)?;
             emitters.push(parsed);
             idx = next_idx;
-        } else if text.starts_with("spell ") {
-            let (parsed, next_idx) = parse_spell_block(&lines, idx, &consts)?;
-            spells.push(parsed);
+        } else if text.starts_with("pattern ") {
+            let (parsed, next_idx) = parse_pattern_block(&lines, idx, &consts)?;
+            patterns.push(parsed);
             idx = next_idx;
         } else if text.starts_with("repeat ") {
             let (parsed, next_idx) = parse_repeat_block(&lines, idx, &consts)?;
@@ -71,7 +71,7 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
         required_tags,
         shots,
         emitters,
-        spells,
+        patterns,
         emissions,
     })
 }

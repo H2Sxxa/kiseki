@@ -108,7 +108,7 @@ fn error_line_zero_based(err: &DslError, source: &str) -> u32 {
         | DslError::UnknownTag { line, .. }
         | DslError::UnknownEmitter { line, .. }
         | DslError::DuplicateEmitter { line, .. }
-        | DslError::DuplicateSpell { line, .. }
+        | DslError::DuplicatePattern { line, .. }
         | DslError::BudgetExceeded { line, .. } => line.saturating_sub(1) as u32,
         DslError::MissingField { shot, .. } => find_shot_line(source, shot).unwrap_or(0),
         DslError::Ir(_) => source
@@ -136,8 +136,6 @@ fn recovery_placeholder_for_line(line: &str) -> Option<&'static str> {
         Some("    color: rgb(255, 255, 255)")
     } else if trimmed.starts_with("emissive:") {
         Some("    emissive: 1.0")
-    } else if trimmed.starts_with("duration:") {
-        Some("    duration: 1.0")
     } else {
         Some("// recovered")
     }

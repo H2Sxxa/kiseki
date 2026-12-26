@@ -73,7 +73,7 @@ pub enum DslError {
         line: usize,
     },
 
-    /// Reference to an undeclared `emitter` name inside a `spell` phase.
+    /// Reference to an undeclared `emitter` or `shot` name inside a `pattern` or `phase`.
     #[error("unknown emitter '{name}' referenced at line {line}")]
     UnknownEmitter {
         /// Undeclared emitter identifier.
@@ -91,10 +91,10 @@ pub enum DslError {
         line: usize,
     },
 
-    /// Duplicate `spell` declaration.
-    #[error("duplicate spell '{name}' at line {line}")]
-    DuplicateSpell {
-        /// Duplicate spell identifier.
+    /// Duplicate `pattern` declaration.
+    #[error("duplicate pattern '{name}' at line {line}")]
+    DuplicatePattern {
+        /// Duplicate pattern identifier.
         name: String,
         /// 1-based line number of the redeclaration.
         line: usize,

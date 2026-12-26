@@ -44,8 +44,7 @@ fn spell_emitter_multi_pattern_and_arc_spline_lowering() {
             }
         }
 
-        spell boss_card {
-            duration: 12.0
+        pattern boss_card {
             phase opening {
                 emit fan_burst(at: 0.0, repeat: 2, every: 0.5, phase_step: 15.0)
                 emit single_sniper(at: 0.25)
@@ -222,8 +221,7 @@ fn repeat_2048_sphere_and_1m_scale_compile_compactly_with_isomorphic_folding() {
             }
         }
 
-        spell million_danmaku {
-            duration: 100.0
+        pattern million_danmaku {
             phase flood {
                 emit nova(at: 0.0, repeat: 1000, every: 0.05, phase_step: 3.0)
             }
@@ -413,11 +411,8 @@ fn math_builtins_hsv_new_patterns_wave_and_hit_policy_roundtrip() {
             repeat 9 grid(cols: 3, rows: 3, spacing: 0.75): visual_orb
         }
 
-        spell dsl_showcase {
-            duration: 4.0
-            phase main {
-                emit showcase(at: 0.0)
-            }
+        pattern dsl_showcase {
+            emit showcase(at: 0.0)
         }
     "#;
     let program = compile_dmk_to_program(src).expect("compile extended DSL features");
@@ -430,4 +425,8 @@ fn math_builtins_hsv_new_patterns_wave_and_hit_policy_roundtrip() {
     assert_eq!(decoded, program);
     assert!(decoded.total_instance_count().expect("count") >= 62);
     assert!(decoded.estimated_spatial_bounds().expect("bounds").is_some());
+
+    // Legacy `spell` keyword and `duration:` field are rejected cleanly.
+    assert!(compile_dmk_to_program("shot s { trajectory: linear(1.0)\n sdf: sphere(0.1)\n lifetime: 1.0 }\nspell old { emit s(at: 0.0) }").is_err());
+    assert!(compile_dmk_to_program("shot s { trajectory: linear(1.0)\n sdf: sphere(0.1)\n lifetime: 1.0 }\npattern bad { duration: 5.0\n emit s(at: 0.0) }").is_err());
 }

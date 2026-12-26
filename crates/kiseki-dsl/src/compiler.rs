@@ -196,12 +196,12 @@ pub fn lower_module_with_budget(
         emitter_map.insert(emitter.name.clone(), emitter);
     }
 
-    let mut spell_names: HashSet<&str> = HashSet::with_capacity(module.spells.len());
-    for spell in &module.spells {
-        if !spell_names.insert(spell.name.as_str()) {
-            return Err(DslError::DuplicateSpell {
-                name: spell.name.clone(),
-                line: spell.line,
+    let mut pattern_names: HashSet<&str> = HashSet::with_capacity(module.patterns.len());
+    for pattern in &module.patterns {
+        if !pattern_names.insert(pattern.name.as_str()) {
+            return Err(DslError::DuplicatePattern {
+                name: pattern.name.clone(),
+                line: pattern.line,
             });
         }
     }
@@ -222,49 +222,51 @@ pub fn lower_module_with_budget(
         ctx.lower_root_emission(emission, 1, 0.0, 0.0, 0.0, 0.0)?;
     }
 
-    // 2. Hierarchical `spell` -> `phase` -> `emit <emitter|shot>` schedules.
-    for spell in &module.spells {
-        for phase in &spell.phases {
-            for invoke in &phase.emits {
-                if let Some(emitter) = emitter_map.get(&invoke.emitter) {
-                    for emission in &emitter.emissions {
-                        ctx.lower_root_emission(
-                            emission,
-                            invoke.repeat_count,
-                            invoke.t_start,
-                            invoke.every,
-                            invoke.phase_deg,
-                            invoke.phase_step_deg,
-                        )?;
-                    }
-                } else if shot_templates.contains_key(&invoke.emitter) {
-                    let direct = EmissionDecl {
-                        line: invoke.line,
-                        count: 1,
-                        pattern: kiseki_ir::SpawnPattern::Point {
-                            origin: Vec3::ZERO,
-                            yaw_deg: 0.0,
-                            pitch_deg: 0.0,
-                        },
-                        t_birth: 0.0,
-                        collision_group: 1,
-                        collision_mask: 0,
-                        branches: vec![invoke.emitter.clone()],
-                    };
+    // 2. Hierarchical `pattern` -> direct `emit` and/or `phase` -> `emit <emitter|shot>` schedules.
+    for pattern in &module.patterns {
+        let all_emits = pattern
+            .emits
+            .iter()
+            .chain(pattern.phases.iter().flat_map(|phase| phase.emits.iter()));
+        for invoke in all_emits {
+            if let Some(emitter) = emitter_map.get(&invoke.emitter) {
+                for emission in &emitter.emissions {
                     ctx.lower_root_emission(
-                        &direct,
+                        emission,
                         invoke.repeat_count,
                         invoke.t_start,
                         invoke.every,
                         invoke.phase_deg,
                         invoke.phase_step_deg,
                     )?;
-                } else {
-                    return Err(DslError::UnknownEmitter {
-                        name: invoke.emitter.clone(),
-                        line: invoke.line,
-                    });
                 }
+            } else if shot_templates.contains_key(&invoke.emitter) {
+                let direct = EmissionDecl {
+                    line: invoke.line,
+                    count: 1,
+                    pattern: kiseki_ir::SpawnPattern::Point {
+                        origin: Vec3::ZERO,
+                        yaw_deg: 0.0,
+                        pitch_deg: 0.0,
+                    },
+                    t_birth: 0.0,
+                    collision_group: 1,
+                    collision_mask: 0,
+                    branches: vec![invoke.emitter.clone()],
+                };
+                ctx.lower_root_emission(
+                    &direct,
+                    invoke.repeat_count,
+                    invoke.t_start,
+                    invoke.every,
+                    invoke.phase_deg,
+                    invoke.phase_step_deg,
+                )?;
+            } else {
+                return Err(DslError::UnknownEmitter {
+                    name: invoke.emitter.clone(),
+                    line: invoke.line,
+                });
             }
         }
     }
