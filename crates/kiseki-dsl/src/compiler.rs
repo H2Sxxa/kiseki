@@ -88,6 +88,16 @@ pub fn compile_dmk_to_program_with_budget(
     lower_module_with_budget(&module, budget)
 }
 
+/// Compiles `.dmk` source into a [`KirProgram`] with explicit `import param` overrides.
+pub fn compile_dmk_to_program_with_params(
+    source: &str,
+    budget: CompileBudget,
+    params: &HashMap<String, f64>,
+) -> Result<KirProgram, DslError> {
+    let module = crate::parser::parse_dmk_with_params(source, params)?;
+    lower_module_with_budget(&module, budget)
+}
+
 /// Compiles `.dmk` source directly into deterministic versioned `.kir` binary bytes.
 pub fn compile_dmk_to_kir(source: &str) -> Result<Vec<u8>, DslError> {
     compile_dmk_to_kir_with_budget(source, CompileBudget::default())
@@ -99,6 +109,16 @@ pub fn compile_dmk_to_kir_with_budget(
     budget: CompileBudget,
 ) -> Result<Vec<u8>, DslError> {
     let program = compile_dmk_to_program_with_budget(source, budget)?;
+    Ok(program.encode()?)
+}
+
+/// Compiles `.dmk` source into versioned `.kir` binary bytes with explicit `import param` overrides.
+pub fn compile_dmk_to_kir_with_params(
+    source: &str,
+    budget: CompileBudget,
+    params: &HashMap<String, f64>,
+) -> Result<Vec<u8>, DslError> {
+    let program = compile_dmk_to_program_with_params(source, budget, params)?;
     Ok(program.encode()?)
 }
 
@@ -126,6 +146,11 @@ pub fn lower_module_with_budget(
         .map(|b| b.symbol.as_str())
         .collect();
     let declared_tags: HashSet<&str> = module.required_tags.iter().map(String::as_str).collect();
+    let declared_shots: HashSet<&str> = module
+        .shots
+        .iter()
+        .map(|s| logical_shot_name(&s.name))
+        .collect();
 
     let mut shot_templates: HashMap<String, LoweredShot> = HashMap::with_capacity(module.shots.len());
     for shot in &module.shots {
@@ -151,9 +176,22 @@ pub fn lower_module_with_budget(
                 line: shot.line,
             });
         }
-        for rule in &shot.triggers {
+        let mut resolved_triggers = shot.triggers.clone();
+        for rule in &mut resolved_triggers {
             if let kiseki_ir::TriggerRule::Proximity { filter, .. } = rule {
-                for tag in filter.include.iter().chain(filter.exclude.iter()) {
+                for tag in &mut filter.include {
+                    if !declared_tags.contains(tag.as_str()) {
+                        if declared_shots.contains(tag.as_str()) {
+                            *tag = format!("shot:{tag}");
+                        } else {
+                            return Err(DslError::UnknownTag {
+                                name: tag.clone(),
+                                line: shot.line,
+                            });
+                        }
+                    }
+                }
+                for tag in &filter.exclude {
                     if !declared_tags.contains(tag.as_str()) {
                         return Err(DslError::UnknownTag {
                             name: tag.clone(),
@@ -168,8 +206,13 @@ pub fn lower_module_with_budget(
             .bounding_radius
             .unwrap_or_else(|| conservative_bounding_radius(&shot.sdf));
 
-        let mut segments =
-            lower_shot_segments(shot, &sdf, bounding_radius, budget.max_spline_segments)?;
+        let mut segments = lower_shot_segments(
+            shot,
+            &resolved_triggers,
+            &sdf,
+            bounding_radius,
+            budget.max_spline_segments,
+        )?;
         if let Some(min_burst) = shot.bursts.iter().map(|(t, _)| *t).reduce(f64::min)
             && segments.len() == 1
         {
@@ -210,6 +253,7 @@ pub fn lower_module_with_budget(
         shot_templates: &shot_templates,
         emitter_map: &emitter_map,
         interner: TemplateInterner::default(),
+        spawns: Vec::new(),
         emit_ops: Vec::new(),
         burst_ops: Vec::new(),
         burst_cache: HashMap::new(),
@@ -219,7 +263,7 @@ pub fn lower_module_with_budget(
 
     // 1. Direct top-level `repeat ...` emissions.
     for emission in &module.emissions {
-        ctx.lower_root_emission(emission, 1, 0.0, 0.0, 0.0, 0.0)?;
+        ctx.lower_root_emission(emission, 1, 0.0, 0.0, 0.0, 0.0, Vec3::ZERO, 0.0)?;
     }
 
     // 2. Hierarchical `pattern` -> direct `emit` and/or `phase` -> `emit <emitter|shot>` schedules.
@@ -236,8 +280,10 @@ pub fn lower_module_with_budget(
                         invoke.repeat_count,
                         invoke.t_start,
                         invoke.every,
-                        invoke.phase_deg,
+                        invoke.phase_deg + invoke.yaw_deg,
                         invoke.phase_step_deg,
+                        invoke.origin,
+                        invoke.pitch_deg,
                     )?;
                 }
             } else if shot_templates.contains_key(&invoke.emitter) {
@@ -245,9 +291,9 @@ pub fn lower_module_with_budget(
                     line: invoke.line,
                     count: 1,
                     pattern: kiseki_ir::SpawnPattern::Point {
-                        origin: Vec3::ZERO,
-                        yaw_deg: 0.0,
-                        pitch_deg: 0.0,
+                        origin: invoke.origin,
+                        yaw_deg: invoke.yaw_deg,
+                        pitch_deg: invoke.pitch_deg,
                     },
                     t_birth: 0.0,
                     collision_group: 1,
@@ -261,6 +307,8 @@ pub fn lower_module_with_budget(
                     invoke.every,
                     invoke.phase_deg,
                     invoke.phase_step_deg,
+                    Vec3::ZERO,
+                    0.0,
                 )?;
             } else {
                 return Err(DslError::UnknownEmitter {
@@ -303,7 +351,7 @@ pub fn lower_module_with_budget(
 
     Ok(KirProgram::with_emit_ops(
         ctx.interner.into_vec(),
-        Vec::new(),
+        ctx.spawns,
         ctx.emit_ops,
         ctx.burst_ops,
         manifest,
@@ -315,6 +363,7 @@ struct LoweringContext<'a> {
     shot_templates: &'a HashMap<String, LoweredShot>,
     emitter_map: &'a HashMap<String, &'a EmitterDecl>,
     interner: TemplateInterner,
+    spawns: Vec<kiseki_ir::SpawnInstance>,
     emit_ops: Vec<EmitOp>,
     burst_ops: Vec<EmitOp>,
     burst_cache: HashMap<(String, usize, u8), u32>,
@@ -323,6 +372,7 @@ struct LoweringContext<'a> {
 }
 
 impl<'a> LoweringContext<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn lower_root_emission(
         &mut self,
         emission: &EmissionDecl,
@@ -331,6 +381,8 @@ impl<'a> LoweringContext<'a> {
         wave_dt: f64,
         phase_offset_deg: f64,
         phase_step_deg: f64,
+        origin_offset: Vec3,
+        pitch_offset_deg: f64,
     ) -> Result<(), DslError> {
         if emission.count == 0 || wave_count == 0 {
             // Still validate branch shot references even when count is 0.
@@ -372,7 +424,24 @@ impl<'a> LoweringContext<'a> {
             });
         }
         self.total_instances = projected;
-        self.emit_ops.push(op);
+        if origin_offset == Vec3::ZERO && pitch_offset_deg == 0.0 {
+            self.emit_ops.push(op);
+        } else {
+            let extra_pitch = pitch_offset_deg.to_radians();
+            let temp = KirProgram::with_emit_ops(
+                Vec::new(),
+                Vec::new(),
+                vec![op],
+                self.burst_ops.clone(),
+                BindingManifest::default(),
+            );
+            temp.for_each_expanded_spawn::<DslError, _>(|mut s| {
+                s.position_offset = s.position_offset + origin_offset;
+                s.pitch_rad += extra_pitch;
+                self.spawns.push(s);
+                Ok(())
+            })?;
+        }
         Ok(())
     }
 
@@ -580,8 +649,22 @@ fn eval_lowered_shot_pos(shot: &LoweredShot, tau: f64) -> Result<Vec3, DslError>
     Ok(chosen.1.trajectory.eval((tau - chosen.0).max(0.0))?)
 }
 
+/// Maps synthetic parameterized-shot names (`__inst_<base>_<idx>`) back to `<base>` so
+/// isomorphic templates fold cleanly and host hit events report the author's logical shot name.
+fn logical_shot_name(raw: &str) -> &str {
+    if let Some(rest) = raw.strip_prefix("__inst_")
+        && let Some((base, suffix)) = rest.rsplit_once('_')
+        && !base.is_empty()
+        && suffix.chars().all(|c| c.is_ascii_digit())
+    {
+        return base;
+    }
+    raw
+}
+
 fn lower_shot_segments(
     shot: &ShotDecl,
+    triggers: &[kiseki_ir::TriggerRule],
     sdf: &kiseki_ir::ValidatedSdf,
     bounding_radius: f64,
     max_spline_segments: usize,
@@ -617,11 +700,11 @@ fn lower_shot_segments(
                         asset_symbol: shot.asset_symbol.clone(),
                         attach_mode: shot.attach_mode,
                         anchor_symbol: shot.anchor_symbol.clone(),
-                        triggers: shot.triggers.clone(),
+                        triggers: triggers.to_vec(),
                         color_cycle: shot.color_cycle,
                         envelope: shot.envelope,
                         hit_policy: shot.hit_policy,
-                        shot_name: Some(shot.name.clone()),
+                        shot_name: Some(logical_shot_name(&shot.name).to_owned()),
                     },
                 ));
             }
@@ -642,11 +725,11 @@ fn lower_shot_segments(
                     asset_symbol: shot.asset_symbol.clone(),
                     attach_mode: shot.attach_mode,
                     anchor_symbol: shot.anchor_symbol.clone(),
-                    triggers: shot.triggers.clone(),
+                    triggers: triggers.to_vec(),
                     color_cycle: shot.color_cycle,
                     envelope: shot.envelope,
                     hit_policy: shot.hit_policy,
-                    shot_name: Some(shot.name.clone()),
+                    shot_name: Some(logical_shot_name(&shot.name).to_owned()),
                 },
             )])
         }

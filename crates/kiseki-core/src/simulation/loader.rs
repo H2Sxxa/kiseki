@@ -141,6 +141,21 @@ impl SimulationWorld {
             return Ok(Vec::new());
         }
 
+        // Collect named shots referenced by `shot:<name>` proximity triggers so only those
+        // few sensor targets are indexed in `shot_units_by_name` (O(K) with tiny K, zero overhead otherwise).
+        let mut sensor_shot_names: HashSet<String> = HashSet::new();
+        for tpl in &program.templates {
+            for rule in &tpl.triggers {
+                if let kiseki_ir::TriggerRule::Proximity { filter, .. } = rule {
+                    for tag in &filter.include {
+                        if let Some(sname) = tag.strip_prefix("shot:") {
+                            sensor_shot_names.insert(sname.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+
         // All validation has now succeeded; prepare per-template caches once before streaming.
         let mut prepared = Vec::with_capacity(program.templates.len());
         for (tpl_idx, tpl) in program.templates.iter().enumerate() {
@@ -283,6 +298,14 @@ impl SimulationWorld {
             self.cold.push(ColdPayload {
                 slots: [prep.shot_name_id, 0, 0, 0],
             });
+            if let Some(sname) = tpl.shot_name.as_deref()
+                && sensor_shot_names.contains(sname)
+            {
+                self.shot_units_by_name
+                    .entry(sname.to_owned())
+                    .or_default()
+                    .push(unit_id);
+            }
 
             if prep.has_triggers {
                 let base_vel = eval_trajectory_velocity(&trajectory, 0.0);

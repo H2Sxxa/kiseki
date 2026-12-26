@@ -211,7 +211,7 @@ pub struct EmitterDecl {
 pub struct PhaseEmitDecl {
     /// 1-based invocation line number.
     pub line: usize,
-    /// Referenced emitter identifier.
+    /// Referenced emitter or shot identifier.
     pub emitter: String,
     /// Start timestamp in seconds.
     pub t_start: f64,
@@ -223,6 +223,12 @@ pub struct PhaseEmitDecl {
     pub phase_deg: f64,
     /// Cumulative phase angle increment in degrees per wave.
     pub phase_step_deg: f64,
+    /// Optional local 3D spawn origin offset applied to this invocation.
+    pub origin: Vec3,
+    /// Optional additional yaw rotation in degrees.
+    pub yaw_deg: f64,
+    /// Optional elevation pitch angle in degrees.
+    pub pitch_deg: f64,
 }
 
 /// Named phase within a `pattern` timeline.

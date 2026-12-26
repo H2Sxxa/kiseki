@@ -34,7 +34,7 @@
     "imports": {
       "patterns": [
         {
-          "match": "\\b(import)\\s+(asset|material|parameter|anchor|tag)\\b",
+          "match": "\\b(import)\\s+(asset|material|param|parameter|anchor|tag)\\b",
           "captures": {
             "1": { "name": "keyword.control.import.dmk" },
             "2": { "name": "keyword.other.binding-kind.dmk" }
@@ -54,7 +54,7 @@
           }
         },
         {
-          "match": "\\b(let|emitter|spell|phase)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(let|emitter|pattern|spell|phase)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.dmk" },
             "2": { "name": "entity.name.type.dmk" }
@@ -89,7 +89,7 @@
       "patterns": [
         {
           "name": "keyword.control.dmk",
-          "match": "\\b(let|import|shot|emitter|spell|phase|repeat|alt|emit|on|kill|reset)\\b"
+          "match": "\\b(let|import|shot|emitter|pattern|spell|phase|for|in|repeat|alt|emit|on|kill|reset)\\b"
         }
       ]
     },
@@ -97,23 +97,23 @@
       "patterns": [
         {
           "name": "support.function.trajectory.dmk",
-          "match": "\\b(static|linear|accel|arc|spline)\\b(?=\\s*\\()"
+          "match": "\\b(static|linear|accel|arc|spline|wave)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.sdf.dmk",
-          "match": "\\b(sphere|capsule|union|smooth_union|domain_scale|output_scale|warp)\\b(?=\\s*\\()"
+          "match": "\\b(sphere|capsule|beam|union|smooth_union|domain_scale|output_scale|warp)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.pattern.dmk",
-          "match": "\\b(point|ring|fan|spiral|sphere)\\b(?=\\s*\\()"
+          "match": "\\b(point|ring|fan|spiral|sphere|line|polygon|star|helix|grid)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.trigger.dmk",
-          "match": "\\b(enter|exit|time|reflect|homing|burst)\\b(?=\\s*\\()"
+          "match": "\\b(enter|exit|time|reflect|homing|burst|turn)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.color.dmk",
-          "match": "\\b(rgb|rgba|hex)\\b(?=\\s*\\()"
+          "match": "\\b(rgb|rgba|hsv|hsva|hex|sin|cos|tan|sin_deg|cos_deg|tan_deg|atan2|pow|sqrt|lerp|clamp|smoothstep|rad|deg|hash|hash01)\\b(?=\\s*\\()"
         }
       ]
     },

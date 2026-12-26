@@ -422,8 +422,18 @@ impl SimulationWorld {
         if want_enter == currently_in {
             return Ok(None);
         }
-        let Some((inc_mask, exc_mask)) = self.resolve_tag_filter(filter) else {
-            return Ok(None);
+        let shot_targets: Vec<&str> = filter
+            .include
+            .iter()
+            .filter_map(|t| t.strip_prefix("shot:"))
+            .collect();
+        let entity_masks = if shot_targets.is_empty() {
+            let Some(masks) = self.resolve_tag_filter(filter) else {
+                return Ok(None);
+            };
+            Some(masks)
+        } else {
+            None
         };
         let thresh = if want_enter {
             radius
@@ -436,8 +446,13 @@ impl SimulationWorld {
         let mut found_t: Option<SimTime> = None;
         while probe_t < win.seg_end {
             let up = self.eval_segment_position(win.unit, win.tail_seg_id, probe_t)?;
-            let any_near =
-                self.any_matching_entity_within_sq(inc_mask, exc_mask, up, probe_t, thresh_sq);
+            let any_near = if !shot_targets.is_empty() {
+                self.any_matching_shot_within_sq(&shot_targets, win.unit, up, probe_t, thresh_sq)?
+            } else if let Some((inc_mask, exc_mask)) = entity_masks {
+                self.any_matching_entity_within_sq(inc_mask, exc_mask, up, probe_t, thresh_sq)
+            } else {
+                false
+            };
             if (want_enter && any_near) || (!want_enter && !any_near) {
                 found_t = Some(probe_t);
                 break;
@@ -639,6 +654,36 @@ impl SimulationWorld {
             }
         }
         Some((inc, exc))
+    }
+
+    fn any_matching_shot_within_sq(
+        &self,
+        shot_targets: &[&str],
+        self_unit: UnitId,
+        pos: Vec3,
+        t: SimTime,
+        radius_sq: f64,
+    ) -> Result<bool, CoreError> {
+        for &target_name in shot_targets {
+            let Some(units) = self.shot_units_by_name.get(target_name) else {
+                continue;
+            };
+            for &other in units {
+                if other == self_unit {
+                    continue;
+                }
+                let Some(other_pos) = self.eval_position_at(other, t)? else {
+                    continue;
+                };
+                let dx = pos.x - other_pos.x;
+                let dy = pos.y - other_pos.y;
+                let dz = pos.z - other_pos.z;
+                if dx * dx + dy * dy + dz * dz <= radius_sq {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn any_matching_entity_within_sq(

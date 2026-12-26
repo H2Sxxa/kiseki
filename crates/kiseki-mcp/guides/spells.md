@@ -199,22 +199,26 @@ An optional `pose:` property controls how host-supplied cast orientation (`yaw`,
 - `pose: horizontal` — follows horizontal `yaw` only (`pitch = 0`), suitable for horizontal fans and ground waves.
 - `pose: world` — ignores caster orientation (`yaw = 0`, `pitch = 0`), suitable for world-aligned arena rings and fireworks.
 
-Inside `pattern` (or inside named `phase` blocks for multi-stage choreography), `emit` accepts **either an `emitter` name OR a `shot` name directly**:
+Inside `pattern` (or inside named `phase` blocks for multi-stage choreography), you can use **static bounded `for <var> in <start>..<end> { ... }` loops** (nestable, with scoped `let` and math builtins including `sin_deg`, `cos_deg`, `atan2`, `pow`, `hash(a, b)` ∈ `[-1, 1]`, `hash01(a, b)` ∈ `[0, 1)`), and `emit` accepts **either an `emitter` name OR a `shot` name (including parameterized shots)** with optional `origin: (x, y, z)`, `yaw:`, and `pitch:` overrides:
 
 ```dmk
+import param { seed = 0.0 }
+
 // Minimal single-shot or simple burst (no `phase` required)
 pattern option_needle {
     emit needle(at: 0.0)
 }
 
-// Multi-stage pattern with named `phase` blocks
-pattern my_pattern {
-    phase act_one {
-        emit warning_beam(at: 0.0)                                        // direct shot!
-        emit gyro_ring(at: 0.5, repeat: 6, every: 1.0, phase: 0.0, phase_step: 15.0)
-        emit aimed_fan(at: 0.8, repeat: 4, every: 1.4)
+// Parametric `for` loop (quadratic wave acceleration, orbiting emitter, or 3D curves)
+pattern wave_and_particle {
+    pose: horizontal
+    for w in 0..200 {
+        emit tri_ring(at: w * 0.05, phase: w * w * 0.2)
     }
 }
+
+// Named shot proximity sensor (e.g. orbiting moon eating nearby bullets without host entities)
+// Inside `shot eclipse_shot`: `on enter(fake_lunar, 1.45) { kill }`
 ```
 
 ---

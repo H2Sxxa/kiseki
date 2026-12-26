@@ -4,11 +4,13 @@ use kiseki_ir::{PoseMode, Vec3};
 
 use crate::ast::{EmissionDecl, EmitterDecl, PatternDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern};
 use crate::error::DslError;
-use crate::parser::const_expr::ConstEnv;
+use crate::parser::const_expr::{ConstEnv, ConstVal};
 use crate::parser::{
-    ShotEnv, parse_f64, parse_named_block_header, parse_u32, parse_vec3, resolve_shot_ref,
-    split_top_level,
+    ShotEnv, parse_f64, parse_local_let_decl, parse_named_block_header, parse_u32, parse_vec3,
+    resolve_shot_ref, split_top_level,
 };
+
+const MAX_FOR_ITERATIONS: i64 = 4096;
 
 pub(crate) fn parse_emitter_block(
     lines: &[(usize, &str)],
@@ -68,10 +70,12 @@ pub(crate) fn parse_pattern_block(
     lines: &[(usize, &str)],
     start_idx: usize,
     consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
 ) -> Result<(PatternDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let name = parse_named_block_header(header, "pattern", header_line)?.to_string();
 
+    let mut local_consts = consts.clone();
     let mut pose = PoseMode::Look;
     let mut emits = Vec::new();
     let mut phases = Vec::new();
@@ -90,11 +94,16 @@ pub(crate) fn parse_pattern_block(
             break;
         }
         if text.starts_with("phase ") {
-            let (phase, next_idx) = parse_phase_block(lines, idx, consts)?;
+            let (phase, next_idx) = parse_phase_block(lines, idx, &local_consts, shot_env)?;
             phases.push(phase);
             idx = next_idx;
+        } else if let Some(rest) = text.strip_prefix("let ") {
+            parse_local_let_decl(rest.trim(), line_no, &mut local_consts)?;
+            idx += 1;
+        } else if text.starts_with("for ") {
+            idx = parse_for_block(lines, idx, &local_consts, shot_env, &mut emits)?;
         } else if let Some(rest) = text.strip_prefix("emit ") {
-            emits.push(parse_phase_emit(rest.trim(), line_no, consts)?);
+            emits.push(parse_phase_emit(rest.trim(), line_no, &local_consts, shot_env)?);
             idx += 1;
         } else if let Some(rest) = text.strip_prefix("pose:") {
             pose = match rest.trim() {
@@ -115,7 +124,7 @@ pub(crate) fn parse_pattern_block(
             return Err(DslError::Parse {
                 line: line_no,
                 message: format!(
-                    "expected 'pose:', 'emit <target>(...)', or 'phase <name> {{ ... }}' inside pattern '{name}', found '{text}'"
+                    "expected 'pose:', 'let', 'for', 'emit <target>(...)', or 'phase <name> {{ ... }}' inside pattern '{name}', found '{text}'"
                 ),
             });
         }
@@ -144,31 +153,40 @@ fn parse_phase_block(
     lines: &[(usize, &str)],
     start_idx: usize,
     consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
 ) -> Result<(PhaseDecl, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let name = parse_named_block_header(header, "phase", header_line)?.to_string();
 
+    let mut local_consts = consts.clone();
     let mut emits = Vec::new();
     let mut idx = start_idx + 1;
     let mut closed = false;
 
     while idx < lines.len() {
         let (line_no, text) = lines[idx];
-        idx += 1;
         if text.is_empty() {
+            idx += 1;
             continue;
         }
         if text == "}" {
             closed = true;
+            idx += 1;
             break;
         }
-        if let Some(rest) = text.strip_prefix("emit ") {
-            emits.push(parse_phase_emit(rest.trim(), line_no, consts)?);
+        if let Some(rest) = text.strip_prefix("let ") {
+            parse_local_let_decl(rest.trim(), line_no, &mut local_consts)?;
+            idx += 1;
+        } else if text.starts_with("for ") {
+            idx = parse_for_block(lines, idx, &local_consts, shot_env, &mut emits)?;
+        } else if let Some(rest) = text.strip_prefix("emit ") {
+            emits.push(parse_phase_emit(rest.trim(), line_no, &local_consts, shot_env)?);
+            idx += 1;
         } else {
             return Err(DslError::Parse {
                 line: line_no,
                 message: format!(
-                    "expected 'emit <emitter>(...)' inside phase '{name}', found '{text}'"
+                    "expected 'let', 'for', or 'emit <target>(...)' inside phase '{name}', found '{text}'"
                 ),
             });
         }
@@ -191,48 +209,185 @@ fn parse_phase_block(
     ))
 }
 
+fn find_matching_brace(lines: &[(usize, &str)], open_idx: usize) -> Result<usize, DslError> {
+    let mut depth = 1usize;
+    let mut idx = open_idx + 1;
+    while idx < lines.len() {
+        let text = lines[idx].1;
+        if text.ends_with('{') {
+            depth += 1;
+        } else if text == "}" {
+            depth -= 1;
+            if depth == 0 {
+                return Ok(idx);
+            }
+        }
+        idx += 1;
+    }
+    Err(DslError::Parse {
+        line: lines[open_idx].0,
+        message: "unclosed 'for' block".to_string(),
+    })
+}
+
+fn parse_for_block(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+    consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
+    out_emits: &mut Vec<PhaseEmitDecl>,
+) -> Result<usize, DslError> {
+    let (header_line, header) = lines[start_idx];
+    let rest = header
+        .strip_prefix("for ")
+        .and_then(|s| s.strip_suffix('{'))
+        .ok_or_else(|| DslError::Parse {
+            line: header_line,
+            message: format!("expected 'for <var> in <start>..<end> {{', found '{header}'"),
+        })?
+        .trim();
+    let (var_raw, range_raw) = rest.split_once(" in ").ok_or_else(|| DslError::Parse {
+        line: header_line,
+        message: format!("expected 'for <var> in <start>..<end> {{', found '{header}'"),
+    })?;
+    let var = var_raw.trim();
+    if var.is_empty()
+        || !var.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!("invalid loop variable '{var}'"),
+        });
+    }
+    let (start_expr, end_expr) = range_raw.split_once("..").ok_or_else(|| DslError::Parse {
+        line: header_line,
+        message: format!("expected '<start>..<end>' range in for loop, found '{range_raw}'"),
+    })?;
+    let start_f = parse_f64(start_expr.trim(), header_line, consts)?;
+    let end_f = parse_f64(end_expr.trim(), header_line, consts)?;
+    let start_i = start_f.round() as i64;
+    let end_i = end_f.round() as i64;
+    if end_i < start_i {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!("for loop range {start_i}..{end_i} has end < start"),
+        });
+    }
+    if end_i - start_i > MAX_FOR_ITERATIONS {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!(
+                "for loop exceeds compile-time cap ({} > {MAX_FOR_ITERATIONS})",
+                end_i - start_i
+            ),
+        });
+    }
+
+    let close_idx = find_matching_brace(lines, start_idx)?;
+    for iter_val in start_i..end_i {
+        let mut iter_consts = consts.clone();
+        iter_consts.insert(var.to_owned(), ConstVal::Scalar(iter_val as f64));
+        let mut body_idx = start_idx + 1;
+        while body_idx < close_idx {
+            let (line_no, text) = lines[body_idx];
+            if text.is_empty() {
+                body_idx += 1;
+                continue;
+            }
+            if let Some(let_rest) = text.strip_prefix("let ") {
+                parse_local_let_decl(let_rest.trim(), line_no, &mut iter_consts)?;
+                body_idx += 1;
+            } else if text.starts_with("for ") {
+                body_idx = parse_for_block(lines, body_idx, &iter_consts, shot_env, out_emits)?;
+            } else if let Some(emit_rest) = text.strip_prefix("emit ") {
+                out_emits.push(parse_phase_emit(
+                    emit_rest.trim(),
+                    line_no,
+                    &iter_consts,
+                    shot_env,
+                )?);
+                body_idx += 1;
+            } else {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!(
+                        "expected 'let', 'for', or 'emit' inside for loop, found '{text}'"
+                    ),
+                });
+            }
+        }
+    }
+
+    Ok(close_idx + 1)
+}
+
 fn parse_phase_emit(
     text: &str,
     line: usize,
     consts: &ConstEnv,
+    shot_env: &mut ShotEnv<'_>,
 ) -> Result<PhaseEmitDecl, DslError> {
     let mut t_start = 0.0;
     let mut repeat_count = 1u32;
     let mut every = 0.0;
     let mut phase_deg = 0.0;
     let mut phase_step_deg = 0.0;
+    let mut origin = Vec3::ZERO;
+    let mut yaw_deg = 0.0;
+    let mut pitch_deg = 0.0;
 
-    let emitter = if let Some((name, rest)) = text.split_once('(') {
+    let emitter = if let Some((name_raw, rest)) = text.split_once('(') {
+        let raw_name = name_raw.trim();
         let args = rest.strip_suffix(')').ok_or_else(|| DslError::Parse {
             line,
             message: format!("missing closing ')' in phase emit '{text}'"),
         })?;
+        let is_param_shot = shot_env.templates.contains_key(raw_name);
+        let mut shot_args: Vec<&str> = Vec::new();
         if !args.trim().is_empty() {
             for arg in split_top_level(args, ',') {
                 let arg = arg.trim();
                 if arg.is_empty() {
                     continue;
                 }
-                let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-                    line,
-                    message: format!("expected 'key: value' in emit args, found '{arg}'"),
-                })?;
-                match k.trim() {
-                    "at" => t_start = parse_f64(v.trim(), line, consts)?,
-                    "repeat" => repeat_count = parse_u32(v.trim(), line, consts)?,
-                    "every" => every = parse_f64(v.trim(), line, consts)?,
-                    "phase" => phase_deg = parse_f64(v.trim(), line, consts)?,
-                    "phase_step" => phase_step_deg = parse_f64(v.trim(), line, consts)?,
-                    other => {
-                        return Err(DslError::Parse {
-                            line,
-                            message: format!("unknown phase emit argument '{other}'"),
-                        });
+                if let Some((k, v)) = arg.split_once(':') {
+                    match k.trim() {
+                        "at" => t_start = parse_f64(v.trim(), line, consts)?,
+                        "repeat" => repeat_count = parse_u32(v.trim(), line, consts)?,
+                        "every" => every = parse_f64(v.trim(), line, consts)?,
+                        "phase" => phase_deg = parse_f64(v.trim(), line, consts)?,
+                        "phase_step" => phase_step_deg = parse_f64(v.trim(), line, consts)?,
+                        "origin" => origin = parse_vec3(v.trim(), line, consts)?,
+                        "yaw" => yaw_deg = parse_f64(v.trim(), line, consts)?,
+                        "pitch" => pitch_deg = parse_f64(v.trim(), line, consts)?,
+                        other => {
+                            if is_param_shot {
+                                shot_args.push(arg);
+                            } else {
+                                return Err(DslError::Parse {
+                                    line,
+                                    message: format!("unknown phase emit argument '{other}'"),
+                                });
+                            }
+                        }
                     }
+                } else if is_param_shot {
+                    shot_args.push(arg);
+                } else {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!("expected 'key: value' in emit args, found '{arg}'"),
+                    });
                 }
             }
         }
-        name.trim().to_string()
+        if is_param_shot {
+            let call_expr = format!("{raw_name}({})", shot_args.join(", "));
+            resolve_shot_ref(&call_expr, line, consts, shot_env)?
+        } else {
+            raw_name.to_string()
+        }
     } else {
         text.trim().to_string()
     };
@@ -258,6 +413,9 @@ fn parse_phase_emit(
         every,
         phase_deg,
         phase_step_deg,
+        origin,
+        yaw_deg,
+        pitch_deg,
     })
 }
 

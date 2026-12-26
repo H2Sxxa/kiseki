@@ -230,7 +230,10 @@ fn span(line: u32, start: usize, end: usize, kind: SemanticTokenKind) -> Semanti
 }
 
 fn is_dmk_import_kind(word: &str) -> bool {
-    matches!(word, "asset" | "material" | "parameter" | "anchor" | "tag")
+    matches!(
+        word,
+        "asset" | "material" | "param" | "parameter" | "anchor" | "tag"
+    )
 }
 
 fn is_keyword(word: &str, lang: LanguageKind) -> bool {
@@ -243,6 +246,8 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
                 | "emitter"
                 | "pattern"
                 | "phase"
+                | "for"
+                | "in"
                 | "repeat"
                 | "emit"
                 | "alt"
@@ -283,8 +288,10 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "arc"
                 | "accel"
                 | "spline"
+                | "wave"
                 | "sphere"
                 | "capsule"
+                | "beam"
                 | "union"
                 | "smooth_union"
                 | "domain_scale"
@@ -294,6 +301,11 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "fan"
                 | "spiral"
                 | "point"
+                | "line"
+                | "polygon"
+                | "star"
+                | "helix"
+                | "grid"
                 | "enter"
                 | "exit"
                 | "time"
@@ -301,9 +313,28 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "reflect"
                 | "homing"
                 | "burst"
+                | "turn"
                 | "rgb"
                 | "rgba"
+                | "hsv"
+                | "hsva"
                 | "hex"
+                | "sin"
+                | "cos"
+                | "tan"
+                | "sin_deg"
+                | "cos_deg"
+                | "tan_deg"
+                | "atan2"
+                | "pow"
+                | "sqrt"
+                | "lerp"
+                | "clamp"
+                | "smoothstep"
+                | "rad"
+                | "deg"
+                | "hash"
+                | "hash01"
         ),
         LanguageKind::World => matches!(
             word,

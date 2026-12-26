@@ -345,7 +345,11 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     ("at", "f64 (s)", "at: ${1:0.0}", "Start timestamp in seconds."),
                     ("repeat", "u32", "repeat: ${1:4}", "Number of emission waves."),
                     ("every", "f64 (s)", "every: ${1:0.5}", "Interval between waves in seconds."),
+                    ("phase", "deg", "phase: ${1:0.0}", "Initial yaw phase offset in degrees."),
                     ("phase_step", "deg", "phase_step: ${1:0.0}", "Additional yaw rotation in degrees per wave."),
+                    ("origin", "(x, y, z)", "origin: (${1:0.0}, ${2:0.0}, ${3:0.0})", "Local 3D spawn origin offset."),
+                    ("yaw", "deg", "yaw: ${1:0.0}", "Additional yaw rotation in degrees."),
+                    ("pitch", "deg", "pitch: ${1:0.0}", "Elevation pitch angle in degrees."),
                 ],
             );
         }
@@ -577,12 +581,26 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             items
         }
         BlockKind::Phase => {
-            let mut items = vec![snippet_item(
-                "emit",
-                "emit <emitter|shot>(...)",
-                "emit ${1:ring_burst}(at: ${2:0.0}, repeat: ${3:4}, every: ${4:0.5}, phase_step: ${5:0.0})",
-                "Schedule an emitter or direct shot wave inside this phase.",
-            )];
+            let mut items = vec![
+                snippet_item(
+                    "emit",
+                    "emit <emitter|shot>(...)",
+                    "emit ${1:ring_burst}(at: ${2:0.0}, repeat: ${3:4}, every: ${4:0.5}, phase_step: ${5:0.0})",
+                    "Schedule an emitter or direct shot wave inside this phase.",
+                ),
+                snippet_item(
+                    "for",
+                    "for <var> in <start>..<end> { ... }",
+                    "for ${1:w} in 0..${2:32} {\n    emit ${3:ring_burst}(at: ${1:w} * 0.05, phase: ${1:w} * 15.0)\n}",
+                    "Compile-time bounded loop for parametric curves, nonlinear phase steps, and orbiting emitters.",
+                ),
+                snippet_item(
+                    "let",
+                    "let <name> = <expr>",
+                    "let ${1:angle} = ${2:0.0}",
+                    "Local compile-time scalar, vector, or color constant.",
+                ),
+            ];
             for name in declared_emitters {
                 items.push(snippet_item(
                     &format!("emit {name}"),

@@ -122,6 +122,7 @@ pub struct SimulationWorld {
     has_splits: bool,
     cold: ColdSideTable,
     shot_names: Vec<String>,
+    shot_units_by_name: HashMap<String, Vec<UnitId>>,
     entity_snapshots: HashMap<String, Vec<(SimTime, EntitySnapshot)>>,
     tag_bits_registry: HashMap<String, u64>,
     unit_triggers: HashMap<UnitId, Vec<TriggerRule>>,

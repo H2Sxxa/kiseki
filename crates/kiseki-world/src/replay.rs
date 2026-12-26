@@ -210,7 +210,7 @@ impl CompiledWorld {
         for ev in &self.events {
             self.lower_world_action(ev.t, &ev.action, &mut sim_clone, &mut env, &mut replay);
         }
-        if !self.entities.is_empty() {
+        if !self.entities.is_empty() || sim_clone.has_triggers() {
             self.evaluate_entity_triggers(&mut sim_clone, &mut env, &mut replay);
         }
         replay

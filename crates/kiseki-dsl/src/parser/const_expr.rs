@@ -364,6 +364,14 @@ fn eval_builtin_fn(name: &str, args: &[f64], line: usize) -> Result<f64, DslErro
             check_arity(2)?;
             args[0].atan2(args[1])
         }
+        "hash01" => {
+            check_arity(2)?;
+            splitmix_hash01(args[0], args[1])
+        }
+        "hash" => {
+            check_arity(2)?;
+            splitmix_hash01(args[0], args[1]) * 2.0 - 1.0
+        }
         "mod" => {
             check_arity(2)?;
             if args[1] == 0.0 {
@@ -418,4 +426,16 @@ fn eval_builtin_fn(name: &str, args: &[f64], line: usize) -> Result<f64, DslErro
         });
     }
     Ok(result)
+}
+
+/// Deterministic stateless SplitMix64 hash mapping `(a, b)` into `[0.0, 1.0)`.
+fn splitmix_hash01(a: f64, b: f64) -> f64 {
+    let mut x = a.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ b.to_bits().wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ 0x94D0_49BB_1331_11EB;
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    // Use top 53 bits for uniform IEEE-754 f64 in [0, 1).
+    ((x >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
 }

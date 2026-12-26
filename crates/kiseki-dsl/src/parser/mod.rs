@@ -27,6 +27,15 @@ pub(crate) struct ShotEnv<'a> {
 
 /// Parses a `.dmk` source string into a [`DmkModule`] AST.
 pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
+    parse_dmk_with_params(source, &HashMap::new())
+}
+
+/// Parses a `.dmk` source string into a [`DmkModule`] AST with optional runtime overrides
+/// for `import param` / `import parameter` symbols.
+pub fn parse_dmk_with_params(
+    source: &str,
+    param_overrides: &HashMap<String, f64>,
+) -> Result<DmkModule, DslError> {
     let logical = collect_logical_lines(source);
     let lines: Vec<(usize, &str)> = logical.iter().map(|(ln, s)| (*ln, s.as_str())).collect();
 
@@ -51,6 +60,17 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
             idx += 1;
         } else if text.starts_with("import ") {
             let (parsed_bindings, parsed_tags, next_idx) = parse_import_decl(&lines, idx, &consts)?;
+            for b in &parsed_bindings {
+                if b.kind == BindingKind::Parameter {
+                    let resolved = param_overrides
+                        .get(&b.symbol)
+                        .copied()
+                        .or(b.default_value);
+                    if let Some(val) = resolved {
+                        consts.insert(b.symbol.clone(), ConstVal::Scalar(val));
+                    }
+                }
+            }
             bindings.extend(parsed_bindings);
             required_tags.extend(parsed_tags);
             idx = next_idx;
@@ -85,7 +105,12 @@ pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
             emitters.push(parsed);
             idx = next_idx;
         } else if text.starts_with("pattern ") {
-            let (parsed, next_idx) = parse_pattern_block(&lines, idx, &consts)?;
+            let mut shot_env = ShotEnv {
+                lines: &lines,
+                shots: &mut shots,
+                templates: &shot_templates,
+            };
+            let (parsed, next_idx) = parse_pattern_block(&lines, idx, &consts, &mut shot_env)?;
             patterns.push(parsed);
             idx = next_idx;
         } else if text.starts_with("repeat ") {
@@ -127,6 +152,30 @@ pub(crate) fn resolve_shot_ref(
     } else {
         Ok(trimmed.to_owned())
     }
+}
+
+pub(crate) fn parse_local_let_decl(
+    rest: &str,
+    line_no: usize,
+    consts: &mut ConstEnv,
+) -> Result<(), DslError> {
+    let (name_raw, expr_raw) = rest.split_once('=').ok_or_else(|| DslError::Parse {
+        line: line_no,
+        message: format!("expected 'let <name> = <expr>', found 'let {rest}'"),
+    })?;
+    let name = name_raw.trim();
+    if name.is_empty()
+        || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!("invalid local constant identifier '{name}'"),
+        });
+    }
+    let val = eval_const_val(expr_raw.trim(), consts, line_no)?;
+    consts.insert(name.to_owned(), val);
+    Ok(())
 }
 
 fn parse_let_decl(rest: &str, line_no: usize, consts: &mut ConstEnv) -> Result<(), DslError> {
@@ -185,7 +234,7 @@ fn parse_binding_kind(kind_str: &str, line_no: usize) -> Result<BindingKind, Dsl
         "anchor" => Ok(BindingKind::Anchor),
         "asset" => Ok(BindingKind::Asset),
         "material" => Ok(BindingKind::Material),
-        "parameter" => Ok(BindingKind::Parameter),
+        "param" | "parameter" => Ok(BindingKind::Parameter),
         other => Err(DslError::Parse {
             line: line_no,
             message: format!("unknown binding kind '{other}'"),
