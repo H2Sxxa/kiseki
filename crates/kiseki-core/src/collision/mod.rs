@@ -498,9 +498,13 @@ impl WallBarrier {
         if !world.is_alive(unit, t)? {
             return Ok(false);
         }
-        let idx = world.units().index(unit)?;
-        let t_birth = world.units().t_birth[idx];
-        let hit = self.resolve_wall_hit(world, env, unit, t_birth, t, cfg)?;
+        let Some(seg_id) = world.locate_segment_random(unit, t)? else {
+            return Ok(false);
+        };
+        let Some(seg) = world.segment_record(seg_id) else {
+            return Ok(false);
+        };
+        let hit = self.resolve_wall_hit(world, env, unit, seg.t_start, t, cfg)?;
         Ok(match hit {
             Some(contact) => t < contact.t_hit,
             None => true,
