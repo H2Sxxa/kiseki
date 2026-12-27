@@ -921,22 +921,44 @@ impl StudioSession {
                 host_bindings = host_bindings.bind(BindingKind::Anchor, sym.as_str(), slot);
             }
         }
-        // Gracefully bind any remaining host-custom `import asset { ... }` symbols (e.g. MC
-        // resource-pack assets) to default `orb` (0.0) so MC `.dmk` files preview cleanly in
-        // both Desktop and Web Studio without hard errors.
+        // Gracefully bind any remaining host-custom `import asset / anchor / tag` symbols (e.g.
+        // standalone MC datapack `.dmk` files without a sibling `.world`) so both Desktop and Web
+        // Studio preview them cleanly out of the box.
+        let mut fallback_target_tags: Vec<String> = Vec::new();
         if let Ok(program) = KirProgram::decode(kir_bytes, CURRENT_SCHEMA_VERSION) {
             for entry in &program.manifest.bindings {
-                if entry.kind == BindingKind::Asset
-                    && host_bindings
-                        .resolve(BindingKind::Asset, &entry.symbol)
-                        .is_none()
-                {
-                    host_bindings =
-                        host_bindings.bind(BindingKind::Asset, entry.symbol.as_str(), 0.0);
+                match entry.kind {
+                    BindingKind::Asset
+                        if host_bindings
+                            .resolve(BindingKind::Asset, &entry.symbol)
+                            .is_none() =>
+                    {
+                        host_bindings =
+                            host_bindings.bind(BindingKind::Asset, entry.symbol.as_str(), 0.0);
+                    }
+                    BindingKind::Anchor
+                        if host_bindings
+                            .resolve(BindingKind::Anchor, &entry.symbol)
+                            .is_none() =>
+                    {
+                        host_bindings =
+                            host_bindings.bind(BindingKind::Anchor, entry.symbol.as_str(), 0.0);
+                    }
+                    _ => {}
+                }
+            }
+            for tag in &program.manifest.required_tags {
+                host_bindings = host_bindings.support_tag(tag.as_str());
+                let world_has_tag = self.compiled_world.entities.iter().any(|ent| {
+                    ent.name == *tag || ent.tags.iter().any(|t| t == tag)
+                });
+                if !world_has_tag {
+                    fallback_target_tags.push(tag.clone());
                 }
             }
         }
         let mut world = SimulationWorld::new();
+        let _ = world.ensure_anchor_slot(kiseki_core::AnchorId(0));
         if let Err(err) = self.compiled_world.load_kir_into_world_with_bindings(
             &mut world,
             kir_bytes,
@@ -953,6 +975,17 @@ impl StudioSession {
             }
             self.rebuild_pending = true;
             return;
+        }
+        for (idx, tag) in fallback_target_tags.iter().enumerate() {
+            let _ = world.record_entity_snapshot(
+                0.0,
+                kiseki_core::EntitySnapshot::new(
+                    tag.as_str(),
+                    kiseki_ir::Vec3::new(8.0, 1.0, 0.0),
+                    kiseki_ir::Vec3::ZERO,
+                )
+                .with_id_and_bits(9000 + idx as u64, 0),
+            );
         }
         let replay = self.compiled_world.compile_replay_log(&world);
         let mut replay_env = self.compiled_world.build_environment_at(0.0);
