@@ -386,7 +386,7 @@ impl StudioSession {
             replay_log: ReplayLog::new(),
             barrier: WallBarrier::new(),
             advancement: AdvancementConfig {
-                max_iterations: 16,
+                max_iterations: 64,
                 epsilon: 1e-4,
                 normal_epsilon: 1e-3,
             },

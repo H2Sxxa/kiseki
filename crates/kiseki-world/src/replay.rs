@@ -342,7 +342,7 @@ impl CompiledWorld {
         }
         let mut barrier = WallBarrier::new();
         let cfg = AdvancementConfig {
-            max_iterations: 32,
+            max_iterations: 64,
             epsilon: 1e-3,
             normal_epsilon: 1e-3,
         };

@@ -123,6 +123,26 @@ pub fn sweep_environment_scaled<E: EnvironmentField>(
         return Ok(Some(hit));
     }
 
+    // For ConstantAcceleration trajectories over long windows, `max_speed_bound` at `window.end()`
+    // can exceed the actual impact speed by 5-10x, exhausting `max_iterations` before reaching
+    // contact. Subdividing into <= 1.0s windows keeps `v_max` tight and exact.
+    if matches!(trajectory, TrajectoryPrimitive::ConstantAcceleration { .. })
+        && window.end() - window.start() > 1.0
+    {
+        let mut sub_start = window.start();
+        while sub_start < window.end() {
+            let sub_end = (sub_start + 1.0).min(window.end());
+            let sub_win = TimeInterval::new(sub_start, sub_end)?;
+            if let Some(hit) =
+                sweep_environment_scaled(env, trajectory, sub_win, base_radius, scale, cfg)?
+            {
+                return Ok(Some(hit));
+            }
+            sub_start = sub_end;
+        }
+        return Ok(None);
+    }
+
     let lipschitz = env.lipschitz_bound().value();
     let v_max = max_speed_bound(trajectory, window);
     let r_growth_bound = base_radius * f64::from(scale.rate.max(0.0));

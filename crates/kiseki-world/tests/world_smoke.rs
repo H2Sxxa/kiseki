@@ -477,3 +477,55 @@ fn dynamic_scale_growth_and_oriented_anchor_follow() {
     assert!((beam_mid.y - 2.0).abs() < 1e-4, "beam_mid.y={}", beam_mid.y);
     assert!(((beam_mid.z - 3.0).abs() - 5.0).abs() < 1e-4, "beam_mid.z={}", beam_mid.z);
 }
+
+#[test]
+fn parabolic_pororoca_bounces_repeatedly_on_infinite_plane_floor() {
+    use kiseki_core::{AdvancementConfig, WallBarrier};
+
+    let dmk = r#"
+        shot pororoca_bouncer {
+            trajectory: accel(vel: (3.0, 5.2, 0.0), acc: (0.0, -12.0, 0.0))
+            sdf: sphere(0.40)
+            scale: 1.45
+            lifetime: 3.0
+            color: hsv(212.0, 0.92, 1.0)
+            on wall_hit: reflect(restitution: 0.90, max_bounces: 4)
+        }
+        pattern bounce_test {
+            emit pororoca_bouncer(at: 0.50)
+        }
+    "#;
+    let world_src = r#"
+        world floor {
+            spawn_origin: (0.0, 2.5, 0.0)
+            solid floor = plane((0, 1, 0), offset: 0.0)
+        }
+    "#;
+    let kir = compile_dmk_to_kir(dmk).expect("compile");
+    let compiled_world = parse_world_script(world_src).expect("parse world");
+    let mut sim = SimulationWorld::new();
+    let units = compiled_world
+        .load_kir_into_world(&mut sim, &kir)
+        .expect("load");
+    assert_eq!(units.len(), 1);
+
+    let replay = compiled_world.compile_replay_log(&sim);
+    let mut env = compiled_world.build_environment_at(0.0);
+    replay.replay_all(&mut sim, &mut env).expect("replay");
+
+    let seg_count = sim.units().seg_count[units[0].0 as usize];
+    assert!(
+        seg_count >= 3,
+        "expected >= 2 bounces (seg_count >= 3) on infinite plane floor, got seg_count={seg_count}"
+    );
+
+    // Verify WallBarrier::is_alive keeps the bounced bullet visible after the first bounce!
+    let mut barrier = WallBarrier::new();
+    let cfg = AdvancementConfig::new(64, 1e-4, 1e-3).expect("cfg");
+    assert!(
+        barrier
+            .is_alive(&sim, &env, units[0], 2.0, &cfg)
+            .expect("is_alive"),
+        "bounced pororoca_bouncer must remain visible at t=2.0 after bouncing"
+    );
+}
