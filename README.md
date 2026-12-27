@@ -159,3 +159,9 @@ extensions/     # VS Code syntax/LSP extension
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Canonical v2.2 architecture axioms, invariants, and verification constraints.
 - [`GOAL.md`](GOAL.md) & [`docs/archived/`](docs/archived/) — Milestone index and archived engineering checklists.
+
+---
+
+## License
+
+Licensed under the **MIT** License. See [`LICENSE`](LICENSE) for details.

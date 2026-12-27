@@ -159,3 +159,9 @@ extensions/     # VS Code 语法高亮与 LSP 扩展
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — v2.2 权威架构公理、不变量与验证约束。
 - [`GOAL.md`](GOAL.md) 与 [`docs/archived/`](docs/archived/) — 里程碑索引与已归档的工程检查清单。
+
+---
+
+## 开源协议
+
+采用 **MIT** 许可协议，详见 [`LICENSE`](LICENSE)。
