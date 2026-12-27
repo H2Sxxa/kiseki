@@ -133,9 +133,10 @@ pub fn sweep_environment_scaled<E: EnvironmentField>(
     for _ in 0..cfg.max_iterations {
         let pos = trajectory.eval(t)?;
         let radius = base_radius * scale.eval(t);
-        let clearance = env.signed_distance(pos) - radius;
+        let probe_cap = (radius + 1.5).max(1.5);
+        let clearance = env.signed_distance_capped(pos, probe_cap) - radius;
         if clearance <= cfg.epsilon {
-            let normal = estimate_normal(env, pos, cfg.normal_epsilon);
+            let normal = estimate_normal(env, pos, probe_cap, cfg.normal_epsilon);
             return Ok(Some(ContactHit {
                 t_hit: t,
                 position: pos,
@@ -148,7 +149,7 @@ pub fn sweep_environment_scaled<E: EnvironmentField>(
 
         let dt = clearance / step_denom;
         if dt <= 0.0 {
-            let normal = estimate_normal(env, pos, cfg.normal_epsilon);
+            let normal = estimate_normal(env, pos, probe_cap, cfg.normal_epsilon);
             return Ok(Some(ContactHit {
                 t_hit: t,
                 position: pos,
@@ -161,8 +162,9 @@ pub fn sweep_environment_scaled<E: EnvironmentField>(
             // Check endpoint once to ensure boundary contacts are never missed.
             let end_pos = trajectory.eval(t_end)?;
             let end_radius = base_radius * scale.eval(t_end);
-            if env.signed_distance(end_pos) - end_radius <= cfg.epsilon {
-                let normal = estimate_normal(env, end_pos, cfg.normal_epsilon);
+            let end_cap = (end_radius + 1.5).max(1.5);
+            if env.signed_distance_capped(end_pos, end_cap) - end_radius <= cfg.epsilon {
+                let normal = estimate_normal(env, end_pos, end_cap, cfg.normal_epsilon);
                 return Ok(Some(ContactHit {
                     t_hit: t_end,
                     position: end_pos,
@@ -177,8 +179,9 @@ pub fn sweep_environment_scaled<E: EnvironmentField>(
     // Conservative non-tunneling fallback if iteration cap is reached while very close.
     let pos = trajectory.eval(t)?;
     let radius = base_radius * scale.eval(t);
-    if env.signed_distance(pos) - radius <= cfg.epsilon * 2.0 {
-        let normal = estimate_normal(env, pos, cfg.normal_epsilon);
+    let probe_cap = (radius + 1.5).max(1.5);
+    if env.signed_distance_capped(pos, probe_cap) - radius <= cfg.epsilon * 2.0 {
+        let normal = estimate_normal(env, pos, probe_cap, cfg.normal_epsilon);
         return Ok(Some(ContactHit {
             t_hit: t,
             position: pos,
@@ -326,13 +329,14 @@ fn hermite_axis_max_speed(
     best
 }
 
-fn estimate_normal<E: EnvironmentField>(env: &E, p: Vec3, h: f64) -> Vec3 {
-    let dx = env.signed_distance(Vec3::new(p.x + h, p.y, p.z))
-        - env.signed_distance(Vec3::new(p.x - h, p.y, p.z));
-    let dy = env.signed_distance(Vec3::new(p.x, p.y + h, p.z))
-        - env.signed_distance(Vec3::new(p.x, p.y - h, p.z));
-    let dz = env.signed_distance(Vec3::new(p.x, p.y, p.z + h))
-        - env.signed_distance(Vec3::new(p.x, p.y, p.z - h));
+fn estimate_normal<E: EnvironmentField>(env: &E, p: Vec3, probe_cap: f64, h: f64) -> Vec3 {
+    let cap = probe_cap + h;
+    let dx = env.signed_distance_capped(Vec3::new(p.x + h, p.y, p.z), cap)
+        - env.signed_distance_capped(Vec3::new(p.x - h, p.y, p.z), cap);
+    let dy = env.signed_distance_capped(Vec3::new(p.x, p.y + h, p.z), cap)
+        - env.signed_distance_capped(Vec3::new(p.x, p.y - h, p.z), cap);
+    let dz = env.signed_distance_capped(Vec3::new(p.x, p.y, p.z + h), cap)
+        - env.signed_distance_capped(Vec3::new(p.x, p.y, p.z - h), cap);
     normalize_or_fallback(Vec3::new(dx, dy, dz))
 }
 

@@ -280,18 +280,26 @@ impl SimulationWorld {
         if win.seg.header.bounce_count >= max_bounces {
             return Ok(None);
         }
+        // Resolve against the full segment lifetime (capped for unbounded segments) so
+        // `WallBarrier` caches `t_wall` once per segment instead of cache-missing on every tick
+        // as `win.seg_end` advances; `dirty_regions` still invalidates automatically on block edits.
+        let cache_horizon = if win.seg.t_end.is_finite() {
+            win.seg.t_end
+        } else {
+            win.seg.t_start + 12.0
+        };
         let Some(hit) = barrier.resolve_wall_hit(
             self,
             env,
             win.unit,
             win.seg.t_start,
-            win.seg_end,
+            cache_horizon,
             cfg,
         )?
         else {
             return Ok(None);
         };
-        if hit.t_hit <= win.seg.t_start || hit.t_hit >= win.seg.t_end {
+        if hit.t_hit <= win.seg.t_start || hit.t_hit > win.seg_end || hit.t_hit >= win.seg.t_end {
             return Ok(None);
         }
         let vel = eval_trajectory_velocity(&win.seg.trajectory, hit.t_hit - win.seg.t_start);

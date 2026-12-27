@@ -188,6 +188,17 @@ pub trait EnvironmentField {
     /// Evaluates the conservative signed distance from `point` to the nearest solid terrain.
     fn signed_distance(&self, point: Vec3) -> f64;
 
+    /// Evaluates a conservative lower bound on [`Self::signed_distance`] that is guaranteed exact
+    /// whenever `signed_distance(point) <= max_exact_dist`.
+    ///
+    /// Used by sphere tracing (`sweep_environment_scaled`) and local normal estimation so voxel
+    /// environments probe only a tiny `O(1)` neighborhood instead of scanning whole chunks.
+    #[inline]
+    fn signed_distance_capped(&self, point: Vec3, max_exact_dist: f64) -> f64 {
+        let _ = max_exact_dist;
+        self.signed_distance(point)
+    }
+
     /// Returns the proven upper Lipschitz bound of [`Self::signed_distance`].
     fn lipschitz_bound(&self) -> LipschitzBound;
 }
@@ -335,6 +346,52 @@ impl EnvironmentField for VoxelEnvironmentSnapshot {
 
     fn is_solid_voxel(&self, vx: i32, vy: i32, vz: i32) -> bool {
         self.solid_voxels.contains(&(vx, vy, vz))
+    }
+
+    fn signed_distance_capped(&self, point: Vec3, max_exact_dist: f64) -> f64 {
+        if self.solid_voxels.is_empty()
+            || !point.x.is_finite()
+            || !point.y.is_finite()
+            || !point.z.is_finite()
+        {
+            return f64::INFINITY;
+        }
+        let Some((vx, vy, vz)) = floor_voxel_checked(point) else {
+            return f64::INFINITY;
+        };
+        if self.solid_voxels.contains(&(vx, vy, vz)) {
+            return signed_distance_to_unit_voxel(point, vx, vy, vz);
+        }
+
+        let shell_cap = (max_exact_dist.ceil() as i32).clamp(1, 2);
+        let mut best_dist = f64::INFINITY;
+        for r in 1..=shell_cap {
+            let lower_bound = f64::from(r - 1);
+            if best_dist <= lower_bound {
+                return best_dist;
+            }
+            for dx in -r..=r {
+                for dy in -r..=r {
+                    for dz in -r..=r {
+                        if dx.abs().max(dy.abs()).max(dz.abs()) != r {
+                            continue;
+                        }
+                        let (Some(ix), Some(iy), Some(iz)) =
+                            (vx.checked_add(dx), vy.checked_add(dy), vz.checked_add(dz))
+                        else {
+                            continue;
+                        };
+                        if self.solid_voxels.contains(&(ix, iy, iz)) {
+                            let d = signed_distance_to_unit_voxel(point, ix, iy, iz);
+                            if d < best_dist {
+                                best_dist = d;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best_dist.min(f64::from(shell_cap))
     }
 
     fn signed_distance(&self, point: Vec3) -> f64 {
@@ -857,6 +914,12 @@ impl EnvironmentField for CompositeEnvironmentSnapshot {
     fn signed_distance(&self, point: Vec3) -> f64 {
         let da = self.analytic.signed_distance(point);
         let dv = self.voxel.signed_distance(point);
+        da.min(dv)
+    }
+
+    fn signed_distance_capped(&self, point: Vec3, max_exact_dist: f64) -> f64 {
+        let da = self.analytic.signed_distance_capped(point, max_exact_dist);
+        let dv = self.voxel.signed_distance_capped(point, max_exact_dist);
         da.min(dv)
     }
 
