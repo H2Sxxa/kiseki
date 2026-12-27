@@ -189,6 +189,7 @@ pub(crate) fn parse_shot_block(
     let mut envelope: Option<LifecycleEnvelope> = inherited.and_then(|b| b.envelope);
     let mut hit_policy: HitPolicy = inherited.map_or(HitPolicy::Despawn, |b| b.hit_policy);
     let mut scale: ScaleSpec = inherited.map_or(ScaleSpec::IDENTITY, |b| b.scale);
+    let mut spin_rad: f32 = inherited.map_or(0.0, |b| b.spin_rad);
     let mut bursts: Vec<(f64, String)> = inherited.map_or_else(Vec::new, |b| b.bursts.clone());
 
     let mut idx = start_idx + 1;
@@ -245,6 +246,16 @@ pub(crate) fn parse_shot_block(
                     });
                 }
                 scale.rate = r;
+            }
+            "spin" => {
+                let deg = parse_f32(value, line_no, consts)?;
+                if !deg.is_finite() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "shot 'spin' must be finite (degrees/sec)".to_owned(),
+                    });
+                }
+                spin_rad = deg.to_radians();
             }
             "emissive" => emissive = parse_f32(value, line_no, consts)?,
             "aim" => triggers.push(parse_aim_field(value, line_no, consts)?),
@@ -334,6 +345,7 @@ pub(crate) fn parse_shot_block(
             envelope,
             hit_policy,
             scale,
+            spin_rad,
             bursts,
         },
         idx,

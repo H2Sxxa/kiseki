@@ -175,6 +175,8 @@ pub struct ShotDecl {
     pub hit_policy: HitPolicy,
     /// Closed-form dynamic scale (`base` + linear `rate` per second).
     pub scale: ScaleSpec,
+    /// Optional visual spin angular velocity in radians/second (`0.0` = none).
+    pub spin_rad: f32,
     /// Compile-time 1->N burst splits (`on time(t): burst(child_emitter)`).
     pub bursts: Vec<(f64, String)>,
 }

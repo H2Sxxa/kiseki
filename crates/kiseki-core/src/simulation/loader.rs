@@ -173,6 +173,9 @@ impl SimulationWorld {
             if !tpl.scale.is_identity() {
                 base_appearance = base_appearance.with_scale(tpl.scale);
             }
+            if tpl.spin_rad != 0.0 {
+                base_appearance.base_params[2] = tpl.spin_rad;
+            }
             let capsule = extract_capsule_geometry(tpl.sdf.node());
             let pre_interned_appearance = if capsule.is_none() {
                 Some(self.appearances.intern(base_appearance))
@@ -427,6 +430,9 @@ where
         }
         if !tpl.scale.is_identity() {
             base_appearance = base_appearance.with_scale(tpl.scale);
+        }
+        if tpl.spin_rad != 0.0 {
+            base_appearance.base_params[2] = tpl.spin_rad;
         }
         let capsule = extract_capsule_geometry(tpl.sdf.node());
         prepared.push((base_appearance, capsule));

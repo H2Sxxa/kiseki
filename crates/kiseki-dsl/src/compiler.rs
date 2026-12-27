@@ -730,6 +730,7 @@ fn build_shot_template(
     tpl.envelope = shot.envelope;
     tpl.hit_policy = shot.hit_policy;
     tpl.scale = shot.scale;
+    tpl.spin_rad = shot.spin_rad;
     tpl.shot_name = Some(logical_shot_name(&shot.name).to_owned());
     tpl
 }
@@ -847,6 +848,7 @@ fn hash_curve_template(tpl: &CurveTemplate) -> u64 {
     tpl.hit_policy.hash(&mut h);
     norm_f32(tpl.scale.base).hash(&mut h);
     norm_f32(tpl.scale.rate).hash(&mut h);
+    norm_f32(tpl.spin_rad).hash(&mut h);
     tpl.anchor_symbol.hash(&mut h);
     tpl.triggers.len().hash(&mut h);
     tpl.color_cycle.is_some().hash(&mut h);

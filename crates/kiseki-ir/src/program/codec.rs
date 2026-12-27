@@ -29,6 +29,7 @@ const TRAILER_TAG_TEMPLATE_HIT_POLICY: u8 = 9;
 const TRAILER_TAG_POSE_MODE: u8 = 10;
 const TRAILER_TAG_TEMPLATE_SHOT_NAMES: u8 = 11;
 const TRAILER_TAG_TEMPLATE_SCALES: u8 = 12;
+const TRAILER_TAG_TEMPLATE_SPINS: u8 = 13;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
@@ -63,6 +64,7 @@ impl KirProgram {
         }
         encode_shot_name_trailer(&mut out, &self.templates)?;
         encode_scale_trailer(&mut out, &self.templates)?;
+        encode_spin_trailer(&mut out, &self.templates)?;
 
         let payload_len =
             u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
@@ -414,6 +416,27 @@ fn encode_scale_trailer(
     )
 }
 
+fn encode_spin_trailer(
+    payload: &mut Vec<u8>,
+    templates: &[CurveTemplate],
+) -> Result<(), IrError> {
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_SPINS,
+        templates,
+        |tpl| (tpl.spin_rad != 0.0).then_some(tpl.spin_rad),
+        |out, spin_rad| {
+            if !spin_rad.is_finite() {
+                return Err(IrError::InvalidBytecode {
+                    reason: "template spin_rad must be finite",
+                });
+            }
+            write_f32(out, spin_rad);
+            Ok(())
+        },
+    )
+}
+
 fn encode_pitch_trailer(payload: &mut Vec<u8>, spawns: &[SpawnInstance]) -> Result<(), IrError> {
     let count = spawns.iter().filter(|s| s.pitch_rad != 0.0).count();
     if count == 0 {
@@ -491,6 +514,7 @@ fn decode_templates(cursor: &mut ByteCursor<'_>) -> Result<Vec<CurveTemplate>, I
             envelope: None,
             hit_policy: HitPolicy::Despawn,
             scale: ScaleSpec::IDENTITY,
+            spin_rad: 0.0,
             shot_name: None,
         });
     }
@@ -542,7 +566,7 @@ fn decode_trailers(
     burst_ops: &mut Vec<EmitOp>,
     pose: &mut PoseMode,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 13];
+    let mut seen = [false; 14];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -574,6 +598,7 @@ fn decode_trailers(
             TRAILER_TAG_POSE_MODE => *pose = PoseMode::from_tag(cursor.read_u8()?)?,
             TRAILER_TAG_TEMPLATE_SHOT_NAMES => decode_shot_name_trailer(cursor, templates)?,
             TRAILER_TAG_TEMPLATE_SCALES => decode_scale_trailer(cursor, templates)?,
+            TRAILER_TAG_TEMPLATE_SPINS => decode_spin_trailer(cursor, templates)?,
             _ => unreachable!(),
         }
     }
@@ -762,6 +787,27 @@ fn decode_scale_trailer(
             });
         }
         tpl.scale = ScaleSpec { base, rate };
+        Ok(())
+    })
+}
+
+fn decode_spin_trailer(
+    cursor: &mut ByteCursor<'_>,
+    templates: &mut [CurveTemplate],
+) -> Result<(), IrError> {
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
+        let spin_rad = cursor.read_f32()?;
+        if !spin_rad.is_finite() {
+            return Err(IrError::InvalidBytecode {
+                reason: "decoded template spin_rad is non-finite",
+            });
+        }
+        if tpl.spin_rad != 0.0 {
+            return Err(IrError::InvalidBytecode {
+                reason: "duplicate template spin override",
+            });
+        }
+        tpl.spin_rad = spin_rad;
         Ok(())
     })
 }

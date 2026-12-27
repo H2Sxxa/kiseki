@@ -31,12 +31,20 @@ struct VsOut {
     @location(5) dissolve: f32,
 };
 
-fn build_flight_basis(tangent: vec3<f32>) -> mat3x3<f32> {
+fn build_flight_basis(tangent: vec3<f32>, spin: f32) -> mat3x3<f32> {
     let t_len = length(tangent);
     let fwd = select(vec3<f32>(0.0, 0.0, 1.0), tangent / t_len, t_len > 1e-4);
     let ref_up = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(fwd.y) < 0.94);
-    let right = normalize(cross(ref_up, fwd));
-    let up = cross(fwd, right);
+    var right = normalize(cross(ref_up, fwd));
+    var up = cross(fwd, right);
+    if (abs(spin) > 1e-4) {
+        let c = cos(spin);
+        let s = sin(spin);
+        let r2 = right * c + up * s;
+        let u2 = -right * s + up * c;
+        right = r2;
+        up = u2;
+    }
     return mat3x3<f32>(right, up, fwd);
 }
 
@@ -48,13 +56,20 @@ fn vs_billboard(
     @location(0) pos_radius: vec4<f32>,
     @location(1) color_rgba: vec4<f32>,
     @location(2) material_meta: vec4<f32>,
-    @location(3) _params: vec4<f32>,
+    @location(3) params: vec4<f32>,
     @location(4) _shape_extent: vec4<f32>,
 ) -> VsOut {
     let radius = max(pos_radius.w, 0.14);
+    let spin = params.z * u_camera.cam_right.w;
+    var p = local_pos.xy;
+    if (abs(spin) > 1e-4) {
+        let c = cos(spin);
+        let s = sin(spin);
+        p = vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c);
+    }
     let world_rel = pos_radius.xyz
-        + u_camera.cam_right.xyz * (local_pos.x * radius)
-        + u_camera.cam_up.xyz * (local_pos.y * radius);
+        + u_camera.cam_right.xyz * (p.x * radius)
+        + u_camera.cam_up.xyz * (p.y * radius);
     let view_dir = select(vec3<f32>(0.0, 0.0, 1.0), normalize(-world_rel), length(world_rel) > 1e-4);
 
     var out: VsOut;
@@ -76,11 +91,11 @@ fn vs_quad(
     @location(0) pos_radius: vec4<f32>,
     @location(1) color_rgba: vec4<f32>,
     @location(2) material_meta: vec4<f32>,
-    @location(3) _params: vec4<f32>,
+    @location(3) params: vec4<f32>,
     @location(4) shape_extent: vec4<f32>,
 ) -> VsOut {
     let radius = max(pos_radius.w, 0.14);
-    let basis = build_flight_basis(shape_extent.xyz);
+    let basis = build_flight_basis(shape_extent.xyz, params.z * u_camera.cam_right.w);
     let world_rel = pos_radius.xyz + basis * (local_pos * radius);
     let world_n = normalize(basis * local_normal);
     let view_dir = select(vec3<f32>(0.0, 0.0, 1.0), normalize(-world_rel), length(world_rel) > 1e-4);
@@ -104,11 +119,11 @@ fn vs_sphere(
     @location(0) pos_radius: vec4<f32>,
     @location(1) color_rgba: vec4<f32>,
     @location(2) material_meta: vec4<f32>,
-    @location(3) _params: vec4<f32>,
+    @location(3) params: vec4<f32>,
     @location(4) shape_extent: vec4<f32>,
 ) -> VsOut {
     let radius = max(pos_radius.w, 0.14);
-    let basis = build_flight_basis(shape_extent.xyz);
+    let basis = build_flight_basis(shape_extent.xyz, params.z * u_camera.cam_right.w);
     let world_rel = pos_radius.xyz + basis * (local_pos * radius);
     let world_n = normalize(basis * local_normal);
     let view_dir = select(vec3<f32>(0.0, 0.0, 1.0), normalize(-world_rel), length(world_rel) > 1e-4);

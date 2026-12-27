@@ -337,6 +337,8 @@ pub struct CurveTemplate {
     pub hit_policy: HitPolicy,
     /// Closed-form dynamic scale (`base` + linear `rate` per second).
     pub scale: ScaleSpec,
+    /// Optional visual spin angular velocity around the local forward axis in radians/second (`0.0` = none).
+    pub spin_rad: f32,
     /// Optional source `shot <name>` identifier from `.dmk` (cold metadata; `None` if unnamed).
     pub shot_name: Option<String>,
 }
@@ -365,6 +367,7 @@ impl CurveTemplate {
             envelope: None,
             hit_policy: HitPolicy::Despawn,
             scale: ScaleSpec::IDENTITY,
+            spin_rad: 0.0,
             shot_name: None,
         }
     }
