@@ -392,15 +392,27 @@ export function removeRecentWorkspace(path: string) {
   refreshStudioState();
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export async function importWorkspaceFile() {
   try {
     const [picked] = await Picker.pickFiles({
-      filters: [{ name: "Kiseki", extensions: ["dmk", "world", "wgsl"] }],
+      filters: [{ name: "Kiseki", extensions: ["dmk", "world", "wgsl", "png"] }],
       maxSize: 5 * 1024 * 1024,
     });
     if (!picked) return;
     if (!picked.file) throw new Error("File exceeds 5 MiB");
-    const err = KisekiStudio.importFile(picked.name, await picked.file.text());
+    const isPng = picked.name.toLowerCase().endsWith(".png");
+    const err = isPng
+      ? KisekiStudio.importTexture(picked.name, bytesToBase64(new Uint8Array(await picked.file.arrayBuffer())))
+      : KisekiStudio.importFile(picked.name, await picked.file.text());
     if (err) return reportStorageError(err);
     refreshStudioState();
     showToast({ key: "import", kind: "success", message: t("toast.imported", { name: picked.name }) });

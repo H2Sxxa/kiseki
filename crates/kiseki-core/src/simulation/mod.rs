@@ -597,7 +597,37 @@ impl SimulationWorld {
                 extent[2] = rot.z as f32;
             }
         } else {
-            let raw_vel = eval_trajectory_velocity(&seg.trajectory, dt);
+            let mut raw_vel = eval_trajectory_velocity(&seg.trajectory, dt);
+            let mut raw_len_sq =
+                raw_vel.x * raw_vel.x + raw_vel.y * raw_vel.y + raw_vel.z * raw_vel.z;
+            // When a bullet is frozen in place (e.g. `speed_scale: 0.0` during Sakuya's time stop),
+            // preserve its last non-zero flight tangent from earlier segments (or birth direction)
+            // instead of collapsing to `(0, 0, 0)` and snapping horizontally to `+Z`.
+            if raw_len_sq <= 1e-12
+                && let Ok(idx) = self.units.index(unit)
+            {
+                let offset = self.units.seg_offset[idx];
+                let count = self.units.seg_count[idx];
+                if count > 1 {
+                    for s_idx in (0..count).rev() {
+                        if let Some(prev) = self.segment_record(SegmentId(offset + s_idx)) {
+                            let prev_dt = (prev.t_end - prev.t_start).max(0.0);
+                            let pv = eval_trajectory_velocity(&prev.trajectory, prev_dt);
+                            let pl_sq = pv.x * pv.x + pv.y * pv.y + pv.z * pv.z;
+                            if pl_sq > 1e-12 {
+                                raw_vel = pv;
+                                raw_len_sq = pl_sq;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if raw_len_sq <= 1e-12
+                    && let Some(&base_dir) = self.unit_base_dir.get(&unit)
+                {
+                    raw_vel = base_dir;
+                }
+            }
             let vel = match unit_anchor {
                 Some(aid) => self
                     .anchors
@@ -902,6 +932,34 @@ impl SimulationWorld {
         } else {
             Some(&entries[pos - 1].1)
         }
+    }
+
+    /// Returns the [`EntitySnapshot`] for `tag` in the latest sample batch at or before `t`
+    /// that is closest to `origin` (deterministic tie-break by `id`).
+    pub fn nearest_entity_snapshot_at(
+        &self,
+        tag: &str,
+        origin: Vec3,
+        t: SimTime,
+    ) -> Option<&EntitySnapshot> {
+        let entries = self.entity_snapshots.get(tag)?;
+        let pos = entries.partition_point(|(ts, _)| *ts <= t);
+        if pos == 0 {
+            return None;
+        }
+        let latest_t = entries[pos - 1].0;
+        let mut best: Option<(&EntitySnapshot, f64)> = None;
+        for (ts, snap) in entries[..pos].iter().rev() {
+            if (latest_t - *ts) > 1e-9 {
+                break;
+            }
+            let d = snap.position - origin;
+            let dist_sq = d.x * d.x + d.y * d.y + d.z * d.z;
+            if best.is_none_or(|(b, b_sq)| dist_sq < b_sq || (dist_sq == b_sq && snap.id < b.id)) {
+                best = Some((snap, dist_sq));
+            }
+        }
+        best.map(|(s, _)| s)
     }
 
     /// Returns `true` if any unit in this world has declarative trigger rules.

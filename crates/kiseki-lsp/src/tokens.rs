@@ -88,10 +88,10 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 continue;
             }
 
-            // Line comment (with special highlighting for `// @world` and `// @shader`)
+            // Line comment (with special highlighting for Studio `// @...` directives)
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
                 let rest = &line[i..];
-                let directive = ["@world", "@shader"]
+                let directive = ["@world", "@shader", "@texture", "@param", "@tag", "@anchor"]
                     .into_iter()
                     .find_map(|tag| rest.find(tag).map(|rel| (tag, rel)));
                 if let Some((tag, at_rel)) = directive {

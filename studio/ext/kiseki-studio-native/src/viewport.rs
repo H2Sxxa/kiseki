@@ -24,9 +24,10 @@ use crate::session::{
     DEFAULT_BILLBOARD_WGSL, DEFAULT_LINE_WGSL, InstancePath, RenderStyle, RendererStatus,
     SharedSession,
 };
+use crate::textures::{CUSTOM_TEXTURE_ATLAS_BASE, CustomTextureAsset, TexturedRenderer};
 
 pub(crate) const MAX_INSTANCES: usize = 65_536;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -66,6 +67,8 @@ struct FrameSnapshot {
     shader_rev: u64,
     shader_src: Option<String>,
     use_mesh3d: bool,
+    custom_textures: Arc<[CustomTextureAsset]>,
+    texture_revision: u64,
 }
 
 pub(crate) struct GpuResources {
@@ -90,6 +93,7 @@ pub(crate) struct GpuResources {
     pub mesh_ranges: [MeshRange; BulletMeshKind::COUNT],
     pub shader_revision: u64,
     pub line_pipeline: wgpu::RenderPipeline,
+    pub textured: TexturedRenderer,
     pub instance_buf: wgpu::Buffer,
     pub line_buf: wgpu::Buffer,
 }
@@ -101,6 +105,7 @@ pub struct KisekiViewportRenderer {
     line_scratch: Vec<LineVertex>,
     ordered_instances: Vec<ExportInstanceAbi>,
     buckets: [Vec<u32>; BulletMeshKind::COUNT + 3],
+    textured_buckets: Vec<(u32, Vec<u32>)>,
     draw_order: Vec<u32>,
 }
 
@@ -113,6 +118,7 @@ impl KisekiViewportRenderer {
             line_scratch: Vec::with_capacity(MAX_LINE_VERTICES),
             ordered_instances: Vec::with_capacity(4096),
             buckets: std::array::from_fn(|_| Vec::new()),
+            textured_buckets: Vec::new(),
             draw_order: Vec::new(),
         }
     }
@@ -464,6 +470,8 @@ impl KisekiViewportRenderer {
             mapped_at_creation: false,
         });
 
+        let textured = TexturedRenderer::new(device, &camera_bgl, Self::instance_buffer_layout());
+
         GpuResources {
             compute_supported,
             last_path: None,
@@ -486,6 +494,7 @@ impl KisekiViewportRenderer {
             mesh_ranges: mesh_lib.ranges,
             shader_revision,
             line_pipeline,
+            textured,
             instance_buf,
             line_buf,
         }
@@ -506,7 +515,8 @@ impl KisekiViewportRenderer {
         let mode = session.acceleration_mode;
         let world_rev = session.world_revision;
 
-        let can_use_gpu_segments = mode != AccelerationMode::Cpu
+        let can_use_gpu_segments = session.custom_textures.is_empty()
+            && mode != AccelerationMode::Cpu
             && self
                 .resources
                 .as_ref()
@@ -586,6 +596,8 @@ impl KisekiViewportRenderer {
             shader_src,
             use_mesh3d: session.active_shader.is_none()
                 && session.render_style == RenderStyle::Mesh3d,
+            custom_textures: Arc::clone(&session.custom_textures),
+            texture_revision: session.texture_revision,
         })
     }
 
@@ -599,7 +611,7 @@ impl KisekiViewportRenderer {
         let shader_src = snap.shader_src.as_deref();
         if self.needs_resources(frame.format(), snap.acceleration_mode) {
             let initial_src = shader_src.unwrap_or(DEFAULT_BILLBOARD_WGSL);
-            self.resources = Some(Self::build_resources(
+            let mut built = Self::build_resources(
                 frame.device(),
                 frame.format(),
                 width,
@@ -607,7 +619,14 @@ impl KisekiViewportRenderer {
                 initial_src,
                 snap.shader_rev,
                 snap.acceleration_mode,
-            ));
+            );
+            built.textured.sync(
+                frame.device(),
+                frame.queue(),
+                snap.texture_revision,
+                &snap.custom_textures,
+            );
+            self.resources = Some(built);
             return;
         }
         let Some(res) = self.resources.as_mut() else {
@@ -631,18 +650,43 @@ impl KisekiViewportRenderer {
             res.billboard_pipeline = next_pipeline;
             res.shader_revision = snap.shader_rev;
         }
+        res.textured.sync(
+            frame.device(),
+            frame.queue(),
+            snap.texture_revision,
+            &snap.custom_textures,
+        );
     }
 
     pub(crate) fn partition_instances(
         buckets: &mut [Vec<u32>; BulletMeshKind::COUNT + 3],
+        textured_buckets: &mut Vec<(u32, Vec<u32>)>,
         draw_order: &mut Vec<u32>,
         src: &[ExportInstanceAbi],
         use_mesh3d: bool,
-    ) -> ([(u32, u32); BulletMeshKind::COUNT], u32) {
+        custom_textures: &[CustomTextureAsset],
+    ) -> (
+        [(u32, u32); BulletMeshKind::COUNT],
+        u32,
+        u32,
+        Vec<(u32, u32, u32)>,
+    ) {
         for bucket in buckets.iter_mut() {
             bucket.clear();
         }
+        textured_buckets.clear();
+        for asset in custom_textures {
+            textured_buckets.push((asset.atlas_id, Vec::new()));
+        }
         for (index, inst) in src.iter().enumerate() {
+            let atlas = (inst.material_meta[2] + 0.5).max(0.0) as u32;
+            if atlas >= CUSTOM_TEXTURE_ATLAS_BASE
+                && let Some((_, bucket)) =
+                    textured_buckets.iter_mut().find(|(id, _)| *id == atlas)
+            {
+                bucket.push(index as u32);
+                continue;
+            }
             let bucket = if is_oriented_ring(inst) {
                 if use_mesh3d {
                     BulletMeshKind::Torus as usize
@@ -675,7 +719,15 @@ impl KisekiViewportRenderer {
         for bucket in &buckets[BulletMeshKind::COUNT..] {
             draw_order.extend_from_slice(bucket);
         }
-        (mesh_draw_ranges, billboard_start)
+        let billboard_count = draw_order.len() as u32 - billboard_start;
+        let mut textured_ranges = Vec::with_capacity(textured_buckets.len());
+        for (atlas_id, bucket) in textured_buckets.iter() {
+            if !bucket.is_empty() {
+                textured_ranges.push((*atlas_id, draw_order.len() as u32, bucket.len() as u32));
+                draw_order.extend_from_slice(bucket);
+            }
+        }
+        (mesh_draw_ranges, billboard_start, billboard_count, textured_ranges)
     }
 }
 
@@ -718,8 +770,10 @@ impl GpuRenderer for KisekiViewportRenderer {
             return;
         };
 
-        let use_gpu_driven =
-            snap.acceleration_mode != AccelerationMode::Cpu && res.gpu_driven.is_some();
+        let has_custom_textures = !snap.custom_textures.is_empty();
+        let use_gpu_driven = !has_custom_textures
+            && snap.acceleration_mode != AccelerationMode::Cpu
+            && res.gpu_driven.is_some();
 
         let mut cam_uniform = pack_camera_uniform(&snap.camera, snap.sim_time);
         if use_gpu_driven {
@@ -741,8 +795,9 @@ impl GpuRenderer for KisekiViewportRenderer {
         let mut cpu_draw_ranges = [(0u32, 0u32); BulletMeshKind::COUNT];
         let mut cpu_billboard_start = 0u32;
         let mut cpu_billboard_count = 0u32;
+        let mut cpu_textured_ranges: Vec<(u32, u32, u32)> = Vec::new();
 
-        let path = if snap.acceleration_mode != AccelerationMode::Cpu
+        let path = if use_gpu_driven
             && let Some(gpu) = res.gpu_driven.as_mut()
         {
             match &snap.source {
@@ -785,15 +840,18 @@ impl GpuRenderer for KisekiViewportRenderer {
                 }
                 FrameSource::GpuSegments { .. } => &[],
             };
-            let (ranges, bb_start) = Self::partition_instances(
+            let (ranges, bb_start, bb_count, tex_ranges) = Self::partition_instances(
                 &mut self.buckets,
+                &mut self.textured_buckets,
                 &mut self.draw_order,
                 src,
                 snap.use_mesh3d,
+                &snap.custom_textures,
             );
             cpu_draw_ranges = ranges;
             cpu_billboard_start = bb_start;
-            cpu_billboard_count = src.len() as u32 - bb_start;
+            cpu_billboard_count = bb_count;
+            cpu_textured_ranges = tex_ranges;
             if !src.is_empty() {
                 self.ordered_instances.clear();
                 self.ordered_instances
@@ -875,6 +933,14 @@ impl GpuRenderer for KisekiViewportRenderer {
             } else {
                 if snap.use_mesh3d && cpu_billboard_start > 0 {
                     encode_mesh3d_passes(&mut rpass, res, &cpu_draw_ranges);
+                }
+                if !cpu_textured_ranges.is_empty() {
+                    res.textured.encode_passes(
+                        &mut rpass,
+                        &res.camera_bind_group,
+                        &res.instance_buf,
+                        &cpu_textured_ranges,
+                    );
                 }
                 if cpu_billboard_count > 0 {
                     rpass.set_pipeline(&res.billboard_pipeline);

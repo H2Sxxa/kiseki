@@ -125,7 +125,7 @@ fn vs_core(
         scale = 0.62;
     } else if (atlas == 4u) {
         scale = 1.0;
-    } else if (atlas == 10u) {
+    } else if (atlas == 10u || atlas == 11u || atlas == 14u) {
         scale = 0.86;
     }
     return vs_common(local_pos, local_normal, pos_radius, color_rgba, material_meta, params, shape_extent, scale);
@@ -145,12 +145,34 @@ fn vs_shell(
     var scale = 1.10;
     if (atlas == 0u) {
         scale = 1.06;
+    } else if (atlas == 11u) {
+        // Touhou butterfly (`butterfly`): snow-white center orb + vivid colored inner ring + luminous wings.
+        let r = length(in.local_pos.xz);
+        if (r < 0.28) {
+            core_rgb = vec3<f32>(1.0);
+        } else if (r < 0.48) {
+            let ring_t = smoothstep(0.28, 0.36, r);
+            core_rgb = mix(vec3<f32>(1.0), in.color.rgb * 1.15, ring_t);
+        } else {
+            let wing_edge = smoothstep(0.48, 0.92, r);
+            core_rgb = mix(in.color.rgb * 0.78, vec3<f32>(0.92, 0.94, 1.0), wing_edge * 0.55 + 0.18 * ndotv);
+        }
+    } else if (atlas == 14u) {
+        // Touhou Sakuya throwing knife (`knife`): vivid colored crossguard & ring handle + gleaming silver blade.
+        if (in.local_pos.z < -0.22) {
+            let ridge = 0.72 + 0.35 * ndotv;
+            core_rgb = mix(in.color.rgb * 1.15, vec3<f32>(1.0), 0.14 * ndotv) * ridge;
+        } else {
+            core_rgb = mix(vec3<f32>(1.0), in.color.rgb, rim_tint * 0.16) * subtle_form;
+        }
     } else if (atlas == 1u) {
         scale = 1.26;
     } else if (atlas == 4u) {
         scale = 2.0;
     } else if (atlas == 10u) {
         scale = 1.05;
+    } else if (atlas == 14u) {
+        scale = 1.02;
     }
     return vs_common(local_pos, local_normal, pos_radius, color_rgba, material_meta, params, shape_extent, scale);
 }
@@ -246,6 +268,26 @@ fn fs_core(in: VsOut) -> @location(0) vec4<f32> {
         let inner_seal = smoothstep(0.06, 0.0, abs(max(edge_x, edge_z) - 0.54));
         let vivid = in.color.rgb * clamp(in.emissive, 1.0, 1.45);
         core_rgb = mix(core_rgb, vivid, max(border, inner_seal * 0.45));
+    } else if (atlas == 11u) {
+        // Touhou butterfly (`butterfly`): snow-white center orb + vivid colored inner ring + luminous wings.
+        let r = length(in.local_pos.xz);
+        if (r < 0.28) {
+            core_rgb = vec3<f32>(1.0);
+        } else if (r < 0.48) {
+            let ring_t = smoothstep(0.28, 0.36, r);
+            core_rgb = mix(vec3<f32>(1.0), in.color.rgb * 1.15, ring_t);
+        } else {
+            let wing_edge = smoothstep(0.48, 0.92, r);
+            core_rgb = mix(in.color.rgb * 0.78, vec3<f32>(0.92, 0.94, 1.0), wing_edge * 0.55 + 0.18 * ndotv);
+        }
+    } else if (atlas == 14u) {
+        // Touhou Sakuya throwing knife (`knife`): vivid colored crossguard & ring handle + gleaming silver blade.
+        if (in.local_pos.z < -0.22) {
+            let ridge = 0.72 + 0.35 * ndotv;
+            core_rgb = mix(in.color.rgb * 1.15, vec3<f32>(1.0), 0.14 * ndotv) * ridge;
+        } else {
+            core_rgb = mix(vec3<f32>(1.0), in.color.rgb, rim_tint * 0.16) * subtle_form;
+        }
     } else if (atlas == 1u) {
         // Luminous light orb (`orb_glow`): softer pastel transition toward the outer aura.
         core_rgb = mix(vec3<f32>(1.0, 1.0, 1.0), in.color.rgb, pow(1.0 - ndotv, 1.6) * 0.62);

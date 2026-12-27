@@ -943,6 +943,34 @@ pub const DMK_CALLS: &[CallSpec] = &[
 /// Canonical `.dmk` keyword, declaration, and field documentation catalog.
 pub const DMK_KEYWORDS: &[KeywordSpec] = &[
     KeywordSpec {
+        name: "texture",
+        badge: "Directive",
+        signature: "// @texture <asset> <path.png> [billboard|quad|sphere]",
+        summary: "Studio preview directive binding a custom `import asset` symbol to a workspace PNG texture on a camera-facing `billboard` (default), 3D oriented `quad`, or depth-writing UV `sphere`.",
+        params: &[
+            ("asset", "Imported asset symbol declared via `import asset { ... }`"),
+            ("path.png", "Workspace-relative path or `./`/`../` path relative to the `.dmk` file"),
+            ("carrier", "Optional geometry carrier: `billboard` (default), `quad`, or `sphere`"),
+        ],
+        example: Some("// @texture fake_lunar ./fake_lunar.png sphere\n// @texture magic_circle textures/circle.png quad"),
+    },
+    KeywordSpec {
+        name: "shader",
+        badge: "Directive",
+        signature: "// @shader <file.wgsl>",
+        summary: "Studio preview directive binding this `.dmk` file to a custom WGSL billboard shader.",
+        params: &[],
+        example: Some("// @shader shader_custom_01.wgsl"),
+    },
+    KeywordSpec {
+        name: "param",
+        badge: "Directive",
+        signature: "// @param <symbol> <value>",
+        summary: "Studio preview directive overriding an `import param` scalar constant.",
+        params: &[],
+        example: Some("// @param seed 42.5"),
+    },
+    KeywordSpec {
         name: "repeat",
         badge: "Pattern",
         signature: "repeat <count> ring|fan|spiral|point|sphere|line|polygon|star|helix|grid(...) { ... } | : <shot>",

@@ -23,6 +23,7 @@ mod mesh3d;
 mod scene_lines;
 mod session;
 mod stage;
+mod textures;
 mod viewport;
 mod wgsl;
 
@@ -469,6 +470,18 @@ impl KisekiStudio {
             return "studio session lock poisoned".to_owned();
         };
         session.import_file(name, content).err().unwrap_or_default()
+    }
+
+    /// Imports a Base64-encoded PNG texture into `{workspace}/textures/<name>` (Desktop & Web).
+    pub fn import_texture(name: String, base64_png: String) -> String {
+        let shared = shared_session();
+        let Ok(mut session) = shared.lock() else {
+            return "studio session lock poisoned".to_owned();
+        };
+        session
+            .import_texture(name, base64_png)
+            .err()
+            .unwrap_or_default()
     }
 
     /// Downloads the current editor buffer, including unsaved changes.

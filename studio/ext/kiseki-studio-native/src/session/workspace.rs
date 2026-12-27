@@ -114,6 +114,49 @@ impl StudioSession {
         Ok(())
     }
 
+    /// Imports a Base64-encoded PNG texture into `textures/<name>` and refreshes preview bindings.
+    pub fn import_texture(&mut self, name: String, base64_png: String) -> Result<(), String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty()
+            || trimmed.contains(['/', '\\', '\0'])
+            || trimmed.contains("..")
+            || !trimmed.to_ascii_lowercase().ends_with(".png")
+        {
+            return Err("expected a valid .png file name".to_owned());
+        }
+        let bytes = crate::textures::decode_base64(&base64_png)?;
+        let _ = crate::textures::decode_png_rgba(&bytes)?;
+        let rel_path = format!("textures/{trimmed}");
+        #[cfg(target_arch = "wasm32")]
+        crate::browser::save_binary_asset(&rel_path, &base64_png)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let full = self.workspace_dir.join(&rel_path);
+            if let Some(parent) = full.parent() {
+                fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+            }
+            fs::write(&full, &bytes).map_err(|err| err.to_string())?;
+        }
+        self.rebuild_world_and_replay();
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Reads raw bytes for a workspace-relative POSIX path (used by `// @texture` directives).
+    pub(super) fn read_workspace_bytes(&self, rel_path: &str) -> Option<Vec<u8>> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::browser::load_binary_asset(rel_path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.is_demo_workspace || !self.has_workspace {
+                return None;
+            }
+            fs::read(self.workspace_dir.join(rel_path)).ok()
+        }
+    }
+
     fn write_file(&self, relative: &str, content: &str) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         return crate::browser::save(relative, content);

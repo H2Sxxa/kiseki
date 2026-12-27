@@ -24,6 +24,7 @@ use crate::gpu_driven::{BILLBOARD_INDIRECT_OFFSET, MAX_GPU_SEGMENTS};
 use crate::mesh3d::BulletMeshKind;
 use crate::scene_lines::{LineVertex, MAX_LINE_VERTICES, SceneOverlays, build_scene_lines};
 use crate::session::{RenderStyle, SharedSession};
+use crate::textures::CustomTextureAsset;
 use crate::viewport::{
     KisekiViewportRenderer, MAX_INSTANCES, encode_mesh3d_indirect, encode_mesh3d_passes,
     pack_camera_uniform,
@@ -217,6 +218,8 @@ struct ExportSceneSnapshot {
     orbit_yaw: f64,
     orbit_pitch: f64,
     orbit_distance: f64,
+    custom_textures: Arc<[CustomTextureAsset]>,
+    texture_revision: u64,
 }
 
 /// Starts a background offline export job. Returns an empty string on launch, or an error message.
@@ -274,6 +277,8 @@ pub fn start_export(session: SharedSession, req: ExportRequest) -> String {
             orbit_yaw: guard.orbit_yaw,
             orbit_pitch: guard.orbit_pitch,
             orbit_distance: guard.orbit_distance,
+            custom_textures: Arc::clone(&guard.custom_textures),
+            texture_revision: guard.texture_revision,
         }
     };
 
@@ -342,6 +347,8 @@ fn run_export_job(
         1,
         AccelerationMode::Cpu,
     );
+    res.textured
+        .sync(&device, &queue, snap.texture_revision, &snap.custom_textures);
 
     let output_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("kiseki-export-target"),
@@ -383,6 +390,7 @@ fn run_export_job(
     let mut barrier = WallBarrier::new();
     let mut line_scratch: Vec<LineVertex> = Vec::with_capacity(MAX_LINE_VERTICES);
     let mut buckets: [Vec<u32>; BulletMeshKind::COUNT + 3] = std::array::from_fn(|_| Vec::new());
+    let mut textured_buckets: Vec<(u32, Vec<u32>)> = Vec::new();
     let mut draw_order: Vec<u32> = Vec::new();
     let mut ordered_instances: Vec<ExportInstanceAbi> = Vec::new();
     let mut tight_rgba = vec![0u8; (unpadded_bpr * req.height) as usize];
@@ -460,6 +468,7 @@ fn run_export_job(
         let mut cpu_draw_ranges = [(0u32, 0u32); BulletMeshKind::COUNT];
         let mut cpu_bb_start = 0u32;
         let mut cpu_bb_count = 0u32;
+        let mut cpu_textured_ranges: Vec<(u32, u32, u32)> = Vec::new();
 
         if use_gpu_driven && !terrain_active && gpu_segments.is_some() {
             if let Some(gpu) = res.gpu_driven.as_ref() {
@@ -504,15 +513,19 @@ fn run_export_job(
                     gpu.encode_dispatch(&mut encoder, count);
                 }
             } else {
-                let (ranges, bb_start) = KisekiViewportRenderer::partition_instances(
-                    &mut buckets,
-                    &mut draw_order,
-                    src,
-                    snap.use_mesh3d,
-                );
+                let (ranges, bb_start, bb_count, tex_ranges) =
+                    KisekiViewportRenderer::partition_instances(
+                        &mut buckets,
+                        &mut textured_buckets,
+                        &mut draw_order,
+                        src,
+                        snap.use_mesh3d,
+                        &snap.custom_textures,
+                    );
                 cpu_draw_ranges = ranges;
                 cpu_bb_start = bb_start;
-                cpu_bb_count = src.len() as u32 - bb_start;
+                cpu_bb_count = bb_count;
+                cpu_textured_ranges = tex_ranges;
                 if !src.is_empty() {
                     ordered_instances.clear();
                     ordered_instances.extend(draw_order.iter().map(|&idx| src[idx as usize]));
@@ -576,6 +589,14 @@ fn run_export_job(
             } else {
                 if snap.use_mesh3d && cpu_bb_start > 0 {
                     encode_mesh3d_passes(&mut rpass, &res, &cpu_draw_ranges);
+                }
+                if !cpu_textured_ranges.is_empty() {
+                    res.textured.encode_passes(
+                        &mut rpass,
+                        &res.camera_bind_group,
+                        &res.instance_buf,
+                        &cpu_textured_ranges,
+                    );
                 }
                 if cpu_bb_count > 0 {
                     rpass.set_pipeline(&res.billboard_pipeline);

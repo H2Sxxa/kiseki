@@ -11,6 +11,7 @@ use crate::config::{DEFAULT_MCP_PORT, StudioConfig};
 use crate::session::{SharedSession, WorkspaceFileEntry};
 
 const WORKSPACE: &str = "dev.kiseki.studio.workspace.v1";
+const ASSETS: &str = "dev.kiseki.studio.assets.v1";
 const CONFIG: &str = "dev.kiseki.studio.config.v1";
 type Files = BTreeMap<String, String>;
 
@@ -171,8 +172,31 @@ pub fn reset() -> Result<(), String> {
     storage()?
         .remove_item(WORKSPACE)
         .map_err(|err| format!("cannot reset {WORKSPACE}: {err:?}"))?;
+    let _ = storage()?.remove_item(ASSETS);
     LAST_READ.set(None);
     Ok(())
+}
+
+/// Saves a Base64-encoded binary asset (e.g. PNG texture) into browser virtual storage.
+pub fn save_binary_asset(rel_path: &str, base64: &str) -> Result<(), String> {
+    let mut assets: Files = match read(ASSETS)? {
+        Some(text) => serde_json::from_str(&text).unwrap_or_default(),
+        None => Files::new(),
+    };
+    assets.insert(rel_path.to_owned(), base64.to_owned());
+    let text = serde_json::to_string(&assets).map_err(|err| err.to_string())?;
+    write(ASSETS, &text)
+}
+
+/// Loads a binary asset (e.g. PNG texture) from browser virtual storage.
+pub fn load_binary_asset(rel_path: &str) -> Option<Vec<u8>> {
+    let raw = read(ASSETS).ok()??;
+    let assets: Files = serde_json::from_str(&raw).ok()?;
+    let b64 = assets
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(rel_path))
+        .map(|(_, v)| v)?;
+    crate::textures::decode_base64(b64).ok()
 }
 
 pub fn runtime_state() -> BridgeRuntimeState {

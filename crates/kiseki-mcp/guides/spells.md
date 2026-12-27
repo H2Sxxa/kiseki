@@ -35,7 +35,14 @@ let RING_COUNT = 24
 
 - `import asset { ... }`: symbolic visual assets resolved by the host (`// @atlas <id> = <name>`). Optional fallback defaults (`orb_glow = 1`) are allowed only when needed, normally omit `= id`.
 - `import anchor { ... }`: named spawn/follow anchors bound by `.world` entities at load time.
-- `import tag { ... }`: entity tags used in `aim:` and `on enter(...)` / `on exit(...)` sensor filters.
+- `import tag { ... }`: entity tags used in `aim:` and `on enter(...)` / `on exit(...)` sensor filters. Prefer semantic **`caster`**, **`target`**, and **`ally`** over host-specific tags like `player` so the same `.dmk` works symmetrically for bosses, players, teams, and Studio previews.
+- **Studio preview comment directives** (ignored by host game engines, used only by Kiseki Studio):
+  - `// @world <name>` — pair with a sibling `.world` scenario.
+  - `// @shader <name.wgsl>` — bind a custom WGSL billboard shader.
+  - `// @param <symbol> <value>` — override a compile-time `import param` value for preview.
+  - `// @tag <tag> [entity_name]` — declare a supported preview entity tag.
+  - `// @anchor <symbol> <entity_or_slot>` — bind a preview anchor slot.
+  - `// @texture <asset> <path.png> [billboard|quad|sphere]` — preview a custom `import asset` symbol with a workspace PNG texture (see the **Rendering** guide for carriers and path rules).
 
 ---
 

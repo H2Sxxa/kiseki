@@ -347,18 +347,26 @@ impl SimulationWorld {
             return Ok(None);
         }
         let is_birth_aim = at_local_t <= 1e-9;
-        let t_split = if is_birth_aim {
+        let raw_split = if is_birth_aim {
             win.t_birth + 1e-4
         } else {
             win.t_birth + at_local_t
         };
+        // If another co-timed rule (e.g. `TimedPatch` in the same `on time(t) { ... }` block)
+        // already split this unit at `raw_split == win.seg.t_start`, nudge by 1us so both fire
+        // while keeping segment intervals strictly monotonic (`t_start < t_end`).
+        let t_split = if (raw_split - win.seg.t_start).abs() <= 1e-9 {
+            win.seg.t_start + 1e-6
+        } else {
+            raw_split
+        };
         if t_split <= win.seg.t_start || t_split >= win.seg_end {
             return Ok(None);
         }
-        let Some(snap) = self.entity_snapshot_at(target_tag, t_split) else {
+        let cur_pos = self.eval_segment_position(win.unit, win.tail_seg_id, t_split)?;
+        let Some(snap) = self.nearest_entity_snapshot_at(target_tag, cur_pos, t_split) else {
             return Ok(None);
         };
-        let cur_pos = self.eval_segment_position(win.unit, win.tail_seg_id, t_split)?;
         let delta = snap.position - cur_pos;
         let len = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
         if len <= 1e-9 {
@@ -393,7 +401,12 @@ impl SimulationWorld {
         if self.fired_rules.contains(&(win.unit, rule_idx)) {
             return Ok(None);
         }
-        let t_split = win.t_birth + at_local_t;
+        let raw_split = win.t_birth + at_local_t;
+        let t_split = if (raw_split - win.seg.t_start).abs() <= 1e-9 {
+            win.seg.t_start + 1e-6
+        } else {
+            raw_split
+        };
         if t_split <= win.seg.t_start || t_split >= win.seg_end {
             return Ok(None);
         }

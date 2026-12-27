@@ -555,17 +555,54 @@ fn push_diamond_prism(
     }
 }
 
-/// 3D Sakuya throwing knife (`knife`, atlas 14): tapered diamond blade + crossguard + handle facing `+Z`.
+/// 3D Touhou Sakuya throwing knife (`knife`, atlas 14): hollow ring pommel handle + prominent
+/// colored crossguard (`z < -0.22`) + long gleaming silver-white blade (`z >= -0.22`) facing `+Z`.
 fn push_knife_3d(verts: &mut Vec<MeshVertex>, indices: &mut Vec<u32>) {
-    push_diamond_prism(verts, indices, -0.12, 0.24, 0.085, 0.78, 0.21, 0.07);
-    let mid = [[0.21, 0.0, 0.78], [0.0, 0.07, 0.78], [-0.21, 0.0, 0.78], [0.0, -0.07, 0.78]];
-    let tip = [0.0, 0.0, 1.48];
-    for i in 0..4 {
-        push_flat_tri(verts, indices, mid[i], mid[(i + 1) % 4], tip);
+    // Hollow octagonal ring handle / pommel in XZ plane (`z = -1.04..-0.44`)
+    let maj_segs: u32 = 12;
+    let min_segs: u32 = 6;
+    let maj_r = 0.25_f32;
+    let min_r = 0.085_f32;
+    let ring_center_z = -0.74_f32;
+    let base = verts.len() as u32;
+    for i in 0..=maj_segs {
+        let u = std::f32::consts::TAU * (i as f32 / maj_segs as f32);
+        let (su, cu) = u.sin_cos();
+        for j in 0..=min_segs {
+            let v = std::f32::consts::TAU * (j as f32 / min_segs as f32);
+            let (sv, cv) = v.sin_cos();
+            let rad = maj_r + min_r * cv;
+            let pos = [rad * cu, min_r * sv, ring_center_z + rad * su];
+            let normal = [cv * cu, sv, cv * su];
+            verts.push(MeshVertex { pos, normal });
+        }
     }
-    push_box_offset(verts, indices, 0.0, 0.0, -0.18, 0.44, 0.13, 0.07);
-    push_box_offset(verts, indices, 0.0, 0.0, -0.60, 0.12, 0.095, 0.36);
-    push_box_offset(verts, indices, 0.0, 0.0, -1.00, 0.16, 0.12, 0.07);
+    let stride = min_segs + 1;
+    for i in 0..maj_segs {
+        for j in 0..min_segs {
+            let a = base + i * stride + j;
+            let b = a + stride;
+            let c = b + 1;
+            let d = a + 1;
+            indices.extend_from_slice(&[a, b, d, b, c, d]);
+        }
+    }
+
+    // Prominent Touhou crossguard (`z = -0.44..-0.24`, wide in X)
+    push_diamond_prism(verts, indices, -0.44, 0.52, 0.11, -0.24, 0.52, 0.11);
+
+    // Sleek silver-white blade (`z = -0.24..+1.75`): straight parallel edge -> crisp needle tip
+    push_diamond_prism(verts, indices, -0.24, 0.25, 0.06, 0.92, 0.24, 0.055);
+    let upper = [
+        [0.24, 0.0, 0.92],
+        [0.0, 0.055, 0.92],
+        [-0.24, 0.0, 0.92],
+        [0.0, -0.055, 0.92],
+    ];
+    let tip = [0.0, 0.0, 1.78];
+    for i in 0..4 {
+        push_flat_tri(verts, indices, upper[i], upper[(i + 1) % 4], tip);
+    }
 }
 
 /// 3D Touhou arrow bullet (`arrow`, atlas 15): sharp arrowhead + slender shaft + swept fletching facing `+Z`.

@@ -28,6 +28,9 @@ use kiseki_world::{
 
 use crate::config::AccelerationMode;
 use crate::directives::{PreviewDirectives, parse_preview_directives, resolve_directive_path};
+use crate::textures::{
+    CUSTOM_TEXTURE_ATLAS_BASE, CustomTextureAsset, MAX_CUSTOM_TEXTURES, decode_png_rgba,
+};
 use crate::wgsl::parse_wgsl_asset_bindings;
 use workspace::discover_workspace_files;
 
@@ -251,6 +254,10 @@ pub struct StudioSession {
     pub revision: u64,
     /// Monotonic revision counter bumped strictly when `self.world` is rebuilt.
     pub world_revision: u64,
+    /// Decoded custom PNG textures referenced by `// @texture` directives in the active `.dmk`.
+    pub custom_textures: Arc<[CustomTextureAsset]>,
+    /// Monotonic revision counter bumped whenever `custom_textures` changes.
+    pub texture_revision: u64,
 
     // The draft is immediately available to completions and saves. Only the current
     // document can have a pending compile or a pending multi-error recovery.
@@ -374,6 +381,8 @@ impl StudioSession {
             },
             revision: 1,
             world_revision: 1,
+            custom_textures: Arc::from([]),
+            texture_revision: 1,
             draft_pending: false,
             recovery_error: None,
             kir_bytes: None,
@@ -903,18 +912,32 @@ impl StudioSession {
             .get(self.active_dmk)
             .map(|f| f.rel_path.as_str())
             .unwrap_or("");
-        for (sym, raw_path) in &self.active_directives.meshes {
-            let _resolved = resolve_directive_path(dmk_rel, raw_path);
-            if host_bindings.resolve(BindingKind::Asset, sym).is_none() {
+        let mut loaded_textures: Vec<CustomTextureAsset> = Vec::new();
+        for (sym, tex_dir) in &self.active_directives.textures {
+            let mut bound_custom = false;
+            if loaded_textures.len() < MAX_CUSTOM_TEXTURES
+                && let Some(resolved_rel) = resolve_directive_path(dmk_rel, &tex_dir.path)
+                && let Some(raw_bytes) = self.read_workspace_bytes(&resolved_rel)
+                && let Ok((width, height, rgba)) = decode_png_rgba(&raw_bytes)
+            {
+                let atlas_id = CUSTOM_TEXTURE_ATLAS_BASE + loaded_textures.len() as u32;
+                loaded_textures.push(CustomTextureAsset {
+                    atlas_id,
+                    carrier: tex_dir.carrier,
+                    width,
+                    height,
+                    rgba: Arc::from(rgba),
+                });
+                host_bindings =
+                    host_bindings.bind(BindingKind::Asset, sym.as_str(), f64::from(atlas_id));
+                bound_custom = true;
+            }
+            if !bound_custom && host_bindings.resolve(BindingKind::Asset, sym).is_none() {
                 host_bindings = host_bindings.bind(BindingKind::Asset, sym.as_str(), 0.0);
             }
         }
-        for (sym, raw_path) in &self.active_directives.textures {
-            let _resolved = resolve_directive_path(dmk_rel, raw_path);
-            if host_bindings.resolve(BindingKind::Asset, sym).is_none() {
-                host_bindings = host_bindings.bind(BindingKind::Asset, sym.as_str(), 0.0);
-            }
-        }
+        self.custom_textures = Arc::from(loaded_textures);
+        self.texture_revision = self.texture_revision.wrapping_add(1);
         for (idx, (sym, target)) in self.active_directives.anchors.iter().enumerate() {
             let slot = target.parse::<f64>().unwrap_or(idx as f64);
             if host_bindings.resolve(BindingKind::Anchor, sym).is_none() {
@@ -976,15 +999,49 @@ impl StudioSession {
             self.rebuild_pending = true;
             return;
         }
+        for (idx, (tag, target_entity)) in self.active_directives.tags.iter().enumerate() {
+            if let Some(ent_name) = target_entity {
+                let pos = self.compiled_world.entity_pose(ent_name, 0.0);
+                let _ = world.record_entity_snapshot(
+                    0.0,
+                    kiseki_core::EntitySnapshot::new(
+                        tag.as_str(),
+                        kiseki_ir::Vec3::new(pos[0], pos[1], pos[2]),
+                        kiseki_ir::Vec3::ZERO,
+                    )
+                    .with_id_and_bits(8500 + idx as u64, 0),
+                );
+            }
+        }
+        let emitter_origin = self.emitter_origin();
         for (idx, tag) in fallback_target_tags.iter().enumerate() {
+            if self
+                .active_directives
+                .tags
+                .get(tag)
+                .is_some_and(Option::is_some)
+            {
+                continue;
+            }
+            let pos = if tag == "caster" {
+                kiseki_ir::Vec3::new(emitter_origin[0], emitter_origin[1], emitter_origin[2])
+            } else if tag == "ally" {
+                kiseki_ir::Vec3::new(
+                    emitter_origin[0],
+                    emitter_origin[1],
+                    emitter_origin[2] + 3.0,
+                )
+            } else {
+                kiseki_ir::Vec3::new(
+                    emitter_origin[0] + 8.0,
+                    emitter_origin[1],
+                    emitter_origin[2],
+                )
+            };
             let _ = world.record_entity_snapshot(
                 0.0,
-                kiseki_core::EntitySnapshot::new(
-                    tag.as_str(),
-                    kiseki_ir::Vec3::new(8.0, 1.0, 0.0),
-                    kiseki_ir::Vec3::ZERO,
-                )
-                .with_id_and_bits(9000 + idx as u64, 0),
+                kiseki_core::EntitySnapshot::new(tag.as_str(), pos, kiseki_ir::Vec3::ZERO)
+                    .with_id_and_bits(9000 + idx as u64, 0),
             );
         }
         let replay = self.compiled_world.compile_replay_log(&world);

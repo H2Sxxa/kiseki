@@ -1,10 +1,43 @@
 //! Pure Studio preview directives parsed from `.dmk` comments (`// @param`, `// @tag`,
-//! `// @anchor`, `// @mesh`, `// @texture`).
+//! `// @anchor`, `// @texture`).
 //!
 //! Completely host/runtime-agnostic (no `std::fs` calls) so Desktop (real directory) and
 //! Web/WASM (`localStorage` virtual workspace) share identical parsing and path resolution.
 
 use std::collections::BTreeMap;
+
+/// Geometric carrier used by Studio to preview a custom `@texture` PNG asset.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum TextureCarrier {
+    /// Camera-facing textured quad (default; ideal for sprites, icons, orbs).
+    #[default]
+    Billboard,
+    /// 3D world-oriented plane aligned perpendicular to the flight tangent (magic circles, seals).
+    Quad,
+    /// UV-mapped 3D sphere with depth write (fake moons, planets, textured orbs).
+    Sphere,
+}
+
+impl TextureCarrier {
+    /// Parses an optional carrier token (`billboard`, `quad`, or `sphere`).
+    pub fn parse(token: &str) -> Option<Self> {
+        match token.trim().to_ascii_lowercase().as_str() {
+            "billboard" | "sprite" => Some(Self::Billboard),
+            "quad" | "plane" => Some(Self::Quad),
+            "sphere" | "orb" => Some(Self::Sphere),
+            _ => None,
+        }
+    }
+}
+
+/// Parsed `// @texture <symbol> <path> [billboard|quad|sphere]` directive entry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextureDirective {
+    /// Raw path token written in the `.dmk` comment.
+    pub path: String,
+    /// Visual carrier shape in the Studio viewport.
+    pub carrier: TextureCarrier,
+}
 
 /// Studio-only preview bindings extracted from leading/inline `// @...` comment directives.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,14 +48,12 @@ pub struct PreviewDirectives {
     pub tags: BTreeMap<String, Option<String>>,
     /// `// @anchor <symbol> <entity_or_slot>` anchor binding targets.
     pub anchors: BTreeMap<String, String>,
-    /// `// @mesh <symbol> <path>` custom `.obj` mesh path bindings.
-    pub meshes: BTreeMap<String, String>,
-    /// `// @texture <symbol> <path>` custom `.png` texture path bindings.
-    pub textures: BTreeMap<String, String>,
+    /// `// @texture <symbol> <path> [billboard|quad|sphere]` custom `.png` texture bindings.
+    pub textures: BTreeMap<String, TextureDirective>,
 }
 
-/// Parses all Studio preview directives (`// @param`, `// @tag`, `// @anchor`, `// @mesh`,
-/// `// @texture`) from `.dmk` source text.
+/// Parses all Studio preview directives (`// @param`, `// @tag`, `// @anchor`, `// @texture`)
+/// from `.dmk` source text.
 pub fn parse_preview_directives(source: &str) -> PreviewDirectives {
     let mut out = PreviewDirectives::default();
     for raw_line in source.lines() {
@@ -58,16 +89,19 @@ pub fn parse_preview_directives(source: &str) -> PreviewDirectives {
                     out.anchors.insert(sym.to_owned(), target.to_owned());
                 }
             }
-            "mesh" => {
-                if let (Some(sym), Some(path)) = (parts.next(), parts.next()) {
-                    out.meshes
-                        .insert(sym.to_owned(), strip_quotes(path).to_owned());
-                }
-            }
             "texture" => {
                 if let (Some(sym), Some(path)) = (parts.next(), parts.next()) {
-                    out.textures
-                        .insert(sym.to_owned(), strip_quotes(path).to_owned());
+                    let carrier = parts
+                        .next()
+                        .and_then(TextureCarrier::parse)
+                        .unwrap_or_default();
+                    out.textures.insert(
+                        sym.to_owned(),
+                        TextureDirective {
+                            path: strip_quotes(path).to_owned(),
+                            carrier,
+                        },
+                    );
                 }
             }
             _ => {}
@@ -137,19 +171,36 @@ mod tests {
             // @tag undead boss_0
             // @tag living
             // @anchor caster_eye player_0
-            // @mesh knife ./models/knife.obj
-            // @texture fake_lunar assets/gensokyo_ontology/kiseki/assets/fake_lunar.png
-            import asset { fake_lunar, knife }
+            // @texture fake_lunar assets/gensokyo_ontology/kiseki/assets/fake_lunar.png sphere
+            // @texture magic_circle ./circle.png quad
+            // @texture custom_orb ./orb.png
+            import asset { fake_lunar, magic_circle, custom_orb }
         "#;
         let d = parse_preview_directives(src);
         assert_eq!(d.params.get("seed"), Some(&42.5));
         assert_eq!(d.tags.get("undead"), Some(&Some("boss_0".to_owned())));
         assert_eq!(d.tags.get("living"), Some(&None));
         assert_eq!(d.anchors.get("caster_eye").map(String::as_str), Some("player_0"));
-        assert_eq!(d.meshes.get("knife").map(String::as_str), Some("./models/knife.obj"));
         assert_eq!(
-            d.textures.get("fake_lunar").map(String::as_str),
-            Some("assets/gensokyo_ontology/kiseki/assets/fake_lunar.png")
+            d.textures.get("fake_lunar"),
+            Some(&TextureDirective {
+                path: "assets/gensokyo_ontology/kiseki/assets/fake_lunar.png".to_owned(),
+                carrier: TextureCarrier::Sphere,
+            })
+        );
+        assert_eq!(
+            d.textures.get("magic_circle"),
+            Some(&TextureDirective {
+                path: "./circle.png".to_owned(),
+                carrier: TextureCarrier::Quad,
+            })
+        );
+        assert_eq!(
+            d.textures.get("custom_orb"),
+            Some(&TextureDirective {
+                path: "./orb.png".to_owned(),
+                carrier: TextureCarrier::Billboard,
+            })
         );
     }
 

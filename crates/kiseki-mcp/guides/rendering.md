@@ -24,16 +24,36 @@ Kiseki Studio supports switching live between two styles (`studio_control(render
 1. **`3d` (`mesh3d`, default)**: DanmakuCore-style dual-shell 3D instanced meshes with `Depth32Float` occlusion:
    - Pass 1 (Opaque, depth-writing): crisp white-hot inner core.
    - Pass 2 (Additive, depth-tested): Fresnel-rimmed colored outer aura shell.
-   - Covers 8 procedural 3D meshes (`Sphere`, `Star5`, `Diamond`, `Rice`, `Amulet`, `Butterfly`, `Heart`, `Crescent`); capsules & rings seamlessly fall through to the volumetric billboard/beam pipeline.
+   - Covers 15 procedural 3D meshes (`Sphere`, `Star5`, `Diamond`, `Rice`, `Amulet`, `Butterfly`, `Heart`, `Crescent`, `Torus`, `Capsule`, `Knife`, `Arrow`, `Scale`, `Kunai`, `Oval` across built-in atlas IDs `0..=18`).
 2. **`2d` (`billboard`)**: Classic STG camera-facing procedural SDF billboards with optional 3D sphere impostor shading.
 
-## 3. Authoring Custom `.wgsl` Shaders
+## 3. Custom PNG Texture Proxies (`// @texture`)
+Kiseki Studio lets you preview custom `import asset { ... }` symbols with local PNG textures — zero JSON or 3D model format lock-in, working identically on Desktop and Web/WASM:
+
+```dmk
+// @texture fake_lunar ./fake_lunar.png sphere
+// @texture magic_circle textures/circle.png quad
+// @texture custom_orb textures/orb.png
+import asset { fake_lunar, magic_circle, custom_orb }
+```
+
+- **Carriers** (optional 3rd argument):
+  - `billboard` (default): camera-facing sprite quad (alpha-blended, depth write OFF).
+  - `quad`: 3D world-oriented plane aligned perpendicular to the flight tangent (ideal for magic circles, seals, shields).
+  - `sphere`: UV-mapped 3D sphere with `Depth32Float` depth write ON (ideal for fake moons or planets that occlude bullets behind them).
+- **Path resolution**:
+  - `./` or `../` resolves relative to the `.dmk` file's parent directory.
+  - Bare paths (e.g. `textures/moon.png` or `assets/ns/kiseki/assets/moon.png`) resolve relative to the workspace root (paths escaping the workspace are blocked).
+  - On Desktop or Web Studio, you can also import `.png` files via the workspace Import button (`textures/<name>.png`).
+- **Tint & Bloom**: Sampled texture RGB is multiplied by the shot's `color` and `emissive` (so white shots preserve exact PNG colors while colored shots tint grayscale masks).
+
+## 4. Authoring Custom `.wgsl` Shaders
 - Place custom shaders in `assets/shaders/<name>.wgsl`.
-- Expose custom `atlas_id` symbols to `.dmk` files using top-level comment directives:
+- Expose custom `atlas_id` symbols to `.dmk` files using top-level comment directives (use IDs `>= 19` to avoid colliding with built-in `0..=18`):
 
 ```wgsl
-// @atlas 14 = sakura_petal
-// @atlas 15 = hex_rune
+// @atlas 20 = sakura_petal
+// @atlas 21 = hex_rune
 ```
 
 - Then import them in `.dmk`: `import asset { sakura_petal }`.

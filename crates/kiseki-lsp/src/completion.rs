@@ -193,7 +193,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
     let before = &line_text[..col];
     let prefix = before.trim_start();
 
-    // 1. Studio comment directives (`// @world`, `// @shader`)
+    // 1. Studio comment directives (`// @world`, `// @shader`, `// @texture`, `// @param`, `// @tag`, `// @anchor`)
     if let Some(comment) = prefix.strip_prefix("//") {
         let body = comment.trim_start();
         if body.starts_with('@') {
@@ -209,6 +209,30 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                     "directive",
                     "@shader ${1:shader_custom_01.wgsl}",
                     "Bind this .dmk spell card to a custom .wgsl billboard shader in Kiseki Studio.",
+                ),
+                snippet_item(
+                    "@texture",
+                    "directive",
+                    "@texture ${1:custom_asset} ${2:textures/icon.png} ${3|billboard,quad,sphere|}",
+                    "Preview a custom imported asset in Kiseki Studio using a PNG texture on a billboard, 3D quad, or UV sphere.",
+                ),
+                snippet_item(
+                    "@param",
+                    "directive",
+                    "@param ${1:seed} ${2:1.0}",
+                    "Override an `import param` scalar value for Kiseki Studio preview.",
+                ),
+                snippet_item(
+                    "@tag",
+                    "directive",
+                    "@tag ${1:target} ${2:player_0}",
+                    "Declare or alias a preview entity tag in Kiseki Studio.",
+                ),
+                snippet_item(
+                    "@anchor",
+                    "directive",
+                    "@anchor ${1:caster_eye} ${2:0}",
+                    "Bind an `import anchor` symbol to a preview anchor slot in Kiseki Studio.",
                 ),
             ];
         }
@@ -251,7 +275,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 snippet_item("parameter", "import parameter { ... }", "parameter { ${1:difficulty} = 1.0 }", "Import static load-time scalar parameters."),
                 snippet_item("material", "import material { ... }", "material { ${1:plasma} }", "Import symbolic material contracts."),
                 snippet_item("anchor", "import anchor { ... }", "anchor { ${1:boss_origin} }", "Import named world-space anchor bindings."),
-                snippet_item("tag", "import tag { ... }", "tag { ${1:player} }", "Declare required host snapshot entity tags."),
+                snippet_item("tag", "import tag { ... }", "tag { ${1:target} }", "Declare required host snapshot entity tags (`caster`, `target`, `living`, etc.)."),
             ];
         }
     }
