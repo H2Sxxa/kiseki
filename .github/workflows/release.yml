@@ -59,7 +59,16 @@ jobs:
         uses: native-shell/setup-nsh@v1
         with:
           version: "0.11"
-          components: ${{ matrix.component }}
+
+      - name: Install NSH linker component
+        shell: bash
+        run: nsh component add ${{ matrix.component }}
+
+      - name: Install Linux GTK4 build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev pkg-config
 
       # Work around native-shell/setup-nsh@v1 install.ps1 bug where a single
       # component string is splatted character-by-character in PowerShell 5.1.
