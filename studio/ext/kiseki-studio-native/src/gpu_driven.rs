@@ -13,7 +13,7 @@ pub const GPU_DRIVEN_WGSL: &str = include_str!("../shaders/gpu_driven.wgsl");
 /// Maximum GPU-resident immutable trajectory segments (uploaded once per spell compile).
 pub const MAX_GPU_SEGMENTS: usize = 131_072;
 
-/// Number of `u32` elements in `indirect_args` (`10 * 5` indexed + `4` non-indexed).
+/// Number of `u32` elements in `indirect_args` (`15 * 5` indexed + `4` non-indexed).
 const INDIRECT_U32_COUNT: usize = BulletMeshKind::COUNT * 5 + 4;
 
 /// Byte offset of the billboard `DrawIndirectArgs` inside `indirect_args`.
@@ -27,8 +27,8 @@ struct EvalUniform {
     cam_up_count: [f32; 4],
     frustum: [[f32; 4]; 6],
     lod_meta: [f32; 4],
-    mesh_first: [[u32; 4]; 3],
-    mesh_count: [[u32; 4]; 3],
+    mesh_first: [[u32; 4]; 4],
+    mesh_count: [[u32; 4]; 4],
 }
 
 /// GPU-driven compute pipeline owning the resident segment buffer, compaction scratch,
@@ -47,8 +47,8 @@ pub struct GpuDrivenPipeline {
     segment_capacity: usize,
     uploaded_segment_rev: u64,
     uploaded_segment_count: u32,
-    mesh_first: [[u32; 4]; 3],
-    mesh_count: [[u32; 4]; 3],
+    mesh_first: [[u32; 4]; 4],
+    mesh_count: [[u32; 4]; 4],
 }
 
 impl GpuDrivenPipeline {
@@ -188,8 +188,8 @@ impl GpuDrivenPipeline {
             ],
         });
 
-        let mut mesh_first = [[0u32; 4]; 3];
-        let mut mesh_count = [[0u32; 4]; 3];
+        let mut mesh_first = [[0u32; 4]; 4];
+        let mut mesh_count = [[0u32; 4]; 4];
         for (idx, r) in mesh_ranges.iter().enumerate() {
             mesh_first[idx / 4][idx % 4] = r.first_index;
             mesh_count[idx / 4][idx % 4] = r.index_count;

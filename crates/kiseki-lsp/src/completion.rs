@@ -26,6 +26,11 @@ const BUILTIN_STUDIO_ASSETS: &[(&str, &str)] = &[
     ("butterfly", "Directional Touhou twin-wing butterfly bullet (atlas 11)"),
     ("heart", "Directional Touhou heart bullet (atlas 12)"),
     ("crescent", "Directional Touhou crescent moon-blade bullet (atlas 13)"),
+    ("knife", "Directional Touhou throwing knife bullet (atlas 14)"),
+    ("arrow", "Directional Touhou arrow bullet with fletching (atlas 15)"),
+    ("scale", "Directional Touhou fish-scale / pointed-peach bullet (atlas 16)"),
+    ("kunai", "Directional Touhou kunai bullet with tail ring (atlas 17)"),
+    ("oval", "Directional Touhou plump oval / big-rice bullet (atlas 18)"),
 ];
 
 /// Computes context-aware LSP completion items for a `.world` scenario document.

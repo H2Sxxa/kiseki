@@ -51,22 +51,22 @@ struct EvalUniform {
     cam_up_count: vec4<f32>,      // [cam_up.xyz, input_count]
     frustum: array<vec4<f32>, 6>, // camera-relative inward planes (nx, ny, nz, d)
     lod_meta: vec4<f32>,          // [billboard_lod_dist_sq, max_dist_sq, input_is_segments (0/1), max_instances]
-    mesh_first: array<vec4<u32>, 3>,
-    mesh_count: array<vec4<u32>, 3>,
+    mesh_first: array<vec4<u32>, 4>,
+    mesh_count: array<vec4<u32>, 4>,
 }
 
-// 10 3D mesh kinds (0..9, where 9 = Capsule) + 3 billboard sub-buckets (10 = sprites, 11 = beams, 12 = rings)
-const NUM_MESH_KINDS: u32 = 10u;
-const NUM_BUCKETS: u32 = 13u;
+// 15 3D mesh kinds (0..14) + 3 billboard sub-buckets (15 = sprites, 16 = beams, 17 = rings)
+const NUM_MESH_KINDS: u32 = 15u;
+const NUM_BUCKETS: u32 = 18u;
 
 struct DispatchCounters {
     visible_count: atomic<u32>,
     _pad0: u32,
     _pad1: u32,
     _pad2: u32,
-    bucket_counts: array<atomic<u32>, 13>,
-    bucket_offsets: array<u32, 13>,
-    bucket_cursors: array<atomic<u32>, 13>,
+    bucket_counts: array<atomic<u32>, 18>,
+    bucket_offsets: array<u32, 18>,
+    bucket_cursors: array<atomic<u32>, 18>,
 }
 
 @group(0) @binding(0) var<uniform> u_eval: EvalUniform;
@@ -99,29 +99,34 @@ fn classify_bucket(inst: MeshInstance, dist_sq: f32, use_mesh3d: bool) -> u32 {
     let atlas = u32(max(inst.material_meta.z + 0.5, 0.0));
     let is_capsule_geo = inst.shape_extent.w > 0.0;
     if (atlas == 4u && is_capsule_geo) {
-        return select(12u, 8u, use_mesh3d); // Torus (8) vs 2D ring (12)
+        return select(17u, 8u, use_mesh3d); // Torus (8) vs 2D ring (17)
     }
     if (is_capsule_geo) {
         // True 3D Volumetric Capsule Laser in 3D mode; billboard beam in 2D mode.
         if (use_mesh3d) {
             return 9u;
         }
-        return select(11u, 10u, atlas == 7u);
+        return select(16u, 15u, atlas == 7u);
     }
     if (!use_mesh3d || dist_sq > u_eval.lod_meta.x) {
-        return 10u; // Billboard sprite (or distant LOD downgrade)
+        return 15u; // Billboard sprite (or distant LOD downgrade)
     }
     switch atlas {
-        case 0u, 1u: { return 0u; } // Sphere
-        case 2u:     { return 1u; } // Star5
-        case 3u, 5u: { return 2u; } // Diamond
-        case 4u:     { return 8u; } // Torus
-        case 9u:     { return 3u; } // Rice
-        case 10u:    { return 4u; } // Amulet
-        case 11u:    { return 5u; } // Butterfly
-        case 12u:    { return 6u; } // Heart
-        case 13u:    { return 7u; } // Crescent
-        default:     { return 10u; }
+        case 0u, 1u: { return 0u; }  // Sphere
+        case 2u:     { return 1u; }  // Star5
+        case 3u, 5u: { return 2u; }  // Diamond
+        case 4u:     { return 8u; }  // Torus
+        case 9u:     { return 3u; }  // Rice
+        case 10u:    { return 4u; }  // Amulet
+        case 11u:    { return 5u; }  // Butterfly
+        case 12u:    { return 6u; }  // Heart
+        case 13u:    { return 7u; }  // Crescent
+        case 14u:    { return 10u; } // Knife
+        case 15u:    { return 11u; } // Arrow
+        case 16u:    { return 12u; } // Scale
+        case 17u:    { return 13u; } // Kunai
+        case 18u:    { return 14u; } // Oval
+        default:     { return 15u; }
     }
 }
 
@@ -336,11 +341,11 @@ fn prefix_sum_and_indirect() {
         }
         running = running + count;
     }
-    // Single DrawIndirectArgs for all billboard sub-buckets (10, 11, 12) combined
-    let bb_start = counters.bucket_offsets[10u];
-    let bb_count = atomicLoad(&counters.bucket_counts[10u])
-        + atomicLoad(&counters.bucket_counts[11u])
-        + atomicLoad(&counters.bucket_counts[12u]);
+    // Single DrawIndirectArgs for all billboard sub-buckets (15, 16, 17) combined
+    let bb_start = counters.bucket_offsets[15u];
+    let bb_count = atomicLoad(&counters.bucket_counts[15u])
+        + atomicLoad(&counters.bucket_counts[16u])
+        + atomicLoad(&counters.bucket_counts[17u]);
     let bb_base = NUM_MESH_KINDS * 5u;
     indirect_args[bb_base + 0u] = 6u;
     indirect_args[bb_base + 1u] = bb_count;

@@ -27,6 +27,11 @@
 // @atlas 11 = butterfly
 // @atlas 12 = heart
 // @atlas 13 = crescent
+// @atlas 14 = knife
+// @atlas 15 = arrow
+// @atlas 16 = scale
+// @atlas 17 = kunai
+// @atlas 18 = oval
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
@@ -465,6 +470,30 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         core = smoothstep(0.05, -0.04, d);
         white_hot = smoothstep(-0.05, -0.18, d) * 0.90;
         halo = exp(-max(d, 0.0) * 6.5) * 0.54;
+    } else if (atlas == 14u || atlas == 15u || atlas == 17u) {
+        // Directional slender blade/arrow/kunai silhouette
+        let p = in.local_uv;
+        let taper = max(0.14, 0.34 - max(p.y, 0.0) * 0.28);
+        let d = length(vec2<f32>(p.x / taper, p.y / 0.86)) - 1.0;
+        let dn = d * 0.26;
+        core = smoothstep(0.05, -0.03, dn);
+        white_hot = smoothstep(-0.04, -0.18, dn) * 0.92;
+        halo = exp(-max(dn, 0.0) * 7.0) * 0.50;
+    } else if (atlas == 16u) {
+        // Directional Scale / pointed-peach bullet
+        let p = in.local_uv;
+        let w = mix(0.58, 0.22, clamp(p.y * 0.7 + 0.35, 0.0, 1.0));
+        let d = (length(vec2<f32>(p.x / w, p.y / 0.76)) - 1.0) * 0.38;
+        core = smoothstep(0.05, -0.04, d);
+        white_hot = smoothstep(-0.06, -0.22, d) * 0.85;
+        halo = exp(-max(d, 0.0) * 6.5) * 0.52;
+    } else if (atlas == 18u) {
+        // Directional plump Oval bullet
+        let p = in.local_uv;
+        let d = (length(vec2<f32>(p.x / 0.48, p.y / 0.82)) - 1.0) * 0.44;
+        core = smoothstep(0.05, -0.04, d);
+        white_hot = smoothstep(-0.08, -0.26, d) * 0.88;
+        halo = exp(-max(d, 0.0) * 6.5) * 0.50;
     } else if (atlas == 1u) {
         // Touhou Luminous Light Orb (`orb_glow` / 大玉・光玉): soft white heart radiating into a wide saturated aura.
         let r = sqrt(r2);
