@@ -13,6 +13,9 @@ pub const GPU_DRIVEN_WGSL: &str = include_str!("../shaders/gpu_driven.wgsl");
 /// Maximum GPU-resident immutable trajectory segments (uploaded once per spell compile).
 pub const MAX_GPU_SEGMENTS: usize = 131_072;
 
+/// Total compaction buckets: `BulletMeshKind::COUNT` 3D meshes + 3 billboard sub-buckets.
+const NUM_BUCKETS: usize = BulletMeshKind::COUNT + 3;
+
 /// Number of `u32` elements in `indirect_args` (`15 * 5` indexed + `4` non-indexed).
 const INDIRECT_U32_COUNT: usize = BulletMeshKind::COUNT * 5 + 4;
 
@@ -109,7 +112,7 @@ impl GpuDrivenPipeline {
         });
         let counters_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kiseki-gpu-dispatch-counters"),
-            size: ((4 + 13 * 3) * size_of::<u32>()) as u64,
+            size: ((4 + NUM_BUCKETS * 3) * size_of::<u32>()) as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });

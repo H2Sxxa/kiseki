@@ -366,9 +366,9 @@ fn scatter_and_basis(@builtin(global_invocation_id) id: vec3<u32>) {
     let dst = counters.bucket_offsets[bucket] + local_idx;
 
     var inst = staged.inst;
-    // Precompute 3x3 flight basis for non-capsule 3D meshes (buckets 0..8).
+    // Precompute 3x3 flight basis for non-capsule 3D meshes (buckets 0..8 and 10..14).
     // Capsule lasers (bucket 9) preserve `params.zw` (envelope) & `shape_extent` (axis + tube_r).
-    if (bucket < 9u) {
+    if (bucket < NUM_MESH_KINDS && bucket != 9u) {
         let sim_time = u_eval.cam_pos_time.w;
         let atlas = u32(max(inst.material_meta.z + 0.5, 0.0));
         let spin_mesh = (atlas == 2u || atlas == 3u || atlas == 5u);
