@@ -29,7 +29,7 @@ jobs:
           - platform: windows-x86_64
             os: windows-latest
             target: windows
-            component: windows-linker
+            component: ""
           - platform: linux-x86_64
             os: ubuntu-24.04
             target: linux
@@ -44,14 +44,42 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install Linux build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          (grep -rls packages.microsoft.com /etc/apt/sources.list.d || true) | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang libclang-dev build-essential pkg-config \
+            libgtk-4-dev libwebkitgtk-6.0-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev libssl-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+
       - name: Setup NSH
         uses: native-shell/setup-nsh@v1
         with:
           version: "0.11"
           components: ${{ matrix.component }}
 
+      # Work around native-shell/setup-nsh@v1 install.ps1 bug where a single
+      # component string is splatted character-by-character in PowerShell 5.1.
+      - name: Install Windows linker component
+        if: matrix.target == 'windows'
+        shell: bash
+        run: nsh component add windows-linker
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Configure Windows Rust build environment
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $rustc = rustup which rustc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTC=$rustc" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          "RUST_MIN_STACK=268435456" >> $env:GITHUB_ENV
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
