@@ -259,6 +259,7 @@ export function startStudioTicker() {
   applyInitialPreferences();
   reportStorageError(KisekiStudio.startupError());
   setInterval(() => {
+    if (!_hasWorkspace()) return;
     KisekiStudio.tick(0.1);
     const telemetry = readTelemetry();
     if (!telemetry) return;
