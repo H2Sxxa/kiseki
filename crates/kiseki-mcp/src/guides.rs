@@ -54,7 +54,7 @@ const GUIDES: &[GuideDoc] = &[
         slug: "spells",
         uri: "kiseki://guides/spells",
         title: "Kiseki .dmk Spell Card Authoring Guide",
-        description: "Complete guide to .dmk syntax, import contracts, 3D spawn patterns, triggers, dynamic patches, aimed fans, 1-to-N burst, and lasers.",
+        description: "Complete guide to .dmk v0.2 syntax, extern contracts, pure formulas/fn, control flow, 3D spawn patterns, behavior composition, triggers, and lasers.",
         content: include_str!("../guides/spells.md"),
     },
     GuideDoc {
@@ -62,7 +62,7 @@ const GUIDES: &[GuideDoc] = &[
         slug: "danmaku",
         uri: "kiseki://guides/danmaku",
         title: "Kiseki Danmaku Shapes, Colors & Classic Patterns",
-        description: "Catalog of all 14 built-in @atlas shapes (0..=13), 3D dual-shell meshes vs 2D SDF billboards, color_cycle, and Touhou pattern recipes.",
+        description: "Catalog of all 14 built-in @atlas shapes (0..=13), 3D dual-shell meshes vs 2D SDF billboards, color: cycle(...), and Touhou pattern recipes.",
         content: include_str!("../guides/danmaku.md"),
     },
     GuideDoc {

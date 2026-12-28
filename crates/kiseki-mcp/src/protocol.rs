@@ -395,7 +395,7 @@ fn handle_prompts_get(params: &Value) -> Result<Value, (i32, String)> {
             "Author a Kiseki `.dmk` spell card for: {concept}.\n\
              Steps:\n\
              1. Call `get_guide` with topic `spells` and `danmaku`.\n\
-             2. Keep `.dmk` strictly decoupled from concrete `.world` entity names (use `import asset`, `import anchor`, `import tag`).\n\
+             2. Keep `.dmk` strictly decoupled from concrete `.world` entity names (use `extern {{ asset {{ ... }} anchor {{ ... }} tag {{ ... }} }}`).\n\
              3. Validate with `validate_dmk` until 0 errors.\n\
              4. Run `inspect_spell` to verify non-zero active units, reasonable 3D bounds, and trigger hits.\n\
              5. If Kiseki Studio is running, call `studio_open_scene` and `studio_control` to preview live."

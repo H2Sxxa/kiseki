@@ -32,13 +32,20 @@ extern {
 
 // Compile-time constants: scalars, colors, 3D vectors, shots, behaviors, or emitters.
 // Built-in math constants: pi, tau, e
-// Built-in math functions:
+// Built-in scalar functions:
 //   sin, cos, tan, sin_deg, cos_deg, tan_deg, asin, acos, atan, atan2,
 //   rad, deg, sqrt, abs, floor, ceil, round, fract, sign, exp, ln,
 //   pow, min, max, mod, clamp, lerp, smoothstep, hash, hash01
+// Built-in Vec3 arithmetic & primitives:
+//   v1 + v2, v1 - v2, -v, v * s, s * v, v / s, v.x / v.y / v.z,
+//   len(v), norm(v), dot(a, b), cross(a, b)
+// Pure single-expression compile-time formula functions (`fn`):
+fn ease_out(t) = 1.0 - (1.0 - t) * (1.0 - t)
+fn polar(r, deg) = (r * cos_deg(deg), 0.0, r * sin_deg(deg))
+
 let BASE_SPEED = lerp(6.0, 10.0, 0.5)
 let CYAN = hsv(190.0, 0.85, 1.0)
-let MUZZLE = (1.5, 0.0, 0.0)
+let MUZZLE = polar(1.5, 0.0)
 ```
 
 - `extern { asset { ... } }`: symbolic visual assets resolved by the host (`// @atlas <id> = <name>`).
@@ -143,9 +150,11 @@ behavior time_stop_homing(stop_at, relaunch_at, spd) {
     }
 }
 
-// Merge behaviors with `+`, attach to shots with `with` (`+` binds tighter than `with`):
+// Merge behaviors with `+`, attach to shots with `with` (`+` binds tighter than `with`),
+// or attach an anonymous inline behavior `{ on ... }`:
 // let sentinel = wall_bounce() + proximity_slow()
 // let active_orb = base_orb() with sentinel + time_stop_homing(1.80, 2.60, 12.0)
+// let quick_stop = base_orb() with { on time(0.8) { stop() } }
 ```
 
 ### Supported Events
@@ -192,15 +201,17 @@ main(
     seed = 0.0,
 ) {
     phase waves {
-        for w in 0..20 {
+        for w in 0..=19 {
+            let dir = if w % 2 == 0 { 1.0 } else { -1.0 }
             let b = time_stop_homing(1.80, 2.50, 12.0)
-            emit(knife_sphere(base_orb(), b), at: w * 0.05, phase: w * 15.0)
+            emit(knife_sphere(base_orb(), b), at: w * 0.05, phase: w * 15.0 * dir)
         }
     }
 }
 ```
 
-`emit(target, [at: t, repeat: n, every: dt, phase: deg, phase_step: deg, origin: (x, y, z), yaw: deg, pitch: deg])` schedules either an `emitter` or a direct `shot` (including `s with b`).
+- **Compile-time control flow**: `let` works in top-level, `shot`, `behavior`, `on`, `emitter`, `main`, `phase`, `for`, and `if` blocks; `for i in start..end` (half-open) and `for i in start..=end` (inclusive) work in `main`, `phase`, `emitter`, and `behavior`; block `if <cond> { ... } [else if ...] [else ...]` and value expression `if <cond> { a } else { b }` support `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`.
+- `emit(target, [at: t, repeat: n, every: dt, phase: deg, phase_step: deg, origin: (x, y, z), yaw: deg, pitch: deg])` schedules either an `emitter` or a direct `shot` (including `s with b`).
 
 ---
 
