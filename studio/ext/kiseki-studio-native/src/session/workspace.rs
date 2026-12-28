@@ -191,6 +191,7 @@ impl StudioSession {
         let idx = self.files.len() - 1;
         self.active_file = idx;
         self.active_dmk = idx;
+        self.reset_sim_clock();
         self.world_override = None;
         self.compile_dmk_source(&content, true);
     }
@@ -470,6 +471,9 @@ impl StudioSession {
             }
         }
         if was_active_file || was_active_dmk {
+            if was_active_dmk {
+                self.reset_sim_clock();
+            }
             let next_idx = if was_active_dmk {
                 self.active_dmk
             } else {

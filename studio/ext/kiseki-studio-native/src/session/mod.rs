@@ -657,6 +657,12 @@ impl StudioSession {
     /// Selecting a `.dmk` resets any temporary world override and resolves its paired `.world`
     /// (`// @world` directive -> sibling match -> empty world). Selecting a `.world` opens it
     /// in the editor and previews it as a manual override against the active `.dmk`.
+    /// Resets the deterministic simulation clock to `0.0` without changing play/pause state.
+    pub(super) fn reset_sim_clock(&mut self) {
+        self.sim_time = 0.0;
+        self.last_clock_instant = Instant::now();
+    }
+
     pub fn select_file(&mut self, index: usize) {
         if index >= self.files.len() {
             return;
@@ -667,7 +673,11 @@ impl StudioSession {
         let src = self.files[index].content.clone();
         match kind {
             WorkspaceFileKind::Dmk => {
+                let switched_dmk = self.active_dmk != index;
                 self.active_dmk = index;
+                if switched_dmk {
+                    self.reset_sim_clock();
+                }
                 self.world_override = None;
                 self.compile_dmk_source(&src, true);
                 self.recover_diagnostics();
