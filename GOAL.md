@@ -15,7 +15,7 @@
 | 02B  | 1M-Scale Columnar & Parallel Kernel | [`docs/archived/02b-scale-1m.md`](docs/archived/02b-scale-1m.md) | Done | Archetype SoA columnar buckets, `AppearanceId` dedup, 32k-chunk `rayon` parallelism, LOD batch |
 | 04   | Host Adapters & Tooling             | [`docs/archived/04-hosts.md`](docs/archived/04-hosts.md) | Done | `HostEvent`/`ReplayLog`, terrain-coupled extraction, offline `kiseki-cli` (FFI & `nsh` UI deferred) |
 | 05   | Stabilization & Release             | —                                                     | Planned | Cross-platform tolerance verification, API freeze, documentation & examples                   |
-| 06   | DSL v0.2 & Behavior Composition     | [`goals/06-dsl-v02.md`](goals/06-dsl-v02.md)          | Draft   | Separate `shot` and `behavior`, chained `with` / `use`, unified `on { ... }`, remove v0.1 syntax |
+| 06   | DSL v0.2 & Behavior Composition     | [`goals/06-dsl-v02.md`](goals/06-dsl-v02.md)          | Done    | Separate `shot` and `behavior`, `b1 + b2` / `s with b`, unified `on { ... }`, `fn`/`if`/`for`/`Vec3`, remove v0.1 syntax |
 
 ## Deferred / Out of Scope (Current Stage)
 - Built-in game logic (HP, damage rules, scoring, AI) — remains host-owned.

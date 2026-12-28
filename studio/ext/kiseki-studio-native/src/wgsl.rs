@@ -182,7 +182,7 @@ pub(crate) fn wgsl_completions(source: &str, line: u32, column: u32) -> Vec<LspC
                 kind: "property",
                 detail: Some("// @atlas <id> = <symbol>".to_owned()),
                 documentation: Some(
-                    "Expose a numeric atlas branch to `.dmk` files via `import asset { <symbol> }`."
+                    "Expose a numeric atlas branch to `.dmk` files via `extern { asset { <symbol> } }`."
                         .to_owned(),
                 ),
                 insert_text: Some("@atlas 8 = custom_shape".to_owned()),

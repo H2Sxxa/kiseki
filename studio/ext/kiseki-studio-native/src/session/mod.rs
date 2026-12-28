@@ -954,7 +954,7 @@ impl StudioSession {
                 host_bindings = host_bindings.bind(BindingKind::Anchor, sym.as_str(), slot);
             }
         }
-        // Gracefully bind any remaining host-custom `import asset / anchor / tag` symbols (e.g.
+        // Gracefully bind any remaining host-custom `extern { asset / anchor / tag }` symbols (e.g.
         // standalone MC datapack `.dmk` files without a sibling `.world`) so both Desktop and Web
         // Studio preview them cleanly out of the box.
         let mut fallback_target_tags: Vec<String> = Vec::new();

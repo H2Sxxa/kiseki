@@ -28,6 +28,7 @@ fn sample_program(schema: SchemaVersion) -> KirProgram {
         envelope: None,
         hit_policy: kiseki_ir::HitPolicy::default(),
         scale: kiseki_ir::ScaleSpec::IDENTITY,
+        spin_rad: 0.0,
         shot_name: None,
     };
 
@@ -151,6 +152,7 @@ fn parametric_emit_op_3d_pitch_and_burst_stream_load_into_world() {
         envelope: None,
         hit_policy: kiseki_ir::HitPolicy::default(),
         scale: kiseki_ir::ScaleSpec::IDENTITY,
+        spin_rad: 0.0,
         shot_name: None,
     };
     let child_tpl = CurveTemplate {
@@ -170,6 +172,7 @@ fn parametric_emit_op_3d_pitch_and_burst_stream_load_into_world() {
         envelope: None,
         hit_policy: kiseki_ir::HitPolicy::default(),
         scale: kiseki_ir::ScaleSpec::IDENTITY,
+        spin_rad: 0.0,
         shot_name: None,
     };
 

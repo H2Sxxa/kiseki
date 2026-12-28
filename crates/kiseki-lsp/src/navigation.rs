@@ -26,23 +26,148 @@ pub(crate) enum WorldBlockKind {
     At,
 }
 
-/// Resolves Go-to-Definition for a `shot` or `emitter` identifier at `position`.
+/// Resolves Go-to-Definition for a `shot`, `behavior`, `emitter`, `fn`, or `let` identifier at `position`.
 pub fn goto_definition_dmk(source: &str, uri: &Url, position: Position) -> Option<Location> {
     let word = word_at_position(source, position)?;
-    let module = parse_dmk(source).ok()?;
-    let (decl_line, decl_name) = if let Some(shot) = find_shot(&module, &word) {
-        (shot.line, shot.name.as_str())
+    let decl_line = if let Ok(module) = parse_dmk(source)
+        && let Some(line) = find_shot(&module, &word)
+            .map(|s| s.line)
+            .or_else(|| find_emitter(&module, &word).map(|e| e.line))
+    {
+        line
     } else {
-        let emitter = find_emitter(&module, &word)?;
-        (emitter.line, emitter.name.as_str())
+        find_dmk_decl_line(source, &word)?
     };
     let line_0 = decl_line.saturating_sub(1) as u32;
     let line_text = source.lines().nth(line_0 as usize).unwrap_or("");
-    let col_start = line_text.find(decl_name).unwrap_or(0) as u32;
-    let col_end = col_start + decl_name.len() as u32;
+    let col_start = line_text.find(&word).unwrap_or(0) as u32;
+    let col_end = col_start + word.len() as u32;
     Some(Location {
         uri: uri.clone(),
         range: Range::new(Position::new(line_0, col_start), Position::new(line_0, col_end)),
+    })
+}
+
+/// Finds the 1-based declaration line for a `shot`, `behavior`, `emitter`, `fn`, or `let` symbol in source text.
+pub(crate) fn find_dmk_decl_line(source: &str, symbol: &str) -> Option<usize> {
+    for (idx, raw) in source.lines().enumerate() {
+        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
+        for kw in ["shot ", "behavior ", "emitter ", "fn ", "let "] {
+            if let Some(rest) = trimmed.strip_prefix(kw) {
+                let ident = rest
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or("");
+                if ident == symbol {
+                    return Some(idx + 1);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Finds the signature line of a `fn <name>(...) = <expr>`, `let <name> = <expr>`,
+/// `shot <name>(...)`, `behavior <name>(...)`, or `emitter <name>(...)` declaration.
+pub(crate) fn find_dmk_decl_header(source: &str, keyword: &str, symbol: &str) -> Option<String> {
+    let prefix = format!("{keyword} ");
+    for raw in source.lines() {
+        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
+        if let Some(rest) = trimmed.strip_prefix(&prefix) {
+            let ident = rest
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            if ident == symbol {
+                return Some(trimmed.trim_end_matches('{').trim().to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Finds a parameter declaration (`name` or `name = default`) inside `main(...)`.
+pub(crate) fn find_main_param_decl(source: &str, symbol: &str) -> Option<String> {
+    for raw in source.lines() {
+        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
+        if let Some(rest) = trimmed.strip_prefix("main(")
+            && let Some(params_str) = rest.split(')').next()
+        {
+            for item in params_str.split(',') {
+                let item = item.trim();
+                let name = item.split('=').next().unwrap_or(item).trim();
+                if name == symbol {
+                    return Some(item.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Finds which `extern` contract kind (`asset`, `anchor`, `material`, `tag`) declares `symbol`.
+pub(crate) fn find_extern_symbol_kind(source: &str, symbol: &str) -> Option<&'static str> {
+    let mut in_extern = false;
+    let mut current_section: Option<&'static str> = None;
+
+    for raw in source.lines() {
+        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "extern {" {
+            in_extern = true;
+            continue;
+        }
+        if !in_extern {
+            continue;
+        }
+        if let Some(sec) = current_section {
+            let body = if let Some(before) = trimmed.strip_suffix('}') {
+                current_section = None;
+                before
+            } else {
+                trimmed
+            };
+            if csv_contains_symbol(body, symbol) {
+                return Some(sec);
+            }
+            continue;
+        }
+        if trimmed == "}" {
+            in_extern = false;
+            continue;
+        }
+        for (kw, label) in [
+            ("asset", "asset"),
+            ("anchor", "anchor"),
+            ("material", "material"),
+            ("tag", "tag"),
+        ] {
+            if let Some(after) = trimmed.strip_prefix(kw)
+                && (after.starts_with(char::is_whitespace) || after.starts_with('{'))
+                && let Some(after_brace) = after.trim().strip_prefix('{')
+            {
+                if let Some(inner) = after_brace.strip_suffix('}') {
+                    if csv_contains_symbol(inner, symbol) {
+                        return Some(label);
+                    }
+                } else {
+                    if csv_contains_symbol(after_brace, symbol) {
+                        return Some(label);
+                    }
+                    current_section = Some(label);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn csv_contains_symbol(csv: &str, symbol: &str) -> bool {
+    csv.split(',').any(|item| {
+        let sym = item.split('=').next().unwrap_or(item).trim();
+        sym == symbol
     })
 }
 

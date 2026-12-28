@@ -61,6 +61,8 @@ pub struct SemanticTokenSpan {
 /// Tokenizes `.dmk` or `.world` source into semantic highlight spans.
 pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpan> {
     let mut out = Vec::new();
+    let mut extern_brace_depth = 0usize;
+
     for (line_idx, line) in source.lines().enumerate() {
         let line0 = line_idx as u32;
         let bytes = line.as_bytes();
@@ -69,6 +71,13 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
         let mut expect_decl_title = false;
         let mut expect_import_kind = false;
         let mut after_on = false;
+        let mut in_shot_header = false;
+        let mut in_pose_parens = false;
+        let mut can_open_decl_params = false;
+        let mut in_decl_params = false;
+        let mut decl_param_in_default = false;
+        let mut decl_param_depth = 0usize;
+        let mut expect_enum_value = false;
         let push_span = |out: &mut Vec<SemanticTokenSpan>,
                          start_b: usize,
                          end_b: usize,
@@ -143,14 +152,25 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 continue;
             }
 
-            // Numeric literal
+            // Numeric literal (stop before `..` / `..=` range operators)
             if b.is_ascii_digit() || (b == b'-' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
                 let start = i;
                 if b == b'-' {
                     i += 1;
                 }
-                while i < len && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-                    i += 1;
+                let mut seen_dot = false;
+                while i < len {
+                    if bytes[i].is_ascii_digit() {
+                        i += 1;
+                    } else if bytes[i] == b'.'
+                        && !seen_dot
+                        && bytes.get(i + 1) != Some(&b'.')
+                    {
+                        seen_dot = true;
+                        i += 1;
+                    } else {
+                        break;
+                    }
                 }
                 push_span(&mut out, start, i, SemanticTokenKind::Number);
                 expect_decl_title = false;
@@ -164,10 +184,12 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                     i += 1;
                 }
+                let ann = &line[start..i];
                 push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                 expect_decl_title = false;
                 expect_import_kind = false;
                 after_on = false;
+                in_pose_parens = ann == "@pose";
                 continue;
             }
 
@@ -184,13 +206,24 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     look += 1;
                 }
                 let followed_by_colon = look < len && bytes[look] == b':';
+                let followed_by_open_brace = look < len && bytes[look] == b'{';
 
                 if expect_decl_title {
                     push_span(&mut out, start, i, SemanticTokenKind::Title);
                     expect_decl_title = false;
                     expect_import_kind = false;
                     after_on = false;
-                } else if expect_import_kind
+                    expect_enum_value = false;
+                } else if in_decl_params && !decl_param_in_default {
+                    push_span(&mut out, start, i, SemanticTokenKind::Attr);
+                    expect_import_kind = false;
+                    after_on = false;
+                } else if in_pose_parens
+                    && lang == LanguageKind::Dmk
+                    && matches!(word, "look" | "horizontal" | "world")
+                {
+                    push_span(&mut out, start, i, SemanticTokenKind::Built);
+                } else if (expect_import_kind || (extern_brace_depth > 0 && followed_by_open_brace))
                     && lang == LanguageKind::Dmk
                     && is_dmk_import_kind(word)
                 {
@@ -203,29 +236,91 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     after_on = false;
+                } else if expect_enum_value
+                    && lang == LanguageKind::Dmk
+                    && matches!(
+                        word,
+                        "despawn" | "pierce" | "none" | "follow" | "spawn" | "world" | "smooth" | "step"
+                    )
+                {
+                    push_span(&mut out, start, i, SemanticTokenKind::Built);
+                    expect_enum_value = false;
                 } else if followed_by_colon {
                     push_span(&mut out, start, i, SemanticTokenKind::Attr);
                     expect_import_kind = false;
                     after_on = false;
+                    expect_enum_value =
+                        lang == LanguageKind::Dmk && matches!(word, "hit" | "attach" | "mode");
                 } else if is_keyword(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                     expect_decl_title = is_decl_head(word, lang);
                     expect_import_kind = lang == LanguageKind::Dmk && word == "extern";
                     after_on = lang == LanguageKind::Dmk && word == "on";
+                    if lang == LanguageKind::Dmk {
+                        if word == "shot" {
+                            in_shot_header = true;
+                        }
+                        can_open_decl_params =
+                            matches!(word, "shot" | "behavior" | "emitter" | "main" | "fn");
+                    }
+                    expect_enum_value = false;
                 } else if is_builtin(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     expect_import_kind = false;
                     after_on = false;
+                    expect_enum_value = false;
                 } else {
                     expect_import_kind = false;
                     after_on = false;
+                    expect_enum_value = false;
                 }
+                continue;
+            }
+
+            if b == b'{' {
+                if extern_brace_depth > 0 || expect_import_kind {
+                    extern_brace_depth += 1;
+                }
+                in_shot_header = false;
+                can_open_decl_params = false;
+            } else if b == b'}' {
+                extern_brace_depth = extern_brace_depth.saturating_sub(1);
+            } else if b == b'(' {
+                if in_decl_params {
+                    decl_param_depth += 1;
+                } else if can_open_decl_params {
+                    in_decl_params = true;
+                    decl_param_in_default = false;
+                    decl_param_depth = 1;
+                    can_open_decl_params = false;
+                }
+            } else if b == b')' {
+                in_pose_parens = false;
+                if in_decl_params {
+                    decl_param_depth = decl_param_depth.saturating_sub(1);
+                    if decl_param_depth == 0 {
+                        in_decl_params = false;
+                        decl_param_in_default = false;
+                    }
+                }
+            } else if b == b'=' && in_decl_params && decl_param_depth == 1 {
+                decl_param_in_default = true;
+            } else if b == b',' && in_decl_params && decl_param_depth == 1 {
+                decl_param_in_default = false;
+            } else if b == b':' && in_shot_header && !in_decl_params {
+                expect_decl_title = true;
+                expect_import_kind = false;
+                after_on = false;
+                i += 1;
                 continue;
             }
 
             expect_decl_title = false;
             expect_import_kind = false;
             after_on = false;
+            if b != b':' {
+                expect_enum_value = false;
+            }
             i += line[i..].chars().next().map_or(1, char::len_utf8);
         }
     }

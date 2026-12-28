@@ -246,38 +246,47 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
     };
 
     let declared_shots = extract_shot_names(source);
+    let declared_behaviors = extract_block_names(source, "behavior");
     let declared_emitters = extract_block_names(source, "emitter");
     let imported_assets = extract_imported_assets(source);
 
-    // 2. `import ...` context
-    if let Some(rest) = prefix.strip_prefix("import ") {
-        let rest_trimmed = rest.trim_start();
-        if rest_trimmed.starts_with("asset")
-            && (rest_trimmed.len() == 5
-                || rest_trimmed.as_bytes().get(5).is_some_and(|&b| b.is_ascii_whitespace() || b == b'{'))
-            && (rest_trimmed.contains('{') || rest_trimmed.len() > 5)
-        {
-            return BUILTIN_STUDIO_ASSETS
-                .iter()
-                .filter(|(name, _)| !imported_assets.iter().any(|existing| existing == name))
-                .map(|&(name, doc)| {
-                    let mut item = symbol_item(name.to_string(), CompletionItemKind::VALUE, "asset", doc);
-                    if !pad.is_empty() {
-                        item.insert_text = Some(format!("{pad}{name}"));
-                    }
-                    item
-                })
-                .collect();
-        }
-        if !rest_trimmed.contains(' ') && !rest_trimmed.contains('{') {
-            return vec![
-                snippet_item("asset", "import asset { ... }", "asset { ${1:orb_glow}, ${2:star_5} }", "Import symbolic visual assets resolved by the host renderer."),
-                snippet_item("parameter", "import parameter { ... }", "parameter { ${1:difficulty} = 1.0 }", "Import static load-time scalar parameters."),
-                snippet_item("material", "import material { ... }", "material { ${1:plasma} }", "Import symbolic material contracts."),
-                snippet_item("anchor", "import anchor { ... }", "anchor { ${1:boss_origin} }", "Import named world-space anchor bindings."),
-                snippet_item("tag", "import tag { ... }", "tag { ${1:target} }", "Declare required host snapshot entity tags (`caster`, `target`, `living`, etc.)."),
-            ];
-        }
+    // 2. `asset { ... }` inside `extern { ... }`
+    if prefix.starts_with("asset") && prefix.contains('{') {
+        return BUILTIN_STUDIO_ASSETS
+            .iter()
+            .filter(|(name, _)| !imported_assets.iter().any(|existing| existing == name))
+            .map(|&(name, doc)| {
+                let mut item = symbol_item(name.to_string(), CompletionItemKind::VALUE, "asset", doc);
+                if !pad.is_empty() {
+                    item.insert_text = Some(format!("{pad}{name}"));
+                }
+                item
+            })
+            .collect();
+    }
+
+    // 2b. `... with <behavior>` composition context
+    if let Some((_, rhs)) = prefix.rsplit_once(" with ")
+        && !rhs.contains('{')
+    {
+        let mut items: Vec<CompletionItem> = declared_behaviors
+            .into_iter()
+            .map(|name| {
+                symbol_item(
+                    name,
+                    CompletionItemKind::FUNCTION,
+                    "behavior",
+                    "Behavior template declared in this .dmk file.",
+                )
+            })
+            .collect();
+        items.push(snippet_item(
+            "{ on time(...) }",
+            "inline behavior",
+            "{ on time(${1:0.8}) { ${2:stop()} } }",
+            "Anonymous inline behavior block attached directly to this shot.",
+        ));
+        return items;
     }
 
     // 3. `asset:` field inside `shot`
@@ -349,8 +358,8 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
         return catalog_completion_items(LanguageKind::Dmk, "sdf", pad);
     }
 
-    // 6. `alt(...)` / `emit(...)` inside `repeat`
-    if prefix.starts_with("alt(") || prefix.starts_with("emit(") {
+    // 6. `alt(...)` inside `repeat`
+    if prefix.starts_with("alt(") {
         return declared_shots
             .into_iter()
             .map(|name| {
@@ -363,10 +372,9 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             .collect();
     }
 
-    // 7. `emit <emitter>(...)` inside `phase`
-    if prefix.starts_with("emit ") {
-        if let Some(open_paren) = prefix.find('(') {
-            let args_so_far = &prefix[open_paren + 1..];
+    // 7. `emit(target, at: ..., ...)` inside `main` / `phase`
+    if let Some(args_so_far) = prefix.strip_prefix("emit(") {
+        if args_so_far.contains(',') {
             return named_arg_completions(
                 args_so_far,
                 pad,
@@ -382,17 +390,26 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 ],
             );
         }
-        return declared_emitters
+        let mut items: Vec<CompletionItem> = declared_emitters
             .into_iter()
             .map(|name| {
-                snippet_item(
-                    &name,
+                symbol_item(
+                    name,
+                    CompletionItemKind::FUNCTION,
                     "emitter",
-                    &format!("{name}(at: ${{1:0.0}}, repeat: ${{2:1}}, every: ${{3:0.5}}, phase_step: ${{4:0.0}})"),
-                    "Emit this declared emitter inside the current spell phase.",
+                    "Emitter declared in this .dmk file.",
                 )
             })
             .collect();
+        for name in declared_shots {
+            items.push(symbol_item(
+                name,
+                CompletionItemKind::REFERENCE,
+                "shot",
+                "Shot template declared in this .dmk file.",
+            ));
+        }
+        return items;
     }
 
     // 8. `repeat N ring|fan|spiral|point(...)` named argument completions
@@ -622,7 +639,13 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
                 "let",
                 "let <NAME> = <expr>",
                 "let ${1:SPEED} = ${2:6.0}",
-                "Declare a compile-time constant, shot, or behavior value.",
+                "Declare a compile-time constant, vector, shot, or behavior value.",
+            ),
+            snippet_item(
+                "fn",
+                "fn <name>(x) = <expr>",
+                "fn ${1:ease_out}(${2:t}) = ${3:1.0 - (1.0 - t) * (1.0 - t)}",
+                "Declare a pure compile-time scalar or Vec3 formula function.",
             ),
             snippet_item(
                 "shot",

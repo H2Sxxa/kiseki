@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "kiseki-studio-native",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "path": "ext/kiseki-studio-native",
       "module": "kiseki-studio-native"
     },
@@ -19,8 +19,8 @@
       "name": "nsh-m3",
       "version": "0.4.0",
       "source": "git+https://github.com/H2Sxxa/nsh-m3?rev=main",
-      "commit": "799c95e7bdb97d74b6220570bd71e7fe7392a166",
-      "dir": "github.com/H2Sxxa/nsh-m3/799c95e7bdb9",
+      "commit": "01a81713f46b0a68cc44dbe432bb7255c92a7bd6",
+      "dir": "github.com/H2Sxxa/nsh-m3/01a81713f46b",
       "module": "nsh-m3",
       "exports": {
         "nsh-m3/icons": "src/icon/tsx/index.ts",

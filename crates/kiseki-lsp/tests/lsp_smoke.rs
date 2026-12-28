@@ -123,8 +123,10 @@ behavior my_beh {
     }
 }
 @pose(horizontal)
-main {
-    emit(foo with my_beh, at: 0.0, repeat: 10)
+main(seed = 0.0) {
+    for w in 0..=18 {
+        emit(foo with my_beh, at: 0.0, repeat: 10)
+    }
 }"##;
 
     let tokens = semantic_tokens(src, LanguageKind::Dmk);
@@ -141,10 +143,14 @@ main {
     assert_eq!(find(0, "let"), SemanticTokenKind::Keyword);
     assert_eq!(find(0, "SPEED"), SemanticTokenKind::Title);
     assert_eq!(find(1, "extern"), SemanticTokenKind::Keyword);
+    assert_eq!(find(2, "asset"), SemanticTokenKind::Keyword);
+    assert_eq!(find(4, "foo"), SemanticTokenKind::Title);
+    assert_eq!(find(4, "bar"), SemanticTokenKind::Title);
     assert_eq!(find(5, "asset"), SemanticTokenKind::Attr);
     assert_eq!(find(6, "cycle"), SemanticTokenKind::Built);
     assert_eq!(find(6, "hex"), SemanticTokenKind::Built);
     assert_eq!(find(6, "rgb"), SemanticTokenKind::Built);
+    assert_eq!(find(6, "smooth"), SemanticTokenKind::Built);
     assert_eq!(find(8, "behavior"), SemanticTokenKind::Keyword);
     assert_eq!(find(8, "my_beh"), SemanticTokenKind::Title);
     assert_eq!(find(9, "on"), SemanticTokenKind::Keyword);
@@ -153,8 +159,19 @@ main {
     assert_eq!(find(13, "speed_scale"), SemanticTokenKind::Built);
     assert_eq!(find(14, "reset"), SemanticTokenKind::Built);
     assert_eq!(find(17, "@pose"), SemanticTokenKind::Keyword);
+    assert_eq!(find(17, "horizontal"), SemanticTokenKind::Built);
     assert_eq!(find(18, "main"), SemanticTokenKind::Keyword);
-    assert_eq!(find(19, "emit"), SemanticTokenKind::Keyword);
-    assert_eq!(find(19, "with"), SemanticTokenKind::Keyword);
-    assert_eq!(find(19, "repeat"), SemanticTokenKind::Attr);
+    assert_eq!(find(18, "seed"), SemanticTokenKind::Attr);
+    // Ensure `0..=18` splits into two separate Number tokens (`0` and `18`), not one `0..=18` token.
+    let range_nums: Vec<(u32, u32)> = tokens
+        .iter()
+        .filter(|t| t.line == 19 && t.kind == SemanticTokenKind::Number)
+        .map(|t| (t.start_col, t.end_col))
+        .collect();
+    assert_eq!(range_nums.len(), 2);
+    assert_eq!(range_nums[0].1 - range_nums[0].0, 1);
+    assert_eq!(range_nums[1].1 - range_nums[1].0, 2);
+    assert_eq!(find(20, "emit"), SemanticTokenKind::Keyword);
+    assert_eq!(find(20, "with"), SemanticTokenKind::Keyword);
+    assert_eq!(find(20, "repeat"), SemanticTokenKind::Attr);
 }

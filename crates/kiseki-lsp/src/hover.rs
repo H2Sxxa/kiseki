@@ -9,7 +9,8 @@ use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
 use crate::catalog::{find_call, find_keyword};
 use crate::navigation::{
-    extract_block_names, extract_solid_names, find_emitter, find_shot, word_at_position,
+    extract_block_names, extract_solid_names, find_dmk_decl_header, find_emitter,
+    find_extern_symbol_kind, find_main_param_decl, find_shot, word_at_position,
 };
 use crate::tokens::LanguageKind;
 
@@ -109,6 +110,83 @@ pub fn rich_hover_dmk(source: &str, position: Position) -> Option<RichHoverDoc> 
                 )),
             });
         }
+    }
+
+    if let Some(sig) = find_dmk_decl_header(source, "shot", &word) {
+        return Some(RichHoverDoc {
+            badge: "Shot Template".to_owned(),
+            signature: sig,
+            summary: "Parameterized static projectile blueprint instantiated at compile time."
+                .to_owned(),
+            params: Vec::new(),
+            example: None,
+        });
+    }
+    if let Some(sig) = find_dmk_decl_header(source, "emitter", &word) {
+        return Some(RichHoverDoc {
+            badge: "Emitter Template".to_owned(),
+            signature: sig,
+            summary: "Parameterized spatial emission formation scheduled inside `main` or `phase`."
+                .to_owned(),
+            params: Vec::new(),
+            example: None,
+        });
+    }
+    if let Some(sig) = find_dmk_decl_header(source, "behavior", &word) {
+        return Some(RichHoverDoc {
+            badge: "Behavior".to_owned(),
+            signature: sig,
+            summary: "Reusable event-driven trigger template composable via `b1 + b2` and `shot with behavior`."
+                .to_owned(),
+            params: Vec::new(),
+            example: Some(format!("my_shot with {word}")),
+        });
+    }
+    if let Some(sig) = find_dmk_decl_header(source, "fn", &word) {
+        return Some(RichHoverDoc {
+            badge: "Formula".to_owned(),
+            signature: sig,
+            summary: "Pure compile-time scalar or 3D vector formula function.".to_owned(),
+            params: Vec::new(),
+            example: None,
+        });
+    }
+    if let Some(sig) = find_dmk_decl_header(source, "let", &word) {
+        return Some(RichHoverDoc {
+            badge: "Constant".to_owned(),
+            signature: sig,
+            summary: "Compile-time value binding declared in this `.dmk` file.".to_owned(),
+            params: Vec::new(),
+            example: None,
+        });
+    }
+    if let Some(param_decl) = find_main_param_decl(source, &word) {
+        return Some(RichHoverDoc {
+            badge: "Main Parameter".to_owned(),
+            signature: format!("main({param_decl})"),
+            summary: "Load-time scalar parameter exposed in the `.kir` BindingManifest. Overridable via host API or `// @param`."
+                .to_owned(),
+            params: Vec::new(),
+            example: Some(format!("// @param {word} 1.0")),
+        });
+    }
+    if let Some(kind) = find_extern_symbol_kind(source, &word) {
+        let badge = match kind {
+            "asset" => "Extern Asset",
+            "anchor" => "Extern Anchor",
+            "material" => "Extern Material",
+            "tag" => "Extern Tag",
+            _ => "Extern",
+        };
+        return Some(RichHoverDoc {
+            badge: badge.to_owned(),
+            signature: format!("extern {{ {kind} {{ {word} }} }}"),
+            summary: format!(
+                "Host-resolved `{kind}` contract declared in `extern {{ ... }}` and recorded in the `.kir` BindingManifest."
+            ),
+            params: Vec::new(),
+            example: None,
+        });
     }
 
     if let Some(spec) = find_call(LanguageKind::Dmk, &word) {

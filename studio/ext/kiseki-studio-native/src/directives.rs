@@ -174,7 +174,7 @@ mod tests {
             // @texture fake_lunar assets/gensokyo_ontology/kiseki/assets/fake_lunar.png sphere
             // @texture magic_circle ./circle.png quad
             // @texture custom_orb ./orb.png
-            import asset { fake_lunar, magic_circle, custom_orb }
+            extern { asset { fake_lunar, magic_circle, custom_orb } }
         "#;
         let d = parse_preview_directives(src);
         assert_eq!(d.params.get("seed"), Some(&42.5));

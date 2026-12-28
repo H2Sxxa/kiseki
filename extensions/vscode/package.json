@@ -2,7 +2,7 @@
   "name": "kiseki-dmk",
   "displayName": "Kiseki DMK Language Support",
   "description": "Syntax highlighting, snippets, and kiseki-lsp integration for .dmk danmaku spell card files.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "kiseki",
   "engines": {
     "vscode": "^1.85.0"

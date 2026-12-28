@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiseki-dsl",
  "kiseki-ir",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "kiseki-ir",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-dsl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiseki-ir",
  "thiserror",
@@ -539,14 +539,14 @@ dependencies = [
 
 [[package]]
 name = "kiseki-ir"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "kiseki-lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiseki-dsl",
  "kiseki-ir",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiseki-core",
  "kiseki-dsl",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "criterion",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-world"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiseki-core",
  "kiseki-dsl",
