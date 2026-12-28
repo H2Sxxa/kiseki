@@ -6,7 +6,7 @@ Great 3D danmaku is **readable, volumetric, rhythmic, and layered** — not just
 
 ## 1. Built-in `@atlas` Asset Catalog (0..=13)
 
-Declare any of these in `import asset { ... }` (no `= id` needed; Studio resolves them automatically):
+Declare any of these in `extern { asset { ... } }` (Studio resolves them automatically):
 
 | Atlas ID | Symbol | 3D Mesh (`mesh3d`) | 2D SDF (`billboard`) | Best Used For |
 | :--- | :--- | :--- | :--- | :--- |
@@ -42,19 +42,21 @@ Declare any of these in `import asset { ... }` (no `= id` needed; Studio resolve
    - **Telegraph / accent dust** (`energy_ring` charge-up, thin `warning_beam` before a main cannon, `sparkle_4` trailing debris).
 3. **Color & Emissive Harmony**:
    - Pick 2–3 cohesive hues (`hex("#1FE0FF")` cyan + `hex("#FA52D1")` magenta + `hex("#FFDB40")` gold).
-   - Reserve `color_cycle: [...], freq: 12.0, mode: step` + `emissive: 3.0` for **danger/warning transitions** (e.g. `on enter` proximity slowdown).
-4. **Multi-Act Pacing (`spell` -> `phase`)**:
+   - Reserve `color(cycle([...], freq: 12.0, mode: step))` + `emissive(3.0)` for **danger/warning transitions** (e.g. `on enter` proximity slowdown).
+4. **Multi-Act Pacing (`main` -> `phase`)**:
    - Structure a 10–15s loop into **3–4 overlapping acts**: Telegraph/Charge -> Opening -> Escalation -> Climax/Finale.
    - Use `let` constants for shared speeds/counts and `shot variant : base` inheritance to keep `.dmk` concise and tunable.
    - Parametric `EmitOp` supports up to **1,000,000** instances; for smooth 60 FPS live preview in Studio, aim for **500–15,000** simultaneously active units.
 
 ---
 
-## 3. Ready-to-Use v1 Pattern Recipes
+## 3. Ready-to-Use v0.2 Pattern Recipes
 
 ### Recipe A: Sakuya Time-Stop & Color-Shift Gyro Rings
 ```dmk
-import asset { amulet }
+extern {
+    asset { amulet }
+}
 
 shot sakuya_amulet {
     trajectory: linear(6.0)
@@ -63,27 +65,37 @@ shot sakuya_amulet {
     color: hex("#FF4059")
     emissive: 1.9
     asset: amulet
+}
+
+behavior gyro_stop_relaunch {
     on time(0.75) {
-        speed_scale: 0.0
-        color: hex("#6BDBFF")
-        emissive: 2.7
+        stop()
+        color(hex("#6BDBFF"))
+        emissive(2.7)
     }
     on time(1.75) {
-        speed_scale: 1.65
-        color: hex("#FFEB73")
-        emissive: 2.2
+        mul_speed(1.65)
+        color(hex("#FFEB73"))
+        emissive(2.2)
     }
 }
 
 emitter gyro_cage {
-    repeat 20 ring(radius: 0.7, phase: 0.0, tilt: 55.0): sakuya_amulet
-    repeat 20 ring(radius: 0.7, phase: 9.0, tilt: -55.0): sakuya_amulet
+    let timed = sakuya_amulet with gyro_stop_relaunch
+    repeat 20 ring(radius: 0.7, phase: 0.0, tilt: 55.0): timed
+    repeat 20 ring(radius: 0.7, phase: 9.0, tilt: -55.0): timed
+}
+
+main {
+    emit(gyro_cage, at: 0.0)
 }
 ```
 
 ### Recipe B: 1-to-N 3D Spherical Fireworks (`burst`)
 ```dmk
-import asset { heart, rice, crescent }
+extern {
+    asset { heart, rice, crescent }
+}
 
 shot bloom_rice {
     trajectory: linear(6.2)
@@ -113,37 +125,56 @@ shot burst_heart {
     color: hex("#FF478C")
     emissive: 2.5
     asset: heart
-    on time(0.95): burst(sphere_bloom)
+}
+
+behavior burst_at(delay, sub) {
+    on time(delay) {
+        burst(sub)
+    }
+}
+
+main {
+    emit(burst_heart with burst_at(0.95, sphere_bloom), at: 0.0)
 }
 ```
 
 ### Recipe C: Proximity Slowdown + Warning Strobe + `reset`
 ```dmk
-import asset { orb_glow, star_5 }
-import tag { living, caster }
+extern {
+    asset { orb_glow, star_5 }
+    tag { living, caster }
+}
 
 shot sentinel_orb {
     trajectory: linear(7.5)
     sdf: sphere(0.22)
     lifetime: 6.0
-    color: rgb(51, 217, 255)
-    color_cycle: [rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)], freq: 1.2, mode: smooth
+    color: cycle([rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)], freq: 1.2, mode: smooth)
     emissive: 1.9
     asset: orb_glow
-    on enter(living & !caster, 2.8) {
-        speed_scale: 0.24
-        color_cycle: [hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step
-        emissive: 3.0
+}
+
+behavior proximity_slow(radius = 2.8) {
+    on enter(living & !caster, radius) {
+        mul_speed(0.24)
+        color(cycle([hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step))
+        emissive(3.0)
     }
-    on exit(living & !caster, 2.8) {
-        reset
+    on exit(living & !caster, radius) {
+        reset()
     }
+}
+
+main {
+    emit(sentinel_orb with proximity_slow(), at: 0.0)
 }
 ```
 
-### Recipe D: Volumetric Beam with Telegraph (`capsule` + direct `emit <shot>`)
+### Recipe D: Volumetric Beam with Telegraph (`capsule` + direct `emit`)
 ```dmk
-import asset { orb_glow, beam_rainbow }
+extern {
+    asset { orb_glow, beam_rainbow }
+}
 
 shot warning_line {
     trajectory: static()
@@ -165,17 +196,19 @@ shot main_cannon {
     hit: pierce
 }
 
-pattern beam_demo {
+main {
     phase blast {
-        emit warning_line(at: 0.0)
-        emit main_cannon(at: 1.2)
+        emit(warning_line, at: 0.0)
+        emit(main_cannon, at: 1.2)
     }
 }
 ```
 
 ### Recipe E: Star Sigil, Helix Column & Serpentine Wave (`star`, `helix`, `wave`, `hsv`)
 ```dmk
-import asset { star_5, rice, energy_ring }
+extern {
+    asset { star_5, rice, energy_ring }
+}
 
 let BASE_HUE = 200.0
 let WAVE_SPEED = lerp(7.0, 11.0, 0.5)
@@ -212,5 +245,9 @@ emitter star_and_helix {
     repeat 40 star(points: 5, outer: 2.6, inner: 1.05, tilt: 20.0): star_sigil_orb
     repeat 24 helix(radius: 1.6, height: 4.0, turns: 2.0, dt: 0.03): serpentine_rice
     repeat 12 polygon(sides: 6, radius: 1.8): halo_deco
+}
+
+main {
+    emit(star_and_helix, at: 0.0)
 }
 ```

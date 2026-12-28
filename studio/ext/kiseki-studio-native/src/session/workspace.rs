@@ -174,9 +174,8 @@ impl StudioSession {
     pub fn create_new_dmk_file(&mut self) {
         self.finish_edit();
         let name = self.next_unique_name(WorkspaceFileKind::Dmk, "spell_custom");
-        let stem = name.trim_end_matches(".dmk");
         let content = format!(
-            "// New Kiseki pattern ({name})\n\nimport asset {{ orb_glow }}\n\nshot azure_orb {{\n    trajectory: arc(radius: 2.0, omega: 95.0, vy: 0.30)\n    sdf: sphere(0.22)\n    lifetime: 5.5\n    color: hex(\"#73C7FF\")\n    emissive: 1.8\n    asset: orb_glow\n}}\n\nemitter azure_ring {{\n    repeat 20 ring(radius: 1.0, phase: 0.0, group: 1, mask: 2): azure_orb\n}}\n\npattern {stem} {{\n    phase opening {{\n        emit azure_ring(at: 0.0, repeat: 3, every: 1.2, phase_step: 12.0)\n    }}\n}}\n"
+            "// New Kiseki spell ({name})\n\nextern {{\n    asset {{ orb_glow }}\n}}\n\nshot azure_orb {{\n    trajectory: arc(radius: 2.0, omega: 95.0, vy: 0.30)\n    sdf: sphere(0.22)\n    lifetime: 5.5\n    color: hex(\"#73C7FF\")\n    emissive: 1.8\n    asset: orb_glow\n}}\n\nemitter azure_ring {{\n    repeat 20 ring(radius: 1.0, phase: 0.0, group: 1, mask: 2): azure_orb\n}}\n\nmain {{\n    phase opening {{\n        emit(azure_ring, at: 0.0, repeat: 3, every: 1.2, phase_step: 12.0)\n    }}\n}}\n"
         );
         let subdir = WorkspaceFileKind::Dmk.subdir();
         let path = self.workspace_dir.join(subdir).join(&name);

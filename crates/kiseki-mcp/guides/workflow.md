@@ -4,7 +4,7 @@ Follow this loop whenever creating or editing Kiseki spells, worlds, or shaders:
 
 1. **Read the relevant guide** via `get_guide` (`spells`, `danmaku`, `worlds`, or `rendering`) and inspect existing workspace files with `list_workspace_assets`.
 2. **Author cleanly**:
-   - Keep `.dmk` strictly decoupled from concrete `.world` entity names (use `import asset`, `import anchor`, `import tag`).
+   - Keep `.dmk` strictly decoupled from concrete `.world` entity names (use `extern { asset { ... } anchor { ... } tag { ... } }`).
    - Add `// @world <world_name>` at the top of `.dmk` when pairing with a scenario.
    - Save files under `assets/spells/*.dmk`, `assets/worlds/*.world`, `assets/shaders/*.wgsl`.
 3. **Validate syntax & contracts**:

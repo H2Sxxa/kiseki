@@ -8,10 +8,12 @@ use lsp_types::{Location, Position, Range, Url};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BlockKind {
     TopLevel,
+    Extern,
     Shot,
+    Behavior,
+    OnBlock,
     Emitter,
-    Repeat,
-    Pattern,
+    Main,
     Phase,
 }
 
@@ -55,14 +57,18 @@ pub(crate) fn enclosing_block_kind(source: &str, target_line: usize) -> BlockKin
             break;
         }
         if trimmed.ends_with('{') {
-            let kind = if trimmed.starts_with("shot ") {
+            let kind = if trimmed == "extern {" {
+                BlockKind::Extern
+            } else if trimmed.starts_with("shot ") {
                 BlockKind::Shot
+            } else if trimmed.starts_with("behavior ") {
+                BlockKind::Behavior
+            } else if trimmed.starts_with("on ") {
+                BlockKind::OnBlock
             } else if trimmed.starts_with("emitter ") {
                 BlockKind::Emitter
-            } else if trimmed.starts_with("repeat ") {
-                BlockKind::Repeat
-            } else if trimmed.starts_with("pattern ") {
-                BlockKind::Pattern
+            } else if trimmed == "main {" || trimmed.starts_with("main(") {
+                BlockKind::Main
             } else if trimmed.starts_with("phase ") {
                 BlockKind::Phase
             } else {
@@ -103,16 +109,21 @@ pub(crate) fn enclosing_world_block_kind(source: &str, target_line: usize) -> Wo
 
 pub(crate) fn extract_imported_assets(source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut in_import_asset_brace = false;
+    let mut in_extern = false;
+    let mut in_asset_brace = false;
 
     for raw in source.lines() {
         let trimmed = raw.split("//").next().unwrap_or(raw).trim();
         if trimmed.is_empty() {
             continue;
         }
-        if in_import_asset_brace {
+        if trimmed == "extern {" {
+            in_extern = true;
+            continue;
+        }
+        if in_asset_brace {
             let body = if let Some(before) = trimmed.strip_suffix('}') {
-                in_import_asset_brace = false;
+                in_asset_brace = false;
                 before
             } else {
                 trimmed
@@ -120,9 +131,12 @@ pub(crate) fn extract_imported_assets(source: &str) -> Vec<String> {
             push_asset_csv(body, &mut out);
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("import ") {
-            let rest = rest.trim();
-            if let Some(after_asset) = rest.strip_prefix("asset")
+        if in_extern {
+            if trimmed == "}" {
+                in_extern = false;
+                continue;
+            }
+            if let Some(after_asset) = trimmed.strip_prefix("asset")
                 && (after_asset.starts_with(char::is_whitespace) || after_asset.starts_with('{'))
             {
                 let after = after_asset.trim();
@@ -131,12 +145,8 @@ pub(crate) fn extract_imported_assets(source: &str) -> Vec<String> {
                         push_asset_csv(inner, &mut out);
                     } else {
                         push_asset_csv(after_brace, &mut out);
-                        in_import_asset_brace = true;
+                        in_asset_brace = true;
                     }
-                } else if let Some(sym) = after.split('=').next().map(str::trim)
-                    && !sym.is_empty()
-                {
-                    push_unique(&mut out, sym);
                 }
             }
         }
@@ -169,7 +179,8 @@ pub(crate) fn extract_block_names(source: &str, keyword: &str) -> Vec<String> {
     for raw in source.lines() {
         let trimmed = raw.trim();
         if let Some(rest) = trimmed.strip_prefix(&prefix).and_then(|s| s.strip_suffix('{')) {
-            let name = rest.split(':').next().unwrap_or(rest).trim();
+            let lhs = rest.split(':').next().unwrap_or(rest).trim();
+            let name = lhs.split('(').next().unwrap_or(lhs).trim();
             if !name.is_empty() && !name.contains(char::is_whitespace) {
                 names.push(name.to_string());
             }

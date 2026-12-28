@@ -1,4 +1,13 @@
 {
+  "Extern Block": {
+    "prefix": "extern",
+    "body": [
+      "extern {",
+      "    asset { ${1:orb_glow}, ${2:star_5} }",
+      "}"
+    ],
+    "description": "Declare host-provided visual assets, anchors, and entity tags"
+  },
   "Shot Template": {
     "prefix": "shot",
     "body": [
@@ -11,12 +20,34 @@
       "    asset: ${7:orb_glow}",
       "}"
     ],
-    "description": "Declare a reusable .dmk shot template"
+    "description": "Declare a pure static .dmk v0.2 shot template"
+  },
+  "Behavior Template": {
+    "prefix": "behavior",
+    "body": [
+      "behavior ${1:time_stop}(${2:stop_at}) {",
+      "    on spell_time(${2:stop_at}) {",
+      "        stop()",
+      "        emissive(${3:2.8})",
+      "    }",
+      "}"
+    ],
+    "description": "Declare a reusable parameterized .dmk v0.2 behavior"
+  },
+  "Main Entry": {
+    "prefix": "main",
+    "body": [
+      "@pose(${1|look,horizontal,world|})",
+      "main {",
+      "    emit(${2:ring_em}, at: ${3:0.0})",
+      "}"
+    ],
+    "description": "Declare the .dmk v0.2 main timeline entry point"
   },
   "Repeat Ring": {
     "prefix": "ring",
     "body": [
-      "repeat ${1:32} ring(radius: ${2:1.2}, at: ${3:0.0}, group: ${4:1}, mask: ${5:2}): alt(${6:shot_a}, ${7:shot_b})"
+      "repeat ${1:32} ring(radius: ${2:1.2}, group: ${3:1}, mask: ${4:2}): alt(${5:shot_a}, ${6:shot_b})"
     ],
     "description": "Emit a folded circular ring pattern"
   },

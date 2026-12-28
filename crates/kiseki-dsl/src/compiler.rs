@@ -13,8 +13,9 @@ use kiseki_ir::{
 /// Versioned header emitted with compiled `.kir` bytecode.
 pub use kiseki_ir::ProgramHeader;
 
-use crate::ast::{DmkModule, EmissionDecl, EmitterDecl, ShotDecl, TrajectoryExpr};
+use crate::ast::{DmkModule, EmissionDecl, EmitterDecl, ShotDecl, SpellTrigger, TrajectoryExpr};
 use crate::error::DslError;
+use crate::parser::behavior::merge_trigger_rule;
 use crate::parser::parse_dmk;
 use crate::sdf::{conservative_bounding_radius, lower_and_validate_sdf};
 
@@ -43,6 +44,7 @@ impl Default for CompileBudget {
 struct LoweredShot {
     segments: Vec<(f64, CurveTemplate)>,
     bursts: Vec<(f64, String)>,
+    spell_triggers: Vec<SpellTrigger>,
 }
 
 /// `O(1)` amortized structural deduplicator for [`CurveTemplate`] values.
@@ -223,6 +225,7 @@ pub fn lower_module_with_budget(
             LoweredShot {
                 segments,
                 bursts: shot.bursts.clone(),
+                spell_triggers: shot.spell_triggers.clone(),
             },
         );
     }
@@ -239,16 +242,6 @@ pub fn lower_module_with_budget(
         emitter_map.insert(emitter.name.clone(), emitter);
     }
 
-    let mut pattern_names: HashSet<&str> = HashSet::with_capacity(module.patterns.len());
-    for pattern in &module.patterns {
-        if !pattern_names.insert(pattern.name.as_str()) {
-            return Err(DslError::DuplicatePattern {
-                name: pattern.name.clone(),
-                line: pattern.line,
-            });
-        }
-    }
-
     let mut ctx = LoweringContext {
         shot_templates: &shot_templates,
         emitter_map: &emitter_map,
@@ -261,17 +254,12 @@ pub fn lower_module_with_budget(
         max_instances: budget.max_instances,
     };
 
-    // 1. Direct top-level `repeat ...` emissions.
-    for emission in &module.emissions {
-        ctx.lower_root_emission(emission, 1, 0.0, 0.0, 0.0, 0.0, Vec3::ZERO, 0.0)?;
-    }
-
-    // 2. Hierarchical `pattern` -> direct `emit` and/or `phase` -> `emit <emitter|shot>` schedules.
-    for pattern in &module.patterns {
-        let all_emits = pattern
+    // Lower `main` -> direct `emit(...)` and/or `phase` -> `emit(...)` schedules.
+    if let Some(main_decl) = &module.main {
+        let all_emits = main_decl
             .emits
             .iter()
-            .chain(pattern.phases.iter().flat_map(|phase| phase.emits.iter()));
+            .chain(main_decl.phases.iter().flat_map(|phase| phase.emits.iter()));
         for invoke in all_emits {
             if let Some(emitter) = emitter_map.get(&invoke.emitter) {
                 for emission in &emitter.emissions {
@@ -356,7 +344,7 @@ pub fn lower_module_with_budget(
         ctx.burst_ops,
         manifest,
     )
-    .with_pose(module.patterns.first().map(|p| p.pose).unwrap_or_default()))
+    .with_pose(module.main.as_ref().map(|m| m.pose).unwrap_or_default()))
 }
 
 struct LoweringContext<'a> {
@@ -393,6 +381,30 @@ impl<'a> LoweringContext<'a> {
                         line: emission.line,
                     });
                 }
+            }
+            return Ok(());
+        }
+
+        // If any branch uses `on spell_time(t)` and multiple waves have different birth times,
+        // split per wave so each wave gets its exact `at_local_t = t - t_wave`.
+        let has_spell_triggers = emission.branches.iter().any(|name| {
+            self.shot_templates
+                .get(name)
+                .is_some_and(|s| !s.spell_triggers.is_empty())
+        });
+        if has_spell_triggers && wave_count > 1 && wave_dt > 0.0 {
+            for w in 0..wave_count {
+                let w_f = f64::from(w);
+                self.lower_root_emission(
+                    emission,
+                    1,
+                    t_offset + w_f * wave_dt,
+                    0.0,
+                    phase_offset_deg + w_f * phase_step_deg,
+                    0.0,
+                    origin_offset,
+                    pitch_offset_deg,
+                )?;
             }
             return Ok(());
         }
@@ -455,6 +467,7 @@ impl<'a> LoweringContext<'a> {
         phase_step_deg: f64,
         burst_depth: u8,
     ) -> Result<EmitOp, DslError> {
+        let wave_t_start = emission.t_birth + t_offset;
         let mut branches = Vec::with_capacity(emission.branches.len());
         for branch_name in &emission.branches {
             let lowered = self
@@ -465,8 +478,91 @@ impl<'a> LoweringContext<'a> {
                     line: emission.line,
                 })?;
 
-            let mut segments = Vec::with_capacity(lowered.segments.len());
-            for (seg_t_offset, tpl) in &lowered.segments {
+            let mut resolved_bursts = lowered.bursts.clone();
+            let mut resolved_segments = lowered.segments.clone();
+            if !lowered.spell_triggers.is_empty() {
+                for st in &lowered.spell_triggers {
+                    match st {
+                        SpellTrigger::Patch {
+                            at_spell_t,
+                            patch,
+                            line,
+                        } => {
+                            let local_t = *at_spell_t - wave_t_start;
+                            if local_t <= 0.0 {
+                                return Err(DslError::Parse {
+                                    line: *line,
+                                    message: format!(
+                                        "on spell_time({at_spell_t}) must be strictly greater than projectile spawn time {wave_t_start:.4}"
+                                    ),
+                                });
+                            }
+                            for (_, tpl) in &mut resolved_segments {
+                                merge_trigger_rule(
+                                    &mut tpl.triggers,
+                                    kiseki_ir::TriggerRule::TimedPatch {
+                                        at_local_t: local_t,
+                                        patch: *patch,
+                                    },
+                                    *line,
+                                )?;
+                            }
+                        }
+                        SpellTrigger::Homing {
+                            at_spell_t,
+                            target_tag,
+                            speed,
+                            line,
+                        } => {
+                            let local_t = *at_spell_t - wave_t_start;
+                            if local_t <= 0.0 {
+                                return Err(DslError::Parse {
+                                    line: *line,
+                                    message: format!(
+                                        "on spell_time({at_spell_t}) must be strictly greater than projectile spawn time {wave_t_start:.4}"
+                                    ),
+                                });
+                            }
+                            for (_, tpl) in &mut resolved_segments {
+                                merge_trigger_rule(
+                                    &mut tpl.triggers,
+                                    kiseki_ir::TriggerRule::Homing {
+                                        at_local_t: local_t,
+                                        target_tag: target_tag.clone(),
+                                        speed: *speed,
+                                    },
+                                    *line,
+                                )?;
+                            }
+                        }
+                        SpellTrigger::Burst {
+                            at_spell_t,
+                            emitter,
+                            line,
+                        } => {
+                            let local_t = *at_spell_t - wave_t_start;
+                            if local_t <= 0.0 {
+                                return Err(DslError::Parse {
+                                    line: *line,
+                                    message: format!(
+                                        "on spell_time({at_spell_t}) must be strictly greater than projectile spawn time {wave_t_start:.4}"
+                                    ),
+                                });
+                            }
+                            resolved_bursts.push((local_t, emitter.clone()));
+                        }
+                    }
+                }
+                if let Some(min_burst) = resolved_bursts.iter().map(|(t, _)| *t).reduce(f64::min)
+                    && resolved_segments.len() == 1
+                {
+                    resolved_segments[0].1.lifetime =
+                        resolved_segments[0].1.lifetime.min(min_burst);
+                }
+            }
+
+            let mut segments = Vec::with_capacity(resolved_segments.len());
+            for (seg_t_offset, tpl) in &resolved_segments {
                 let template_id = self.interner.intern(tpl);
                 segments.push(BranchSegment {
                     t_offset: *seg_t_offset,
@@ -475,8 +571,8 @@ impl<'a> LoweringContext<'a> {
             }
 
             let mut bursts = Vec::new();
-            if !lowered.bursts.is_empty() && burst_depth < MAX_BURST_DEPTH {
-                for (t_burst, child_name) in &lowered.bursts {
+            if !resolved_bursts.is_empty() && burst_depth < MAX_BURST_DEPTH {
+                for (t_burst, child_name) in &resolved_bursts {
                     let child_emitter = self.emitter_map.get(child_name).ok_or_else(|| {
                         DslError::UnknownEmitter {
                             name: child_name.clone(),

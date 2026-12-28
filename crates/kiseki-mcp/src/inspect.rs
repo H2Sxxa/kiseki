@@ -166,7 +166,7 @@ pub fn inspect_spell_simulation(
         .load_kir_into_world_with_bindings(&mut sim, &kir_bytes, &bindings)
         .map_err(|err| format!("failed to load spell into simulation world: {err}"))?;
 
-    let mut replay_log = compiled_world.compile_replay_log(&sim);
+    let replay_log = compiled_world.compile_replay_log(&sim);
     let mut env = compiled_world.build_environment_at(0.0);
     replay_log
         .replay_all(&mut sim, &mut env)
@@ -180,6 +180,7 @@ pub fn inspect_spell_simulation(
         .unwrap_or(estimated_duration)
         .max(estimated_duration);
 
+    let mut trigger_log = kiseki_core::ReplayLog::new();
     if eval_end > 0.0 {
         let mut barrier = WallBarrier::new();
         let advancement = AdvancementConfig {
@@ -187,10 +188,10 @@ pub fn inspect_spell_simulation(
             epsilon: 1e-4,
             normal_epsilon: 1e-3,
         };
-        sim.evaluate_triggers_up_to(&mut env, &mut barrier, &advancement, eval_end, &mut replay_log)
+        sim.evaluate_triggers_up_to(&mut env, &mut barrier, &advancement, eval_end, &mut trigger_log)
             .map_err(|err| format!("failed to evaluate runtime triggers: {err}"))?;
     }
-    let replay_events = replay_log.events().len();
+    let replay_events = replay_log.events().len() + trigger_log.events().len();
 
     let times: Vec<f64> = match sample_times {
         Some(ts) if !ts.is_empty() => ts.iter().copied().filter(|t| t.is_finite() && *t >= 0.0).collect(),

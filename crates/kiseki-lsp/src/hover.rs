@@ -104,7 +104,7 @@ pub fn rich_hover_dmk(source: &str, position: Position) -> Option<RichHoverDoc> 
                     ("units / wave".to_owned(), format!("{total_per_wave}")),
                 ],
                 example: Some(format!(
-                    "emit {}(at: 0.0, repeat: 3, every: 1.0)",
+                    "emit({}, at: 0.0, repeat: 3, every: 1.0)",
                     emitter.name
                 )),
             });

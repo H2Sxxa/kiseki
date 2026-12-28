@@ -103,12 +103,15 @@ fn error_line_zero_based(err: &DslError, source: &str) -> u32 {
         DslError::Parse { line, .. }
         | DslError::UnknownShot { line, .. }
         | DslError::DuplicateShot { line, .. }
+        | DslError::UnknownBehavior { line, .. }
+        | DslError::DuplicateBehavior { line, .. }
+        | DslError::TriggerConflict { line, .. }
         | DslError::UnknownAsset { line, .. }
         | DslError::UnknownAnchor { line, .. }
         | DslError::UnknownTag { line, .. }
         | DslError::UnknownEmitter { line, .. }
         | DslError::DuplicateEmitter { line, .. }
-        | DslError::DuplicatePattern { line, .. }
+        | DslError::DuplicateMain { line, .. }
         | DslError::BudgetExceeded { line, .. } => line.saturating_sub(1) as u32,
         DslError::MissingField { shot, .. } => find_shot_line(source, shot).unwrap_or(0),
         DslError::Ir(_) => source

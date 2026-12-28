@@ -50,7 +50,7 @@ fn initialize_resources_prompts_and_tools_listing() {
         }),
     );
     let text = read["result"]["contents"][0]["text"].as_str().expect("guide markdown");
-    assert!(text.contains("import asset"));
+    assert!(text.contains("extern {"));
 
     let prompts = call(
         &server,
@@ -182,7 +182,7 @@ fn validate_and_inspect_real_sentinel_prism_spell_and_world() {
             }
         }),
     );
-    assert_eq!(inspect["result"]["isError"], false);
+    assert_eq!(inspect["result"]["isError"], false, "inspect={inspect}");
     let rep: Value = serde_json::from_str(
         inspect["result"]["content"][0]["text"].as_str().expect("text"),
     )

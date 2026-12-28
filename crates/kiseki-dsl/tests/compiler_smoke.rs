@@ -1,5 +1,5 @@
-//! Phase 5 exit-gate smoke tests: isomorphic `Repeat` branch folding and compile-time
-//! Lipschitz validation in `kiseki-dsl`.
+//! Phase 5 exit-gate smoke tests: isomorphic `repeat` branch folding and compile-time
+//! Lipschitz validation in `kiseki-dsl` v0.2.
 
 use kiseki_dsl::{DslError, compile_dmk_to_kir, compile_dmk_to_program};
 use kiseki_ir::{CURRENT_SCHEMA_VERSION, IrError, KirProgram};
@@ -24,8 +24,12 @@ fn alternating_repeat_ring_folds_into_at_most_two_shared_templates() {
             emissive: 2.0
         }
 
-        repeat 32 ring(radius: 1.5, at: 0.0, group: 1, mask: 2) {
-            alt(red_orb, blue_lance)
+        emitter dual_ring {
+            repeat 32 ring(radius: 1.5, group: 1, mask: 2): alt(red_orb, blue_lance)
+        }
+
+        main {
+            emit(dual_ring, at: 0.0)
         }
     "#;
 
@@ -55,8 +59,12 @@ fn unprovable_lipschitz_expression_fails_at_compile_time() {
             lifetime: 3.0
         }
 
-        repeat 4 ring(radius: 1.0, at: 0.0) {
-            emit(unprovable_shot)
+        emitter ring_em {
+            repeat 4 ring(radius: 1.0): unprovable_shot
+        }
+
+        main {
+            emit(ring_em, at: 0.0)
         }
     "#;
 
@@ -77,8 +85,12 @@ fn unprovable_lipschitz_expression_fails_at_compile_time() {
             lifetime: 3.0
         }
 
-        repeat 4 ring(radius: 1.0, at: 0.0) {
-            emit(bounded_warp_shot)
+        emitter ring_em {
+            repeat 4 ring(radius: 1.0): bounded_warp_shot
+        }
+
+        main {
+            emit(ring_em, at: 0.0)
         }
     "#;
     let program = compile_dmk_to_program(explicit_source).expect("explicit bound compiles");

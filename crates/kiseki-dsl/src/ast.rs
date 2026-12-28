@@ -1,12 +1,12 @@
-//! Syntax tree for declarative `.dmk` patterns, emitters, shots, phases, and SDF expressions.
+//! Syntax tree for declarative `.dmk` v0.2 modules, shots, behaviors, emitters, phases, and SDF expressions.
 
+pub use kiseki_ir::SpawnPattern;
 use kiseki_ir::{
     AttachMode, BindingKind, ColorCycle, HitPolicy, LifecycleEnvelope, PoseMode, ScaleSpec,
-    TriggerRule, Vec3,
+    TriggerPatch, TriggerRule, Vec3,
 };
-pub use kiseki_ir::SpawnPattern;
 
-/// Static resource or parameter binding declaration from `import <kind> ...`.
+/// Static resource, anchor, material, or `main(...)` parameter binding declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BindingDecl {
     /// 1-based declaration line number.
@@ -15,27 +15,59 @@ pub struct BindingDecl {
     pub kind: BindingKind,
     /// Author-chosen opaque symbol name.
     pub symbol: String,
-    /// `true` for `required`, `false` for `optional`.
+    /// `true` for required (no default), `false` for optional (has default value).
     pub required: bool,
-    /// Explicit deterministic default value (required when `required == false`).
+    /// Explicit deterministic default value (present when `required == false`).
     pub default_value: Option<f64>,
 }
 
-/// Top-level parsed `.dmk` module.
+/// Global spell-clock trigger rule resolved against each emission wave's birth timestamp during lowering.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SpellTrigger {
+    /// Applies a [`TriggerPatch`] at global spell time `at_spell_t`.
+    Patch {
+        /// Global spell timestamp in seconds.
+        at_spell_t: f64,
+        /// Dynamic trajectory, appearance, or lifecycle patch.
+        patch: TriggerPatch,
+        /// 1-based source line number.
+        line: usize,
+    },
+    /// Re-aims toward a snapshot-tracked target tag at global spell time `at_spell_t`.
+    Homing {
+        /// Global spell timestamp in seconds.
+        at_spell_t: f64,
+        /// Target entity tag resolved from the host's `EntitySnapshot`.
+        target_tag: String,
+        /// Outgoing linear speed in world units/second (`> 0.0`).
+        speed: f64,
+        /// 1-based source line number.
+        line: usize,
+    },
+    /// Compile-time 1->N burst split at global spell time `at_spell_t`.
+    Burst {
+        /// Global spell timestamp in seconds.
+        at_spell_t: f64,
+        /// Resolved child emitter identifier.
+        emitter: String,
+        /// 1-based source line number.
+        line: usize,
+    },
+}
+
+/// Top-level parsed `.dmk` v0.2 module.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DmkModule {
-    /// Static resource and parameter binding declarations.
+    /// Static resource, anchor, material, and `main(...)` parameter binding declarations.
     pub bindings: Vec<BindingDecl>,
-    /// Required entity tags declared via `import tag { ... }`.
+    /// Required entity tags declared via `extern { tag { ... } }`.
     pub required_tags: Vec<String>,
-    /// Named `shot` template declarations.
+    /// Named `shot` template declarations (including compile-time instantiated shots).
     pub shots: Vec<ShotDecl>,
-    /// Named reusable `emitter` declarations.
+    /// Named reusable `emitter` declarations (including compile-time instantiated emitters).
     pub emitters: Vec<EmitterDecl>,
-    /// Top-level `pattern` timeline declarations.
-    pub patterns: Vec<PatternDecl>,
-    /// Direct top-level emission directives (`repeat ...`).
-    pub emissions: Vec<EmissionDecl>,
+    /// Optional single `main` timeline entry point (absent in pure library modules).
+    pub main: Option<MainDecl>,
 }
 
 /// Declarative closed-form trajectory expression in `.dmk`.
@@ -140,7 +172,7 @@ pub enum SdfExpr {
     },
 }
 
-/// Named `shot` template declaration in `.dmk`.
+/// Named `shot` template declaration in `.dmk` (pure static blueprint plus composed behaviors).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShotDecl {
     /// Template identifier.
@@ -165,11 +197,13 @@ pub struct ShotDecl {
     pub attach_mode: AttachMode,
     /// Optional symbolic anchor name (`anchor: <sym>` or `spawn_origin: <sym>`) resolved via `HostBindings`.
     pub anchor_symbol: Option<String>,
-    /// Declarative trigger rules attached to this shot (e.g. `on wall_hit: reflect(...)`).
+    /// Local-time / proximity / wall-hit trigger rules attached via `with <behavior>`.
     pub triggers: Vec<TriggerRule>,
-    /// Optional closed-form periodic multi-color / flash palette.
+    /// Global spell-clock trigger rules resolved per emission wave during lowering.
+    pub spell_triggers: Vec<SpellTrigger>,
+    /// Optional closed-form periodic multi-color / flash palette (`color: cycle(...)`).
     pub color_cycle: Option<ColorCycle>,
-    /// Optional closed-form lifecycle envelope (`telegraph` -> `expand` -> `hold` -> `collapse`).
+    /// Optional closed-form lifecycle envelope (`lifetime: envelope(...)`).
     pub envelope: Option<LifecycleEnvelope>,
     /// Entity collision and despawn policy (`Despawn`, `Pierce`, or `None`).
     pub hit_policy: HitPolicy,
@@ -177,11 +211,11 @@ pub struct ShotDecl {
     pub scale: ScaleSpec,
     /// Optional visual spin angular velocity in radians/second (`0.0` = none).
     pub spin_rad: f32,
-    /// Compile-time 1->N burst splits (`on time(t): burst(child_emitter)`).
+    /// Compile-time 1->N burst splits (`on time(t) { burst(child_emitter) }`).
     pub bursts: Vec<(f64, String)>,
 }
 
-/// `repeat <count> <pattern>(...) { alt(...) | emit(...) }` declaration.
+/// `repeat <count> <pattern>(...): <shot_expr>` declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EmissionDecl {
     /// 1-based declaration line number.
@@ -200,7 +234,7 @@ pub struct EmissionDecl {
     pub branches: Vec<String>,
 }
 
-/// Named reusable `emitter <name> { ... }` declaration.
+/// Named reusable `emitter` declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EmitterDecl {
     /// Emitter identifier.
@@ -211,7 +245,7 @@ pub struct EmitterDecl {
     pub emissions: Vec<EmissionDecl>,
 }
 
-/// Scheduled invocation of a named `emitter` or `shot` inside a `pattern` or `phase`.
+/// Scheduled `emit(target, ...)` invocation inside `main` or a `phase`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhaseEmitDecl {
     /// 1-based invocation line number.
@@ -236,28 +270,26 @@ pub struct PhaseEmitDecl {
     pub pitch_deg: f64,
 }
 
-/// Named phase within a `pattern` timeline.
+/// Named phase within `main`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhaseDecl {
     /// Phase identifier.
     pub name: String,
     /// 1-based declaration line number.
     pub line: usize,
-    /// Ordered emitter or shot invocations in this phase.
+    /// Ordered `emit(...)` invocations in this phase.
     pub emits: Vec<PhaseEmitDecl>,
 }
 
-/// Top-level `pattern <name> { ... }` danmaku program declaration.
+/// Top-level `[@pose(...)] main[(params)] { ... }` entry point declaration.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PatternDecl {
-    /// Pattern identifier.
-    pub name: String,
+pub struct MainDecl {
     /// 1-based declaration line number.
     pub line: usize,
-    /// Pattern-level host orientation policy (`look`, `horizontal`, or `world`).
+    /// Program-level host orientation policy (`look`, `horizontal`, or `world`).
     pub pose: PoseMode,
-    /// Direct top-level `emit` invocations (shorthand for single-stage patterns).
+    /// Direct top-level `emit(...)` invocations (shorthand for single-stage spells).
     pub emits: Vec<PhaseEmitDecl>,
-    /// Ordered named phases for multi-stage patterns.
+    /// Ordered named phases for multi-stage spells.
     pub phases: Vec<PhaseDecl>,
 }

@@ -28,13 +28,15 @@ Kiseki Studio supports switching live between two styles (`studio_control(render
 2. **`2d` (`billboard`)**: Classic STG camera-facing procedural SDF billboards with optional 3D sphere impostor shading.
 
 ## 3. Custom PNG Texture Proxies (`// @texture`)
-Kiseki Studio lets you preview custom `import asset { ... }` symbols with local PNG textures — zero JSON or 3D model format lock-in, working identically on Desktop and Web/WASM:
+Kiseki Studio lets you preview custom `extern { asset { ... } }` symbols with local PNG textures — zero JSON or 3D model format lock-in, working identically on Desktop and Web/WASM:
 
 ```dmk
 // @texture fake_lunar ./fake_lunar.png sphere
 // @texture magic_circle textures/circle.png quad
 // @texture custom_orb textures/orb.png
-import asset { fake_lunar, magic_circle, custom_orb }
+extern {
+    asset { fake_lunar, magic_circle, custom_orb }
+}
 ```
 
 - **Carriers** (optional 3rd argument):
@@ -56,5 +58,5 @@ import asset { fake_lunar, magic_circle, custom_orb }
 // @atlas 21 = hex_rune
 ```
 
-- Then import them in `.dmk`: `import asset { sakura_petal }`.
+- Then declare them in `.dmk`: `extern { asset { sakura_petal } }`.
 - Keep vertex input locations `0..=4` and `@group(0) @binding(0)` `CameraUniform` intact so Studio can hot-reload the shader cleanly.

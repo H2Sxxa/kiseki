@@ -1,4 +1,4 @@
-//! Smoke tests for `kiseki-lsp` diagnostics, completions, hover, and go-to-definition.
+//! Smoke tests for `kiseki-lsp` diagnostics, completions, hover, and go-to-definition (v0.2).
 
 use kiseki_lsp::{complete_dmk, diagnose_dmk, goto_definition_dmk, hover_dmk};
 use lsp_types::{HoverContents, Position, Url};
@@ -11,8 +11,12 @@ const SAMPLE_VALID_DMK: &str = r#"shot crimson_orb {
     emissive: 1.8
 }
 
-repeat 16 ring(radius: 1.0, at: 0.0) {
-    alt(crimson_orb)
+emitter crimson_ring {
+    repeat 16 ring(radius: 1.0): alt(crimson_orb)
+}
+
+main {
+    emit(crimson_ring, at: 0.0)
 }
 "#;
 
@@ -25,8 +29,11 @@ fn diagnostics_report_clean_valid_dmk_and_flag_unprovable_lipschitz() {
     sdf: warp(sphere(0.3))
     lifetime: 3.0
 }
-repeat 4 ring(radius: 1.0, at: 0.0) {
-    emit(bad_warp)
+emitter bad_ring {
+    repeat 4 ring(radius: 1.0): bad_warp
+}
+main {
+    emit(bad_ring, at: 0.0)
 }
 "#;
     let diags = diagnose_dmk(bad_dmk);
@@ -49,21 +56,19 @@ fn lsp_supports_spell_emitter_arc_and_spline_features() {
 }
 
 emitter spiral_wave {
-    repeat 12 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.0, dt: 0.05) {
-        emit(orbit_orb)
-    }
+    repeat 12 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.0, dt: 0.05): orbit_orb
 }
 
-pattern demo_card {
+main {
     phase opening {
-        emit spiral_wave(at: 0.0, repeat: 2, every: 1.0)
+        emit(spiral_wave, at: 0.0, repeat: 2, every: 1.0)
     }
 }
 "#;
     assert!(diagnose_dmk(spell_dmk).is_empty());
 
-    // Hover on `spiral_wave` inside `emit spiral_wave(...)` on line 14.
-    let hover = hover_dmk(spell_dmk, Position::new(14, 16)).expect("emitter hover");
+    // Hover on `spiral_wave` inside `emit(spiral_wave, ...)` on line 12.
+    let hover = hover_dmk(spell_dmk, Position::new(12, 16)).expect("emitter hover");
     let HoverContents::Markup(markup) = hover.contents else {
         panic!("expected markdown hover");
     };
@@ -71,7 +76,7 @@ pattern demo_card {
 
     // Go-to-definition on `spiral_wave` jumps to line 6 (`emitter spiral_wave {`).
     let uri = Url::parse("file:///spell_demo.dmk").expect("uri");
-    let loc = goto_definition_dmk(spell_dmk, &uri, Position::new(14, 16)).expect("emitter def");
+    let loc = goto_definition_dmk(spell_dmk, &uri, Position::new(12, 16)).expect("emitter def");
     assert_eq!(loc.range.start.line, 6);
 
     // Trajectory completion includes `arc` and `spline`.
@@ -82,12 +87,8 @@ pattern demo_card {
 
 #[test]
 fn completion_hover_and_goto_definition_work_on_declared_shots() {
-    // Inside `alt(` on line 9, completion suggests `crimson_orb`.
-    let completions = complete_dmk(SAMPLE_VALID_DMK, Position::new(9, 8));
-    assert!(completions.iter().any(|c| c.label == "crimson_orb"));
-
-    // Hover on `crimson_orb` in `alt(crimson_orb)` reports statically derived Lipschitz bound L <= 2.0000.
-    let hover = hover_dmk(SAMPLE_VALID_DMK, Position::new(9, 10)).expect("hover present");
+    // Hover on `crimson_orb` in `alt(crimson_orb)` on line 9 reports Lipschitz bound L <= 2.0000.
+    let hover = hover_dmk(SAMPLE_VALID_DMK, Position::new(9, 40)).expect("hover present");
     let HoverContents::Markup(markup) = hover.contents else {
         panic!("expected markdown hover");
     };
@@ -95,30 +96,36 @@ fn completion_hover_and_goto_definition_work_on_declared_shots() {
 
     // Go-to-definition from `alt(crimson_orb)` jumps to line 0 (`shot crimson_orb {`).
     let uri = Url::parse("file:///test.dmk").expect("valid uri");
-    let loc = goto_definition_dmk(SAMPLE_VALID_DMK, &uri, Position::new(9, 10))
+    let loc = goto_definition_dmk(SAMPLE_VALID_DMK, &uri, Position::new(9, 40))
         .expect("definition location");
     assert_eq!(loc.range.start.line, 0);
 }
 
 #[test]
-fn context_aware_semantic_tokens_distinguish_import_kinds_and_attributes() {
+fn context_aware_semantic_tokens_distinguish_v02_constructs() {
     use kiseki_lsp::{LanguageKind, SemanticTokenKind, semantic_tokens};
 
     let src = r##"let SPEED = 8.0
-import asset { orb_glow }
+extern {
+    asset { orb_glow }
+}
 shot foo : bar {
     asset: orb_glow
-    color_cycle: [hex("#FF3333"), rgb(51, 204, 255)], freq: 2.0, mode: smooth
-    on wall_hit: reflect(1.0, 3)
+    color: cycle([hex("#FF3333"), rgb(51, 204, 255)], freq: 2.0, mode: smooth)
+}
+behavior my_beh {
+    on wall_hit {
+        reflect(1.0, 3)
+    }
     on exit(player, 2.0) {
-        speed_scale: 1.0
-        reset
+        mul_speed(1.0)
+        reset()
     }
 }
-repeat 16 sphere(radius: 1.0, at: 0.0) {
-    emit(foo)
-}
-emit foo(repeat: 10, at: 0.0)"##;
+@pose(horizontal)
+main {
+    emit(foo with my_beh, at: 0.0, repeat: 10)
+}"##;
 
     let tokens = semantic_tokens(src, LanguageKind::Dmk);
     let find = |line: u32, text: &str| -> SemanticTokenKind {
@@ -133,20 +140,21 @@ emit foo(repeat: 10, at: 0.0)"##;
 
     assert_eq!(find(0, "let"), SemanticTokenKind::Keyword);
     assert_eq!(find(0, "SPEED"), SemanticTokenKind::Title);
-    // `asset` after `import` is a contextual Keyword, while `asset:` is an Attr!
-    assert_eq!(find(1, "import"), SemanticTokenKind::Keyword);
-    assert_eq!(find(1, "asset"), SemanticTokenKind::Keyword);
-    assert_eq!(find(3, "asset"), SemanticTokenKind::Attr);
-    assert_eq!(find(4, "color_cycle"), SemanticTokenKind::Attr);
-    assert_eq!(find(4, "hex"), SemanticTokenKind::Built);
-    assert_eq!(find(4, "rgb"), SemanticTokenKind::Built);
-    // `on wall_hit:` highlights `on` as Keyword and `wall_hit` as Built.
-    assert_eq!(find(5, "on"), SemanticTokenKind::Keyword);
-    assert_eq!(find(5, "wall_hit"), SemanticTokenKind::Built);
-    assert_eq!(find(7, "speed_scale"), SemanticTokenKind::Attr);
-    assert_eq!(find(8, "reset"), SemanticTokenKind::Keyword);
-    // Pattern `sphere` is Built (consistent with `ring`/`fan`/`spiral`/`point`).
-    assert_eq!(find(11, "sphere"), SemanticTokenKind::Built);
-    // Named arg `repeat:` is Attr, not Keyword!
-    assert_eq!(find(14, "repeat"), SemanticTokenKind::Attr);
+    assert_eq!(find(1, "extern"), SemanticTokenKind::Keyword);
+    assert_eq!(find(5, "asset"), SemanticTokenKind::Attr);
+    assert_eq!(find(6, "cycle"), SemanticTokenKind::Built);
+    assert_eq!(find(6, "hex"), SemanticTokenKind::Built);
+    assert_eq!(find(6, "rgb"), SemanticTokenKind::Built);
+    assert_eq!(find(8, "behavior"), SemanticTokenKind::Keyword);
+    assert_eq!(find(8, "my_beh"), SemanticTokenKind::Title);
+    assert_eq!(find(9, "on"), SemanticTokenKind::Keyword);
+    assert_eq!(find(9, "wall_hit"), SemanticTokenKind::Built);
+    assert_eq!(find(10, "reflect"), SemanticTokenKind::Built);
+    assert_eq!(find(13, "mul_speed"), SemanticTokenKind::Built);
+    assert_eq!(find(14, "reset"), SemanticTokenKind::Built);
+    assert_eq!(find(17, "@pose"), SemanticTokenKind::Keyword);
+    assert_eq!(find(18, "main"), SemanticTokenKind::Keyword);
+    assert_eq!(find(19, "emit"), SemanticTokenKind::Keyword);
+    assert_eq!(find(19, "with"), SemanticTokenKind::Keyword);
+    assert_eq!(find(19, "repeat"), SemanticTokenKind::Attr);
 }

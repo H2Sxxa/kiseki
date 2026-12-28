@@ -157,6 +157,20 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 continue;
             }
 
+            // Annotation (`@pose(...)`)
+            if b == b'@' && lang == LanguageKind::Dmk {
+                let start = i;
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                push_span(&mut out, start, i, SemanticTokenKind::Keyword);
+                expect_decl_title = false;
+                expect_import_kind = false;
+                after_on = false;
+                continue;
+            }
+
             // Identifier / keyword / builtin / attribute / declaration title
             if b.is_ascii_alphabetic() || b == b'_' {
                 let start = i;
@@ -183,7 +197,10 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                     expect_import_kind = false;
                     after_on = false;
-                } else if after_on && lang == LanguageKind::Dmk && word == "wall_hit" {
+                } else if after_on
+                    && lang == LanguageKind::Dmk
+                    && matches!(word, "wall_hit" | "spawn")
+                {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     after_on = false;
                 } else if followed_by_colon {
@@ -193,7 +210,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 } else if is_keyword(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                     expect_decl_title = is_decl_head(word, lang);
-                    expect_import_kind = lang == LanguageKind::Dmk && word == "import";
+                    expect_import_kind = lang == LanguageKind::Dmk && word == "extern";
                     after_on = lang == LanguageKind::Dmk && word == "on";
                 } else if is_builtin(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
@@ -241,19 +258,19 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
         LanguageKind::Dmk => matches!(
             word,
             "let"
-                | "import"
+                | "extern"
                 | "shot"
+                | "behavior"
                 | "emitter"
-                | "pattern"
+                | "main"
                 | "phase"
                 | "for"
                 | "in"
                 | "repeat"
                 | "emit"
                 | "alt"
+                | "with"
                 | "on"
-                | "kill"
-                | "reset"
         ),
         LanguageKind::World => matches!(
             word,
@@ -274,7 +291,7 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
 
 fn is_decl_head(word: &str, lang: LanguageKind) -> bool {
     match lang {
-        LanguageKind::Dmk => matches!(word, "let" | "shot" | "emitter" | "pattern" | "phase"),
+        LanguageKind::Dmk => matches!(word, "let" | "shot" | "behavior" | "emitter" | "phase"),
         LanguageKind::World => matches!(word, "world" | "entity" | "solid"),
     }
 }
@@ -309,11 +326,26 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "enter"
                 | "exit"
                 | "time"
+                | "spell_time"
+                | "spawn"
                 | "wall_hit"
+                | "stop"
+                | "speed"
+                | "mul_speed"
+                | "omega"
+                | "mul_omega"
                 | "reflect"
                 | "homing"
                 | "burst"
                 | "turn"
+                | "color"
+                | "emissive"
+                | "scale"
+                | "scale_rate"
+                | "kill"
+                | "reset"
+                | "cycle"
+                | "envelope"
                 | "rgb"
                 | "rgba"
                 | "hsv"

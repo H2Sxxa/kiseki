@@ -2,7 +2,9 @@
 // visual charge patterns (`hit: none`), and wave/fan projectile barrages.
 // @world master_spark
 
-import asset { orb_glow, star_5, diamond, energy_ring, sparkle_4, beam_rainbow, beam_laser }
+extern {
+    asset { orb_glow, star_5, diamond, energy_ring, sparkle_4, beam_rainbow, beam_laser }
+}
 
 let BEAM_LEN = 44.0
 let STAR_SPEED = lerp(9.0, 12.6, 0.5)
@@ -47,8 +49,7 @@ shot charge_mote {
 shot spark_main_beam {
     trajectory: static()
     sdf: beam(length: BEAM_LEN, radius: 1.75)
-    lifetime: 6.9
-    envelope: (telegraph: 1.35, expand: 0.18, collapse: 0.35)
+    lifetime: envelope(6.9, telegraph: 1.35, expand: 0.18, collapse: 0.35)
     color: rgb(255, 250, 240)
     emissive: 3.6
     asset: beam_rainbow
@@ -68,8 +69,7 @@ shot spark_shock_ring {
 shot loose_laser_cyan {
     trajectory: linear(18.0)
     sdf: beam(length: 3.4, radius: 0.14, centered: true)
-    lifetime: 2.2
-    envelope: (expand: 0.08, collapse: 0.16)
+    lifetime: envelope(2.2, expand: 0.08, collapse: 0.16)
     color: CYAN
     emissive: 2.8
     asset: beam_laser
@@ -83,7 +83,7 @@ shot loose_laser_magenta : loose_laser_cyan {
 
 // Parameterized star & cascade projectiles (`hit: despawn` by default)
 
-shot star_bullet(hue, spd, vy) {
+shot star_bullet(hue, spd = STAR_SPEED, vy = 0.0) {
     trajectory: linear((spd, vy, 0.0))
     sdf: sphere(0.30)
     lifetime: 2.4
@@ -162,26 +162,26 @@ emitter finale_nova {
     repeat 28 ring(radius: 0.6, phase: 0.0): alt(finale_star, star_bullet(188.0, STAR_SPEED, 0.14), star_bullet(324.0, STAR_SPEED * 0.92, -0.22))
 }
 
-// Pattern timeline
+// Spell timeline
 
-pattern master_spark {
+main {
     phase charge {
-        emit charge_seal(at: 0.0)
-        emit spark_main_beam(at: 0.05)
+        emit(charge_seal, at: 0.0)
+        emit(spark_main_beam, at: 0.05)
     }
 
     phase spark_blast {
-        emit spark_shock_ring(at: 1.45, repeat: 14, every: 0.36)
-        emit flanking_lasers(at: 1.48, repeat: 10, every: 0.50)
+        emit(spark_shock_ring, at: 1.45, repeat: 14, every: 0.36)
+        emit(flanking_lasers, at: 1.48, repeat: 10, every: 0.50)
     }
 
     phase star_storm {
-        emit star_cone_fast(at: 1.55, repeat: 20, every: 0.25)
-        emit star_cascade_wide(at: 1.80, repeat: 14, every: 0.36)
-        emit star_ribbons(at: 1.70, repeat: 12, every: 0.42)
+        emit(star_cone_fast, at: 1.55, repeat: 20, every: 0.25)
+        emit(star_cascade_wide, at: 1.80, repeat: 14, every: 0.36)
+        emit(star_ribbons, at: 1.70, repeat: 12, every: 0.42)
     }
 
     phase afterglow {
-        emit finale_nova(at: 6.95, repeat: 2, every: 0.45, phase_step: 9.0)
+        emit(finale_nova, at: 6.95, repeat: 2, every: 0.45, phase_step: 9.0)
     }
 }

@@ -4,7 +4,7 @@
   "scopeName": "source.dmk",
   "patterns": [
     { "include": "#comments" },
-    { "include": "#imports" },
+    { "include": "#annotations" },
     { "include": "#declarations" },
     { "include": "#trigger-events" },
     { "include": "#fields" },
@@ -17,7 +17,7 @@
     "comments": {
       "patterns": [
         {
-          "match": "(//\\s*)(@(?:world|shader))(\\s+\\S+)?(.*)$",
+          "match": "(//\\s*)(@(?:world|shader|texture|param|tag|anchor))(\\s+\\S+)?(.*)$",
           "captures": {
             "1": { "name": "comment.line.double-slash.dmk" },
             "2": { "name": "keyword.control.directive.dmk" },
@@ -31,13 +31,13 @@
         }
       ]
     },
-    "imports": {
+    "annotations": {
       "patterns": [
         {
-          "match": "\\b(import)\\s+(asset|material|param|parameter|anchor|tag)\\b",
+          "match": "(@pose)\\s*(\\()\\s*(look|horizontal|world)\\s*(\\))",
           "captures": {
-            "1": { "name": "keyword.control.import.dmk" },
-            "2": { "name": "keyword.other.binding-kind.dmk" }
+            "1": { "name": "keyword.control.directive.dmk" },
+            "3": { "name": "constant.language.dmk" }
           }
         }
       ]
@@ -54,7 +54,7 @@
           }
         },
         {
-          "match": "\\b(let|emitter|pattern|spell|phase)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(let|behavior|emitter|phase)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.dmk" },
             "2": { "name": "entity.name.type.dmk" }
@@ -65,11 +65,10 @@
     "trigger-events": {
       "patterns": [
         {
-          "match": "\\b(on)\\s+(wall_hit)\\s*(:)",
+          "match": "\\b(on)\\s+(wall_hit|spawn)\\b",
           "captures": {
             "1": { "name": "keyword.control.dmk" },
-            "2": { "name": "support.function.trigger.dmk" },
-            "3": { "name": "punctuation.separator.key-value.dmk" }
+            "2": { "name": "support.function.trigger.dmk" }
           }
         }
       ]
@@ -89,7 +88,7 @@
       "patterns": [
         {
           "name": "keyword.control.dmk",
-          "match": "\\b(let|import|shot|emitter|pattern|spell|phase|for|in|repeat|alt|emit|on|kill|reset)\\b"
+          "match": "\\b(extern|let|shot|behavior|emitter|main|phase|for|in|repeat|alt|emit|with|on)\\b"
         }
       ]
     },
@@ -101,7 +100,7 @@
         },
         {
           "name": "support.function.sdf.dmk",
-          "match": "\\b(sphere|capsule|beam|union|smooth_union|domain_scale|output_scale|warp)\\b(?=\\s*\\()"
+          "match": "\\b(sphere|capsule|beam|ring|union|smooth_union|domain_scale|output_scale|warp)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.pattern.dmk",
@@ -109,7 +108,7 @@
         },
         {
           "name": "support.function.trigger.dmk",
-          "match": "\\b(enter|exit|time|reflect|homing|burst|turn)\\b(?=\\s*\\()"
+          "match": "\\b(enter|exit|time|spell_time|stop|speed|mul_speed|omega|mul_omega|reflect|homing|burst|turn|color|emissive|scale|scale_rate|reset|kill|cycle|envelope)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.color.dmk",

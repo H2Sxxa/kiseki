@@ -1,4 +1,4 @@
-//! Typed, contextual compile-time errors for `.dmk` parsing and lowering.
+//! Typed, contextual compile-time errors for `.dmk` v0.2 parsing and lowering.
 
 use kiseki_ir::IrError;
 use thiserror::Error;
@@ -10,7 +10,7 @@ pub enum DslError {
     #[error("IR validation failed during compilation: {0}")]
     Ir(#[from] IrError),
 
-    /// Syntax error at a 1-based source line number.
+    /// Syntax or compile-time evaluation error at a 1-based source line number.
     #[error("parse error at line {line}: {message}")]
     Parse {
         /// 1-based line number in the `.dmk` source.
@@ -35,6 +35,33 @@ pub enum DslError {
         name: String,
         /// 1-based line number of the redeclaration.
         line: usize,
+    },
+
+    /// Reference to an undeclared `behavior` template name.
+    #[error("unknown behavior template '{name}' referenced at line {line}")]
+    UnknownBehavior {
+        /// Undeclared behavior identifier.
+        name: String,
+        /// 1-based line number of the reference.
+        line: usize,
+    },
+
+    /// Duplicate `behavior` template declaration.
+    #[error("duplicate behavior template '{name}' at line {line}")]
+    DuplicateBehavior {
+        /// Duplicate behavior identifier.
+        name: String,
+        /// 1-based line number of the redeclaration.
+        line: usize,
+    },
+
+    /// Conflicting trigger rules when composing behaviors at the same timestamp or event.
+    #[error("trigger conflict at line {line}: {message}")]
+    TriggerConflict {
+        /// 1-based line number of the composition or lowering site.
+        line: usize,
+        /// Human-readable description of the conflicting rules/fields.
+        message: String,
     },
 
     /// Missing required field inside a `shot` declaration.
@@ -64,16 +91,16 @@ pub enum DslError {
         line: usize,
     },
 
-    /// Reference to an undeclared `tag` inside a proximity sensor expression.
+    /// Reference to an undeclared `tag` inside a proximity sensor or homing expression.
     #[error("undeclared tag '{name}' referenced at line {line}")]
     UnknownTag {
         /// Undeclared logical tag name.
         name: String,
-        /// 1-based line number of the shot referencing it.
+        /// 1-based line number of the reference.
         line: usize,
     },
 
-    /// Reference to an undeclared `emitter` or `shot` name inside a `pattern` or `phase`.
+    /// Reference to an undeclared `emitter` or `shot` name inside `main` or `phase`.
     #[error("unknown emitter '{name}' referenced at line {line}")]
     UnknownEmitter {
         /// Undeclared emitter identifier.
@@ -91,12 +118,10 @@ pub enum DslError {
         line: usize,
     },
 
-    /// Duplicate `pattern` declaration.
-    #[error("duplicate pattern '{name}' at line {line}")]
-    DuplicatePattern {
-        /// Duplicate pattern identifier.
-        name: String,
-        /// 1-based line number of the redeclaration.
+    /// Duplicate `main` entry point declaration.
+    #[error("duplicate main block at line {line}")]
+    DuplicateMain {
+        /// 1-based line number of the duplicate `main` block.
         line: usize,
     },
 
@@ -136,21 +161,27 @@ impl DslError {
             Self::UnknownShot { .. } => {
                 Some("Hint: declare a matching 'shot <name> { ... }' block before referencing it.")
             }
+            Self::UnknownBehavior { .. } => Some(
+                "Hint: declare a matching 'behavior <name> { ... }' block before referencing it.",
+            ),
             Self::UnknownAsset { .. } => Some(
-                "Hint: declare 'import asset { <name> }' at the top of the file before referencing it.",
+                "Hint: declare 'extern { asset { <name> } }' at the top of the file before referencing it.",
             ),
             Self::UnknownAnchor { .. } => Some(
-                "Hint: declare 'import anchor { <name> }' at the top of the file before referencing it.",
+                "Hint: declare 'extern { anchor { <name> } }' at the top of the file before referencing it.",
             ),
             Self::UnknownTag { .. } => Some(
-                "Hint: declare 'import tag { <name> }' at the top of the file before using it in a sensor.",
+                "Hint: declare 'extern { tag { <name> } }' at the top of the file before using it in a behavior.",
             ),
             Self::UnknownEmitter { .. } => Some(
-                "Hint: declare a matching 'emitter <name> { ... }' block before emitting it in a phase.",
+                "Hint: declare a matching 'emitter <name> { ... }' block before emitting it.",
             ),
             Self::MissingField { .. } => {
                 Some("Hint: every shot requires at least 'trajectory:' and 'sdf:' fields.")
             }
+            Self::TriggerConflict { .. } => Some(
+                "Hint: ensure composed behaviors do not write the same motion/visual field at the exact same timestamp.",
+            ),
             _ => None,
         }
     }

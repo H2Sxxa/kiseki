@@ -460,129 +460,92 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
 
     // 9. Block-scoped keyword / field completions
     match enclosing_block_kind(source, position.line as usize) {
+        BlockKind::Extern => vec![
+            snippet_item("asset", "asset { ... }", "asset { ${1:orb_glow}, ${2:star_5} }", "Declare symbolic visual assets resolved by the host renderer."),
+            snippet_item("anchor", "anchor { ... }", "anchor { ${1:boss_origin} }", "Declare named world-space anchor bindings."),
+            snippet_item("material", "material { ... }", "material { ${1:plasma} }", "Declare symbolic material contracts."),
+            snippet_item("tag", "tag { ... }", "tag { ${1:living} }", "Declare required host snapshot entity tags."),
+        ],
         BlockKind::Shot => vec![
             snippet_item(
                 "trajectory",
                 "Trajectory",
-                "trajectory: linear(${1:0.0}, ${2:0.0}, ${3:0.0}; ${4:6.0}, ${5:0.0}, ${6:0.0})",
+                "trajectory: linear(${1:6.0})",
                 "Closed-form analytical trajectory primitive.",
             ),
             snippet_item("sdf", "SdfExpr", "sdf: sphere(${1:0.25})", "3D SDF hitbox expression."),
-            snippet_item("lifetime", "f64 (s)", "lifetime: ${1:5.0}", "Natural lifetime in seconds."),
+            snippet_item("lifetime", "f64 | envelope(...)", "lifetime: ${1:5.0}", "Natural lifetime in seconds, or `envelope(total, telegraph: ..., expand: ..., collapse: ...)`.") ,
             snippet_item("radius", "f64", "radius: ${1:0.25}", "Optional explicit bounding radius."),
             snippet_item(
                 "color",
-                "r, g, b, a",
+                "Color | cycle(...)",
                 "color: hex(\"${1:#FF334D}\")",
-                "Base linear RGBA color (0.0..1.0).",
-            ),
-            snippet_item(
-                "color_cycle",
-                "(r,g,b), ...; freq [smooth|step]",
-                "color_cycle: (${1:0.2}, ${2:0.8}, ${3:1.0}), (${4:1.0}, ${5:0.3}, ${6:0.8}); ${7:2.0} smooth",
-                "Closed-form periodic multi-color / flash palette evaluated in O(1) time.",
+                "Base color (`rgb`, `rgba`, `hsv`, `hsva`, `hex`, or `cycle([...], freq: <hz>, mode: smooth|step)`).",
             ),
             snippet_item("emissive", "f64", "emissive: ${1:1.8}", "Base HDR emissive intensity."),
+            snippet_item("scale", "f32", "scale: ${1:1.0}", "Base scale multiplier (> 0)."),
+            snippet_item("scale_rate", "f32", "scale_rate: ${1:0.0}", "Linear scale growth/shrink rate per second."),
+            snippet_item("spin", "deg/s", "spin: ${1:60.0}", "Visual spin angular velocity in degrees/sec."),
+            snippet_item("hit", "despawn | pierce | none", "hit: ${1:despawn}", "Collision & despawn policy."),
             snippet_item(
                 "asset",
                 "symbol",
                 "asset: ${1:star_5}",
-                "Symbolic visual asset declared via 'import asset { <name> }' (resolved by host renderer).",
+                "Symbolic visual asset declared via `extern { asset { <name> } }`.",
             ),
             snippet_item(
                 "attach",
                 "follow | spawn | world",
                 "attach: ${1:follow}",
-                "Per-shot anchor policy: 'follow' tracks moving emitter, 'spawn' detaches at birth, 'world' uses fixed world space.",
+                "Per-shot anchor policy: 'follow', 'spawn', or 'world'.",
             ),
             snippet_item(
                 "anchor",
                 "symbol",
                 "anchor: ${1:boss}",
-                "Continuously follow a named 'import anchor { <symbol> }' entity.",
+                "Continuously follow a named `extern { anchor { <symbol> } }` entity.",
             ),
             snippet_item(
                 "spawn_origin",
                 "symbol",
                 "spawn_origin: ${1:boss}",
-                "Sample a named 'import anchor { <symbol> }' entity at birth, then fly independently.",
-            ),
-            snippet_item(
-                "on wall_hit",
-                "reflect(restitution, max_bounces)",
-                "on wall_hit: reflect(restitution: ${1:0.9}, max_bounces: ${2:3})",
-                "Reflect velocity off SDF terrain walls via deterministic Copy-on-Time-Split.",
-            ),
-            snippet_item(
-                "aim",
-                "target_tag, speed",
-                "aim: ${1:player}, ${2:8.0}",
-                "Birth-time aimed shot toward a host entity tag (preserves fan spread for odd/even aimed fans).",
-            ),
-            snippet_item(
-                "on time (patch)",
-                "on time(t) { ... }",
-                "on time(${1:0.8}) {\n        speed_scale: ${2:0.0}\n        color: hex(\"#66CCFF\")\n    }",
-                "Apply kinematic/visual patch at local elapsed time after birth (supports time-stop speed_scale: 0.0).",
-            ),
-            snippet_item(
-                "on time (burst)",
-                "burst(emitter)",
-                "on time(${1:1.0}): burst(${2:sub_ring})",
-                "Compile-time 1->N burst split spawning a child emitter at the parent's position at t.",
-            ),
-            snippet_item(
-                "on time",
-                "homing(tag, speed)",
-                "on time(${1:1.0}): homing(${2:player}, ${3:8.0})",
-                "Re-aim toward a snapshot-tracked host entity tag at local elapsed time after birth.",
-            ),
-            snippet_item(
-                "on enter",
-                "enter(tag_expr, radius) { ... }",
-                "on enter(${1:living & !caster}, ${2:2.8}) {\n        speed_scale: ${3:0.25}\n        color_cycle: [hex(\"#FF2626\"), hex(\"#FFF233\")], freq: 12.0, mode: step\n        emissive: 2.8\n    }",
-                "Trigger dynamic kinematic/visual attribute patches on entering matching entity radius.",
-            ),
-            snippet_item(
-                "on exit",
-                "exit(tag_expr, radius) { ... }",
-                "on exit(${1:living & !caster}, ${2:2.8}) {\n        reset\n    }",
-                "Restore or patch attributes when exiting matching entity radius (`reset`, `reset(style)`, `reset(speed)`).",
+                "Sample a named `extern { anchor { <symbol> } }` entity at birth, then fly independently.",
             ),
         ],
+        BlockKind::Behavior => vec![
+            snippet_item("on spawn", "on spawn { ... }", "on spawn {\n    homing(${1:living}, ${2:10.0})\n}", "Fires at projectile birth (tau = 0)."),
+            snippet_item("on time", "on time(dt) { ... }", "on time(${1:0.8}) {\n    stop()\n    emissive(${2:2.8})\n}", "Fires at local projectile elapsed time dt > 0."),
+            snippet_item("on spell_time", "on spell_time(t) { ... }", "on spell_time(${1:1.8}) {\n    stop()\n}", "Fires at global spell clock timestamp t."),
+            snippet_item("on wall_hit", "on wall_hit { ... }", "on wall_hit {\n    reflect(${1:0.92}, ${2:3})\n}", "Fires on terrain/wall collision."),
+            snippet_item("on enter", "on enter(filter, r) { ... }", "on enter(${1:living & !caster}, ${2:2.8}) {\n    mul_speed(${3:0.25})\n}", "Fires when a matching entity enters proximity radius."),
+            snippet_item("on exit", "on exit(filter, r) { ... }", "on exit(${1:living & !caster}, ${2:2.8}) {\n    reset()\n}", "Fires when a matching entity exits proximity radius."),
+        ],
+        BlockKind::OnBlock => vec![
+            snippet_item("stop()", "stop()", "stop()", "Freeze projectile (`speed_scale = 0`, `accel = (0, 0, 0)`)."),
+            snippet_item("speed(...)", "speed(v)", "speed(${1:8.0})", "Set explicit outgoing speed >= 0."),
+            snippet_item("mul_speed(...)", "mul_speed(factor)", "mul_speed(${1:0.25})", "Scale outgoing speed relative to base speed."),
+            snippet_item("turn(...)", "turn(yaw [, pitch])", "turn(${1:45.0})", "Rotate outgoing velocity vector in degrees."),
+            snippet_item("accel(...)", "accel(ax, ay, az)", "accel(${1:0.0}, ${2:-9.8}, ${3:0.0})", "Apply constant acceleration vector."),
+            snippet_item("omega(...)", "omega(deg/s)", "omega(${1:180.0})", "Override CircularArc angular velocity."),
+            snippet_item("mul_omega(...)", "mul_omega(factor)", "mul_omega(${1:-1.0})", "Scale CircularArc angular velocity."),
+            snippet_item("homing(...)", "homing(tag, speed)", "homing(${1:living}, ${2:10.0})", "Re-aim toward snapshot-tracked entity tag."),
+            snippet_item("reflect(...)", "reflect(restitution, max_bounces)", "reflect(${1:0.92}, ${2:3})", "Elastic wall reflection (`on wall_hit` only)."),
+            snippet_item("color(...)", "color(c | cycle(...))", "color(${1:hsv(132.0, 0.9, 1.0)})", "Override static or cycling color."),
+            snippet_item("emissive(...)", "emissive(v)", "emissive(${1:2.8})", "Override HDR emissive intensity."),
+            snippet_item("scale(...)", "scale(v)", "scale(${1:1.2})", "Override scale multiplier (> 0)."),
+            snippet_item("scale_rate(...)", "scale_rate(v)", "scale_rate(${1:0.0})", "Override linear scale growth/shrink rate."),
+            snippet_item("burst(...)", "burst(emitter)", "burst(${1:sub_emitter})", "Compile-time 1->N burst split."),
+            snippet_item("reset()", "reset([all|style|speed])", "reset()", "Restore base appearance and/or speed."),
+            snippet_item("kill()", "kill()", "kill()", "Terminate projectile at trigger timestamp."),
+        ],
         BlockKind::Emitter => repeat_pattern_snippets(),
-        BlockKind::Repeat => {
+        BlockKind::Main => {
             let mut items = vec![
                 snippet_item(
                     "emit",
-                    "emit(shot)",
-                    "emit(${1:shot_a})",
-                    "Emit a single shot template across this pattern.",
-                ),
-                snippet_item(
-                    "alt",
-                    "alt(a, b)",
-                    "alt(${1:shot_a}, ${2:shot_b})",
-                    "Alternate between shot templates folded onto shared curves.",
-                ),
-            ];
-            for name in declared_shots {
-                items.push(symbol_item(
-                    name,
-                    CompletionItemKind::REFERENCE,
-                    "shot",
-                    "Shot template declared in this .dmk file.",
-                ));
-            }
-            items
-        }
-        BlockKind::Pattern => {
-            let mut items = vec![
-                snippet_item(
-                    "emit",
-                    "emit <emitter|shot>(...)",
-                    "emit ${1:ring_burst}(at: ${2:0.0})",
-                    "Schedule an emitter or direct shot directly inside this pattern.",
+                    "emit(target, at: ...)",
+                    "emit(${1:ring_burst}, at: ${2:0.0})",
+                    "Schedule an emitter or direct shot inside main.",
                 ),
                 snippet_item(
                     "phase",
@@ -593,18 +556,18 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             ];
             for name in declared_emitters {
                 items.push(snippet_item(
-                    &format!("emit {name}"),
+                    &format!("emit({name})"),
                     "emitter wave",
-                    &format!("emit {name}(at: ${{1:0.0}}, repeat: ${{2:1}}, every: ${{3:0.5}}, phase_step: ${{4:0.0}})"),
-                    "Emit this declared emitter inside the current pattern.",
+                    &format!("emit({name}, at: ${{1:0.0}}, repeat: ${{2:1}}, every: ${{3:0.5}}, phase_step: ${{4:0.0}})"),
+                    "Emit this declared emitter inside main.",
                 ));
             }
             for name in declared_shots {
                 items.push(snippet_item(
-                    &format!("emit {name}"),
+                    &format!("emit({name})"),
                     "direct shot",
-                    &format!("emit {name}(at: ${{1:0.0}})"),
-                    "Emit this declared shot directly at the origin inside the current pattern.",
+                    &format!("emit({name}, at: ${{1:0.0}})"),
+                    "Emit this declared shot directly at the origin inside main.",
                 ));
             }
             items
@@ -613,83 +576,85 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             let mut items = vec![
                 snippet_item(
                     "emit",
-                    "emit <emitter|shot>(...)",
-                    "emit ${1:ring_burst}(at: ${2:0.0}, repeat: ${3:4}, every: ${4:0.5}, phase_step: ${5:0.0})",
+                    "emit(target, at: ...)",
+                    "emit(${1:ring_burst}, at: ${2:0.0}, repeat: ${3:4}, every: ${4:0.5}, phase_step: ${5:0.0})",
                     "Schedule an emitter or direct shot wave inside this phase.",
                 ),
                 snippet_item(
                     "for",
                     "for <var> in <start>..<end> { ... }",
-                    "for ${1:w} in 0..${2:32} {\n    emit ${3:ring_burst}(at: ${1:w} * 0.05, phase: ${1:w} * 15.0)\n}",
-                    "Compile-time bounded loop for parametric curves, nonlinear phase steps, and orbiting emitters.",
+                    "for ${1:w} in 0..${2:32} {\n    emit(${3:ring_burst}, at: ${1:w} * 0.05, phase: ${1:w} * 15.0)\n}",
+                    "Compile-time bounded loop for parametric curves and nonlinear phase steps.",
                 ),
                 snippet_item(
                     "let",
                     "let <name> = <expr>",
                     "let ${1:angle} = ${2:0.0}",
-                    "Local compile-time scalar, vector, or color constant.",
+                    "Local compile-time constant, shot, behavior, or emitter value.",
                 ),
             ];
             for name in declared_emitters {
                 items.push(snippet_item(
-                    &format!("emit {name}"),
+                    &format!("emit({name})"),
                     "emitter wave",
-                    &format!("emit {name}(at: ${{1:0.0}}, repeat: ${{2:1}}, every: ${{3:0.5}}, phase_step: ${{4:0.0}})"),
-                    "Emit this declared emitter inside the current spell phase.",
+                    &format!("emit({name}, at: ${{1:0.0}}, repeat: ${{2:1}}, every: ${{3:0.5}}, phase_step: ${{4:0.0}})"),
+                    "Emit this declared emitter inside the current phase.",
                 ));
             }
             for name in declared_shots {
                 items.push(snippet_item(
-                    &format!("emit {name}"),
+                    &format!("emit({name})"),
                     "direct shot",
-                    &format!("emit {name}(at: ${{1:0.0}})"),
-                    "Emit this declared shot directly at the origin inside the current spell phase.",
+                    &format!("emit({name}, at: ${{1:0.0}})"),
+                    "Emit this declared shot directly at the origin inside the current phase.",
                 ));
             }
             items
         }
-        BlockKind::TopLevel => {
-            let mut items = vec![
-                snippet_item(
-                    "let",
-                    "let <NAME> = <expr>",
-                    "let ${1:SPEED} = ${2:6.0}",
-                    "Declare a compile-time scalar constant expression.",
-                ),
-                snippet_item(
-                    "import asset",
-                    "import asset { ... }",
-                    "import asset { ${1:orb_glow}, ${2:star_5} }",
-                    "Import symbolic visual assets resolved by the host renderer.",
-                ),
-                snippet_item(
-                    "import tag",
-                    "import tag { ... }",
-                    "import tag { ${1:player} }",
-                    "Declare required host snapshot entity tags.",
-                ),
-                snippet_item(
-                    "shot",
-                    "shot <name> { }",
-                    "shot ${1:star_shot} {\n    trajectory: linear(${2:6.0})\n    sdf: sphere(0.25)\n    lifetime: 5.0\n    color: hex(\"#FFD940\")\n    emissive: 2.0\n    asset: star_5\n}",
-                    "Declare a reusable shot template.",
-                ),
-                snippet_item(
-                    "emitter",
-                    "emitter <name> { }",
-                    "emitter ${1:ring_burst} {\n    repeat ${2:24} ring(radius: ${3:1.2}, phase: 0.0): ${4:star_shot}\n}",
-                    "Declare a reusable timed emission unit.",
-                ),
-                snippet_item(
-                    "pattern",
-                    "pattern <name> { }",
-                    "pattern ${1:my_pattern} {\n    emit ${2:ring_burst}(at: 0.0, repeat: 4, every: 0.5, phase_step: 7.5)\n}",
-                    "Declare a top-level danmaku pattern program.",
-                ),
-            ];
-            items.extend(repeat_pattern_snippets());
-            items
-        }
+        BlockKind::TopLevel => vec![
+            snippet_item(
+                "extern",
+                "extern { ... }",
+                "extern {\n    asset { ${1:orb_glow}, ${2:star_5} }\n}",
+                "Declare host-provided visual assets, anchors, materials, and entity tags.",
+            ),
+            snippet_item(
+                "let",
+                "let <NAME> = <expr>",
+                "let ${1:SPEED} = ${2:6.0}",
+                "Declare a compile-time constant, shot, or behavior value.",
+            ),
+            snippet_item(
+                "shot",
+                "shot <name> { }",
+                "shot ${1:star_shot} {\n    trajectory: linear(${2:6.0})\n    sdf: sphere(0.25)\n    lifetime: 5.0\n    color: hex(\"#FFD940\")\n    emissive: 2.0\n    asset: star_5\n}",
+                "Declare a pure static shot template.",
+            ),
+            snippet_item(
+                "behavior",
+                "behavior <name>(...) { }",
+                "behavior ${1:time_stop}(${2:stop_at}) {\n    on spell_time(${2:stop_at}) {\n        stop()\n    }\n}",
+                "Declare a reusable parameterized behavior template.",
+            ),
+            snippet_item(
+                "emitter",
+                "emitter <name> { }",
+                "emitter ${1:ring_burst} {\n    repeat ${2:24} ring(radius: ${3:1.2}, phase: 0.0): ${4:star_shot}\n}",
+                "Declare a reusable spatial emission template.",
+            ),
+            snippet_item(
+                "@pose",
+                "@pose(look|horizontal|world)",
+                "@pose(${1|look,horizontal,world|})",
+                "Set the program-level host orientation policy on the following `main` block.",
+            ),
+            snippet_item(
+                "main",
+                "main(...) { }",
+                "main {\n    emit(${1:ring_burst}, at: 0.0, repeat: 4, every: 0.5, phase_step: 7.5)\n}",
+                "Declare the single program timeline entry point.",
+            ),
+        ],
     }
 }
 
@@ -697,26 +662,26 @@ fn repeat_pattern_snippets() -> Vec<CompletionItem> {
     vec![
         snippet_item(
             "repeat ring",
-            "repeat N ring(...)",
-            "repeat ${1:24} ring(radius: ${2:1.2}, phase: 0.0) {\n    emit(${3:orb})\n}",
+            "repeat N ring(...): shot",
+            "repeat ${1:24} ring(radius: ${2:1.2}, phase: 0.0): ${3:orb}",
             "Emit a folded circular ring pattern.",
         ),
         snippet_item(
             "repeat fan",
-            "repeat N fan(...)",
-            "repeat ${1:9} fan(spread: ${2:60.0}, radius: ${3:1.0}, phase: ${4:-30.0}) {\n    emit(${5:orb})\n}",
+            "repeat N fan(...): shot",
+            "repeat ${1:9} fan(spread: ${2:60.0}, radius: ${3:1.0}, phase: ${4:-30.0}): ${5:orb}",
             "Emit an angular fan pattern.",
         ),
         snippet_item(
             "repeat spiral",
-            "repeat N spiral(...)",
-            "repeat ${1:24} spiral(turns: ${2:1.5}, radius_start: 0.5, radius_end: 2.5, dt: 0.04) {\n    emit(${3:orb})\n}",
+            "repeat N spiral(...): shot",
+            "repeat ${1:24} spiral(turns: ${2:1.5}, radius_start: 0.5, radius_end: 2.5, dt: 0.04): ${3:orb}",
             "Emit a time-staggered spiral pattern.",
         ),
         snippet_item(
             "repeat point",
-            "repeat 1 point(...)",
-            "repeat 1 point(x: 0.0, y: 0.0, z: 0.0, yaw: 0.0) {\n    emit(${1:orb})\n}",
+            "repeat 1 point(...): shot",
+            "repeat 1 point(x: 0.0, y: 0.0, z: 0.0, yaw: 0.0): ${1:orb}",
             "Emit a single point shot.",
         ),
     ]

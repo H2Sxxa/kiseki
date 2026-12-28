@@ -3,7 +3,7 @@
 > **Living Index**: High-level milestones only. Completed checklists are archived under `docs/archived/`. New active checklists live in `goals/*.md` and may be freely refined, reordered, or broken into nested sub-items (`  - [ ]`) as scope evolves.
 
 ## Active Goal
-- **None** — all completed milestones are archived. Define the next milestone as `goals/<id>-<name>.md` and link it here.
+- **Goal 06 — DSL v0.2**: [`goals/06-dsl-v02.md`](goals/06-dsl-v02.md) — Functional `.dmk` v0.2 overhaul (`extern`, pure `shot`/`behavior`/`emitter` templates, `b1 + b2`, `s with b`, `@pose` + `main(...)`, `emit(...)`; spec: [`docs/dsl/02-dsl-v02.md`](docs/dsl/02-dsl-v02.md)).
 
 ## Milestones
 
@@ -15,6 +15,7 @@
 | 02B  | 1M-Scale Columnar & Parallel Kernel | [`docs/archived/02b-scale-1m.md`](docs/archived/02b-scale-1m.md) | Done | Archetype SoA columnar buckets, `AppearanceId` dedup, 32k-chunk `rayon` parallelism, LOD batch |
 | 04   | Host Adapters & Tooling             | [`docs/archived/04-hosts.md`](docs/archived/04-hosts.md) | Done | `HostEvent`/`ReplayLog`, terrain-coupled extraction, offline `kiseki-cli` (FFI & `nsh` UI deferred) |
 | 05   | Stabilization & Release             | —                                                     | Planned | Cross-platform tolerance verification, API freeze, documentation & examples                   |
+| 06   | DSL v0.2 & Behavior Composition     | [`goals/06-dsl-v02.md`](goals/06-dsl-v02.md)          | Draft   | Separate `shot` and `behavior`, chained `with` / `use`, unified `on { ... }`, remove v0.1 syntax |
 
 ## Deferred / Out of Scope (Current Stage)
 - Built-in game logic (HP, damage rules, scoring, AI) — remains host-owned.

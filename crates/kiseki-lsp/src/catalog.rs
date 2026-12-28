@@ -496,7 +496,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             ParamSpec { name: "radius", hint: "radius", desc: "Detection radius in world units", default: "2.8" },
         ]],
         named: &[],
-        example: Some("on enter(living & !caster, 2.8) {\n    speed_scale: 0.25\n}"),
+        example: Some("on enter(living & !caster, 2.8) {\n    mul_speed(0.25)\n}"),
     },
     CallSpec {
         name: "exit",
@@ -511,7 +511,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             ParamSpec { name: "radius", hint: "radius", desc: "Detection radius in world units", default: "2.8" },
         ]],
         named: &[],
-        example: Some("on exit(living & !caster, 2.8) {\n    reset\n}"),
+        example: Some("on exit(living & !caster, 2.8) {\n    reset()\n}"),
     },
     CallSpec {
         name: "time",
@@ -528,7 +528,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             default: "0.75",
         }]],
         named: &[],
-        example: Some("on time(0.75) {\n    speed_scale: 0.0\n}"),
+        example: Some("on time(0.75) {\n    stop()\n}"),
     },
     CallSpec {
         name: "homing",
@@ -543,7 +543,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             ParamSpec { name: "speed", hint: "speed", desc: "New linear speed (units/sec)", default: "8.0" },
         ]],
         named: &[],
-        example: Some("on time(0.6): homing(player, 8.0)"),
+        example: Some("on time(0.6) {\n    homing(player, 8.0)\n}"),
     },
     CallSpec {
         name: "reflect",
@@ -558,7 +558,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             ParamSpec { name: "restitution", hint: "", desc: "Bounce elasticity >= 0.0 (1.0 = perfectly elastic)", default: "0.9" },
             ParamSpec { name: "max_bounces", hint: "", desc: "Maximum wall reflections before termination", default: "3" },
         ],
-        example: Some("on wall_hit: reflect(restitution: 0.95, max_bounces: 2)"),
+        example: Some("on wall_hit {\n    reflect(restitution: 0.95, max_bounces: 2)\n}"),
     },
     CallSpec {
         name: "burst",
@@ -575,7 +575,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             default: "rice_bloom",
         }]],
         named: &[],
-        example: Some("on time(1.0): burst(rice_bloom)"),
+        example: Some("on time(1.0) {\n    burst(rice_bloom)\n}"),
     },
     // ── Patterns & Emission ─────────────────────────────────────────────────
     CallSpec {
@@ -843,8 +843,8 @@ pub const DMK_CALLS: &[CallSpec] = &[
         category: "field",
         badge: "Lifecycle",
         summary: "Closed-form 4-stage lifecycle envelope: non-colliding telegraph -> smooth expand -> hold -> collapse.",
-        signature: Some("envelope: (telegraph: s, expand: s, collapse: s)"),
-        snippet: Some("envelope: (telegraph: ${1:0.8}, expand: ${2:0.15}, collapse: ${3:0.22})"),
+        signature: Some("lifetime: envelope(total, telegraph: s, expand: s, collapse: s)"),
+        snippet: Some("lifetime: envelope(${1:4.0}, telegraph: ${2:0.8}, expand: ${3:0.15}, collapse: ${4:0.22})"),
         allow_colon: true,
         positional: &[],
         named: &[
@@ -852,7 +852,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             ParamSpec { name: "expand", hint: "", desc: "Smooth expansion duration (collision activates at 50%)", default: "0.15" },
             ParamSpec { name: "collapse", hint: "", desc: "Smooth collapse & fade-out duration (collision disables below 50%)", default: "0.22" },
         ],
-        example: Some("envelope: (telegraph: 0.8, expand: 0.16, collapse: 0.24)"),
+        example: Some("lifetime: envelope(4.0, telegraph: 0.8, expand: 0.16, collapse: 0.24)"),
     },
     // ── Colors ──────────────────────────────────────────────────────────────
     CallSpec {
@@ -1166,7 +1166,7 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         signature: "on wall_hit: reflect(restitution: 0.9, max_bounces: 3) | kill",
         summary: "Fires when a projectile intersects SDF terrain surfaces via deterministic Copy-on-Time-Split.",
         params: &[],
-        example: Some("on wall_hit: reflect(restitution: 0.95, max_bounces: 2)"),
+        example: Some("on wall_hit {\n    reflect(restitution: 0.95, max_bounces: 2)\n}"),
     },
     KeywordSpec {
         name: "color_cycle",
@@ -1185,7 +1185,7 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         signature: "speed_scale: <multiplier>",
         summary: "Scales the projectile's linear speed via Copy-on-Time-Split (`0.0` performs time-stop).",
         params: &[],
-        example: Some("on enter(living & !caster, 2.8) {\n    speed_scale: 0.25\n}"),
+        example: Some("on enter(living & !caster, 2.8) {\n    mul_speed(0.25)\n}"),
     },
     KeywordSpec {
         name: "angular_scale",
@@ -1209,7 +1209,7 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         signature: "reset | reset(all | style | speed)",
         summary: "Restores patched properties to the shot's base values (`all`, `style`, or `speed`).",
         params: &[],
-        example: Some("on exit(living & !caster, 2.8) {\n    reset\n}"),
+        example: Some("on exit(living & !caster, 2.8) {\n    reset()\n}"),
     },
     KeywordSpec {
         name: "aim",
@@ -1407,7 +1407,7 @@ mod tests {
                     "shot s {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    {ex}\n    lifetime: 2.0\n}}\n"
                 ),
                 "trigger" => format!(
-                    "import tag {{ player, living, caster }}\nshot p {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}}\nemitter rice_bloom {{\n    repeat 4 ring(radius: 0.5): p\n}}\nshot s {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n    {ex}\n}}\n"
+                    "extern {{\n    tag {{ player, living, caster }}\n}}\nshot p {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}}\nemitter rice_bloom {{\n    repeat 4 ring(radius: 0.5): p\n}}\nbehavior b {{\n    {ex}\n}}\nmain {{\n    emit(p with b, at: 0.0)\n}}\n"
                 ),
                 "pattern" => format!(
                     "shot orb {{\n    trajectory: linear(5.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}}\nshot star_5 : orb {{\n}}\nshot spark_main_beam : orb {{\n}}\nemitter e {{\n    {ex}\n}}\n"
@@ -1424,9 +1424,9 @@ mod tests {
             "shot s1 {\n    trajectory: linear(origin: (0, 0, 0), vel: (6, 0, 0))\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}\n",
             "shot s2 {\n    trajectory: linear(origin: (0, 0, 0), speed: 6.0)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}\n",
             "shot s3 {\n    trajectory: accel(origin: (0, 0, 0), vel: (4, 2, 0), acc: (0, -2, 0))\n    sdf: sphere(0.2)\n    lifetime: 2.0\n}\n",
-            "shot s4 {\n    trajectory: arc(center: (0, 0, 0), radius: 3.0, angle: 0.0, omega: 90.0, vy: 0.5)\n    sdf: sphere(0.2)\n    lifetime: 2.0\n    envelope: (telegraph: 0.6, expand: 0.15, collapse: 0.2)\n    on wall_hit: reflect(restitution: 0.9, max_bounces: 3)\n}\n",
-            "emitter e1 {\n    repeat 8 ring(radius: 1.2, phase: 0.0, tilt: 15.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 fan(spread: 60.0, radius: 1.0, phase: -30.0, pitch: 10.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.5, dt: 0.04, phase: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 1 point(x: 0.0, y: 1.0, z: 0.0, yaw: 0.0, pitch: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 sphere(radius: 1.0, phase: 0.0, at: 0.1, group: 1, mask: 0): s1\n}\n",
-            "pattern sp {\n    emit e1(at: 0.0)\n    phase p {\n        emit e1(at: 0.0, repeat: 3, every: 0.5, phase: 10.0, phase_step: 15.0)\n    }\n}\n",
+            "shot s4 {\n    trajectory: arc(center: (0, 0, 0), radius: 3.0, angle: 0.0, omega: 90.0, vy: 0.5)\n    sdf: sphere(0.2)\n    lifetime: envelope(2.0, telegraph: 0.6, expand: 0.15, collapse: 0.2)\n}\nbehavior b4 {\n    on wall_hit {\n        reflect(restitution: 0.9, max_bounces: 3)\n    }\n}\n",
+            "emitter e1 {\n    repeat 8 ring(radius: 1.2, phase: 0.0, tilt: 15.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 fan(spread: 60.0, radius: 1.0, phase: -30.0, pitch: 10.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 spiral(turns: 1.5, radius_start: 0.5, radius_end: 2.5, dt: 0.04, phase: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 1 point(x: 0.0, y: 1.0, z: 0.0, yaw: 0.0, pitch: 0.0, at: 0.1, group: 1, mask: 0): s1\n    repeat 8 sphere(radius: 1.0, phase: 0.0, at: 0.1, group: 1, mask: 0): s4 with b4\n}\n",
+            "main {\n    emit(e1, at: 0.0)\n    phase p {\n        emit(e1, at: 0.0, repeat: 3, every: 0.5, phase: 10.0, phase_step: 15.0)\n    }\n}\n",
         ];
         let full = named_checks.concat();
         parse_dmk(&full).unwrap_or_else(|err| panic!("named-arg parity check failed: {err}"));

@@ -151,8 +151,8 @@ fn world_binding_prefers_directive_then_sibling_then_empty() {
 #[test]
 fn mixed_per_shot_attach_and_named_anchor_in_single_spell() {
     let dmk = r#"
-import anchor {
-    ally_1,
+extern {
+    anchor { ally_1 }
 }
 
 shot follow_beam {
@@ -184,35 +184,27 @@ shot named_aura {
 }
 
 emitter e_follow {
-    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
-        emit(follow_beam)
-    }
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0): follow_beam
 }
 
 emitter e_spawn {
-    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
-        emit(detached_star)
-    }
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0): detached_star
 }
 
 emitter e_world {
-    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
-        emit(world_marker)
-    }
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0): world_marker
 }
 
 emitter e_named {
-    repeat 1 point(x: 0.0, y: 0.0, z: 0.0) {
-        emit(named_aura)
-    }
+    repeat 1 point(x: 0.0, y: 0.0, z: 0.0): named_aura
 }
 
-pattern mixed_attach {
-    phase main {
-        emit e_follow(at: 0.0)
-        emit e_spawn(at: 0.0)
-        emit e_world(at: 0.0)
-        emit e_named(at: 0.0)
+main {
+    phase p_main {
+        emit(e_follow, at: 0.0)
+        emit(e_spawn, at: 0.0)
+        emit(e_world, at: 0.0)
+        emit(e_named, at: 0.0)
     }
 }
 "#;
@@ -372,8 +364,8 @@ fn dynamic_scale_growth_and_oriented_anchor_follow() {
             lifetime: 4.0
             color: rgb(255, 80, 80)
         }
-        pattern grow_test {
-            emit hisouten_orb(at: 0.0)
+        main {
+            emit(hisouten_orb, at: 0.0)
         }
     "#;
     let kir = compile_dmk_to_kir(scale_dmk).expect("compile scale_dmk");
@@ -428,7 +420,9 @@ fn dynamic_scale_growth_and_oriented_anchor_follow() {
 
     // 2. Oriented anchor follow (`pose: look` + `attach: follow` + `update_anchor_pose`).
     let spark_dmk = r#"
-        import anchor { caster_eye }
+        extern {
+            anchor { caster_eye }
+        }
         shot spark_beam {
             trajectory: static((0.0, 0.0, 0.0))
             sdf: beam(length: 10.0, radius: 0.5)
@@ -437,9 +431,9 @@ fn dynamic_scale_growth_and_oriented_anchor_follow() {
             anchor: caster_eye
             attach: follow
         }
-        pattern spark_test {
-            pose: look
-            emit spark_beam(at: 0.0)
+        @pose(look)
+        main {
+            emit(spark_beam, at: 0.0)
         }
     "#;
     let spark_kir = compile_dmk_to_kir(spark_dmk).expect("compile spark_dmk");
@@ -489,10 +483,14 @@ fn parabolic_pororoca_bounces_repeatedly_on_infinite_plane_floor() {
             scale: 1.45
             lifetime: 3.0
             color: hsv(212.0, 0.92, 1.0)
-            on wall_hit: reflect(restitution: 0.90, max_bounces: 4)
         }
-        pattern bounce_test {
-            emit pororoca_bouncer(at: 0.50)
+        behavior floor_bounce {
+            on wall_hit {
+                reflect(restitution: 0.90, max_bounces: 4)
+            }
+        }
+        main {
+            emit(pororoca_bouncer with floor_bounce, at: 0.50)
         }
     "#;
     let world_src = r#"

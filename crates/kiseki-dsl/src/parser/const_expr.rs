@@ -5,13 +5,22 @@ use std::collections::HashMap;
 use kiseki_ir::Vec3;
 
 use crate::error::DslError;
+use crate::parser::behavior::BehaviorVal;
 
 /// Typed compile-time value bound by `let <name> = <expr>` or a template parameter.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ConstVal {
     Scalar(f64),
     Vec3(Vec3),
     Color([f32; 4]),
+    /// Resolved `shot` identifier in `EvalEnv.shots`.
+    Shot(String),
+    /// Resolved `behavior` value (composed triggers, bursts, and spell-clock triggers).
+    Behavior(BehaviorVal),
+    /// Resolved `emitter` identifier in `EvalEnv.emitters`.
+    Emitter(String),
+    /// Opaque symbol identifier (e.g. an entity tag name passed as a parameter).
+    Symbol(String),
 }
 
 /// Compile-time table of typed `let <name> = <expr>` constants and active template parameters.
@@ -202,9 +211,9 @@ impl<'a> ExprParser<'a> {
                     self.pos += 1;
                     return eval_builtin_fn(ident, &args, self.line);
                 }
-                if let Some(&val) = self.consts.get(ident) {
+                if let Some(val) = self.consts.get(ident) {
                     return match val {
-                        ConstVal::Scalar(v) => Ok(v),
+                        ConstVal::Scalar(v) => Ok(*v),
                         ConstVal::Vec3(_) => Err(DslError::Parse {
                             line: self.line,
                             message: format!(
@@ -215,6 +224,30 @@ impl<'a> ExprParser<'a> {
                             line: self.line,
                             message: format!(
                                 "constant '{ident}' is a color, cannot be used as a scalar"
+                            ),
+                        }),
+                        ConstVal::Shot(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is a shot, cannot be used as a scalar"
+                            ),
+                        }),
+                        ConstVal::Behavior(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is a behavior, cannot be used as a scalar"
+                            ),
+                        }),
+                        ConstVal::Emitter(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is an emitter, cannot be used as a scalar"
+                            ),
+                        }),
+                        ConstVal::Symbol(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is a symbol, cannot be used as a scalar"
                             ),
                         }),
                     };
