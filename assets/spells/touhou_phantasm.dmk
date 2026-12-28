@@ -38,7 +38,7 @@ behavior gyro_pause_relaunch(stop_t = 0.75, relaunch_t = 1.65) {
         emissive(2.8)
     }
     on time(relaunch_t) {
-        mul_speed(1.7)
+        speed_scale(1.7)
         color(hsv(52.0, 0.82, 1.0))
         emissive(2.3)
     }
@@ -110,12 +110,6 @@ shot burst_heart {
     asset: heart
 }
 
-behavior burst_at(delay, sub) {
-    on time(delay) {
-        burst(sub)
-    }
-}
-
 // Emitters and spell timeline
 
 emitter gyro_cage {
@@ -138,7 +132,7 @@ emitter butterfly_wall {
 }
 
 emitter firework_volley {
-    repeat 6 ring(radius: 1.0, phase: 0.0, tilt: 22.0): burst_heart with burst_at(0.95, sphere_bloom)
+    repeat 6 ring(radius: 1.0, phase: 0.0, tilt: 22.0): burst_heart with { on time(0.95) { burst(sphere_bloom) } }
 }
 
 main {

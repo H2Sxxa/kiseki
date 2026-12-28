@@ -591,5 +591,20 @@ fn parse_lifetime_or_envelope(
         line: line_no,
         message: "envelope(...) requires a total lifetime duration".to_owned(),
     })?;
+    if !total.is_finite() || total <= 0.0 {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!("envelope(...) total lifetime must be finite and > 0, found {total}"),
+        });
+    }
+    let phase_sum = f64::from(env.telegraph) + f64::from(env.expand) + f64::from(env.collapse);
+    if phase_sum > total + 1e-9 {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!(
+                "envelope durations (telegraph + expand + collapse = {phase_sum:.3}s) exceed total lifetime ({total:.3}s)"
+            ),
+        });
+    }
     Ok((total, Some(env)))
 }

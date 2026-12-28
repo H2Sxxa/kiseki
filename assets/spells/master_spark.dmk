@@ -3,7 +3,7 @@
 // @world master_spark
 
 extern {
-    asset { orb_glow, star_5, diamond, energy_ring, sparkle_4, beam_rainbow, beam_laser }
+    asset { star_5, diamond, energy_ring, sparkle_4, beam_rainbow, beam_laser }
 }
 
 let BEAM_LEN = 44.0

@@ -118,7 +118,7 @@ behavior my_beh {
         reflect(1.0, 3)
     }
     on exit(player, 2.0) {
-        mul_speed(1.0)
+        speed_scale(1.0)
         reset()
     }
 }
@@ -150,7 +150,7 @@ main {
     assert_eq!(find(9, "on"), SemanticTokenKind::Keyword);
     assert_eq!(find(9, "wall_hit"), SemanticTokenKind::Built);
     assert_eq!(find(10, "reflect"), SemanticTokenKind::Built);
-    assert_eq!(find(13, "mul_speed"), SemanticTokenKind::Built);
+    assert_eq!(find(13, "speed_scale"), SemanticTokenKind::Built);
     assert_eq!(find(14, "reset"), SemanticTokenKind::Built);
     assert_eq!(find(17, "@pose"), SemanticTokenKind::Keyword);
     assert_eq!(find(18, "main"), SemanticTokenKind::Keyword);

@@ -117,6 +117,76 @@ pub(crate) fn instantiate_behavior(
     Ok(val)
 }
 
+/// Parses an inline anonymous behavior expression `{ on <event> { ... } ... }` (single-line or multi-line).
+pub(crate) fn parse_inline_behavior(
+    block_src: &str,
+    base_line: usize,
+    consts: &ConstEnv,
+    env: &mut EvalEnv<'_>,
+) -> Result<BehaviorVal, DslError> {
+    let trimmed = block_src.trim();
+    let inner = trimmed
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .ok_or_else(|| DslError::Parse {
+            line: base_line,
+            message: format!("expected anonymous behavior block '{{ on ... }}', found '{trimmed}'"),
+        })?;
+    let mut synthetic_lines: Vec<(usize, String)> = Vec::new();
+    synthetic_lines.push((base_line, "behavior __anon {".to_owned()));
+    let mut offset = 0usize;
+    for raw_part in inner.split('\n') {
+        let line_no = base_line + offset;
+        offset += 1;
+        let part = raw_part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        expand_inline_statements(part, line_no, &mut synthetic_lines);
+    }
+    synthetic_lines.push((base_line + offset.saturating_sub(1), "}".to_owned()));
+    let line_refs: Vec<(usize, &str)> = synthetic_lines
+        .iter()
+        .map(|(ln, s)| (*ln, s.as_str()))
+        .collect();
+    let (val, _) = parse_behavior_body(&line_refs, 0, consts, env)?;
+    Ok(val)
+}
+
+/// Splits single-line inline `on <event> { ... }` blocks inside an anonymous behavior into
+/// standard multi-line logical statements understood by `parse_behavior_body`.
+fn expand_inline_statements(text: &str, line_no: usize, out: &mut Vec<(usize, String)>) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if trimmed.starts_with("on ") && trimmed.ends_with('}') {
+        let mut in_quotes = false;
+        let mut open_idx = None;
+        for (i, ch) in trimmed.char_indices() {
+            match ch {
+                '"' => in_quotes = !in_quotes,
+                '{' if !in_quotes => {
+                    open_idx = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if let Some(open) = open_idx {
+            let head = trimmed[..=open].trim();
+            let body = trimmed[open + 1..trimmed.len() - 1].trim();
+            out.push((line_no, head.to_owned()));
+            if !body.is_empty() {
+                out.push((line_no, body.to_owned()));
+            }
+            out.push((line_no, "}".to_owned()));
+            return;
+        }
+    }
+    out.push((line_no, trimmed.to_owned()));
+}
+
 /// Evaluates the body of a `behavior` block under `consts`, returning its [`BehaviorVal`].
 pub(crate) fn parse_behavior_body(
     lines: &[(usize, &str)],
@@ -341,11 +411,11 @@ pub(crate) fn merge_trigger_patches(
     line: usize,
     ctx: &str,
 ) -> Result<(), DslError> {
-    merge_opt(&mut dst.speed_scale, src.speed_scale, "mul_speed/stop", line, ctx)?;
+    merge_opt(&mut dst.speed_scale, src.speed_scale, "speed_scale/stop", line, ctx)?;
     merge_opt(&mut dst.set_speed, src.set_speed, "speed", line, ctx)?;
     merge_opt(&mut dst.turn_yaw_rad, src.turn_yaw_rad, "turn", line, ctx)?;
     merge_opt(&mut dst.turn_pitch_rad, src.turn_pitch_rad, "turn", line, ctx)?;
-    merge_opt(&mut dst.angular_scale, src.angular_scale, "mul_omega", line, ctx)?;
+    merge_opt(&mut dst.angular_scale, src.angular_scale, "omega_scale", line, ctx)?;
     merge_opt(&mut dst.angular_velocity_rad, src.angular_velocity_rad, "omega", line, ctx)?;
     merge_opt(&mut dst.acceleration, src.acceleration, "accel/stop", line, ctx)?;
     merge_opt(&mut dst.emissive, src.emissive, "emissive", line, ctx)?;
@@ -823,12 +893,12 @@ fn apply_effect_call(
         patch.set_speed = Some(spd);
         return Ok(());
     }
-    if let Some(args) = strip_call(text, "mul_speed") {
+    if let Some(args) = strip_call(text, "speed_scale") {
         let factor = parse_f64(args.trim(), line_no, consts)?;
         if !factor.is_finite() || factor < 0.0 {
             return Err(DslError::Parse {
                 line: line_no,
-                message: "mul_speed(...) must be finite and >= 0".to_owned(),
+                message: "speed_scale(...) must be finite and >= 0".to_owned(),
             });
         }
         patch.speed_scale = Some(factor);
@@ -868,12 +938,12 @@ fn apply_effect_call(
         patch.angular_velocity_rad = Some(deg.to_radians());
         return Ok(());
     }
-    if let Some(args) = strip_call(text, "mul_omega") {
+    if let Some(args) = strip_call(text, "omega_scale") {
         let factor = parse_f64(args.trim(), line_no, consts)?;
         if !factor.is_finite() {
             return Err(DslError::Parse {
                 line: line_no,
-                message: "mul_omega(...) must be finite".to_owned(),
+                message: "omega_scale(...) must be finite".to_owned(),
             });
         }
         patch.angular_scale = Some(factor);
@@ -917,7 +987,7 @@ fn apply_effect_call(
     Err(DslError::Parse {
         line: line_no,
         message: format!(
-            "unknown trigger effect '{text}' (expected effect function call like stop(), speed(...), mul_speed(...), turn(...), accel(...), omega(...), mul_omega(...), color(...), emissive(...), scale(...), scale_rate(...), homing(...), burst(...), reset(), or kill())"
+            "unknown trigger effect '{text}' (expected effect function call like stop(), speed(...), speed_scale(...), turn(...), accel(...), omega(...), omega_scale(...), color(...), emissive(...), scale(...), scale_rate(...), homing(...), burst(...), reset(), or kill())"
         ),
     })
 }

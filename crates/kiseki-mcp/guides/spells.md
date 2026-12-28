@@ -122,7 +122,7 @@ behavior wall_bounce(restitution = 0.90, bounces = 3) {
 
 behavior proximity_slow(radius = 2.8, factor = 0.24) {
     on enter(living & !caster, radius) {
-        mul_speed(factor)
+        speed_scale(factor)
         color(cycle([hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step))
         emissive(3.0)
     }
@@ -156,7 +156,7 @@ behavior time_stop_homing(stop_at, relaunch_at, spd) {
 - `on enter(<tag_filter>, <radius>) { ... }` / `on exit(<tag_filter>, <radius>) { ... }` — proximity sensors (`&` and `!` / `not(...)`).
 
 ### Available Effect Functions
-- **Motion**: `stop()`, `speed(v)`, `mul_speed(factor)`, `turn(yaw [, pitch])`, `accel(ax, ay, az)`, `omega(deg_per_sec)`, `mul_omega(factor)`, `homing(tag, speed)`, `reflect([restitution [, max_bounces]])`
+- **Motion**: `stop()`, `speed(v)`, `speed_scale(factor)`, `turn(yaw [, pitch])`, `accel(ax, ay, az)`, `omega(deg_per_sec)`, `omega_scale(factor)`, `homing(tag, speed)`, `reflect([restitution [, max_bounces]])`
 - **Visual**: `color(c | cycle(...))`, `emissive(v)`, `scale(v)`, `scale_rate(v)`
 - **Lifecycle**: `burst(emitter_expr)` (`on time` / `on spell_time` only), `reset([all|style|speed])`, `kill()`
 

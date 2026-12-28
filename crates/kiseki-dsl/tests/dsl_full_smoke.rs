@@ -476,3 +476,73 @@ fn legacy_v01_syntax_is_rejected() {
         );
     }
 }
+
+#[test]
+fn anonymous_behaviors_envelope_invariant_and_unused_extern_warnings() {
+    // 1. Single-line & multi-line anonymous behaviors + `speed_scale` / `omega_scale`.
+    let anon_src = r#"
+        extern {
+            asset { orb_glow, unused_asset }
+            anchor { unused_anchor }
+            tag { living, unused_tag }
+        }
+
+        shot orb {
+            trajectory: linear(6.0)
+            sdf: sphere(0.2)
+            lifetime: 4.0
+            asset: orb_glow
+        }
+
+        emitter child_ring {
+            repeat 4 ring(radius: 0.3): orb
+        }
+
+        behavior base_bounce {
+            on wall_hit {
+                reflect(0.9, 2)
+            }
+        }
+
+        emitter launcher {
+            repeat 6 ring(radius: 1.0): orb with { on time(0.8) { burst(child_ring) } }
+        }
+
+        main {
+            let timed = orb with base_bounce + {
+                on time(0.5) {
+                    speed_scale(0.0)
+                    emissive(2.8)
+                }
+                on time(1.2) {
+                    speed_scale(1.5)
+                    homing(living, 10.0)
+                }
+            }
+            emit(launcher, at: 0.0)
+            emit(timed, at: 0.2)
+        }
+    "#;
+    let prog = compile_dmk_to_program(anon_src).expect("anonymous behaviors compile cleanly");
+    assert!(!prog.burst_ops.is_empty());
+
+    let warnings = kiseki_dsl::lint_dmk(anon_src).expect("lint succeeds");
+    assert_eq!(warnings.len(), 3, "expected 3 unused extern warnings, got {warnings:?}");
+    assert!(warnings.iter().any(|w| w.message.contains("unused_asset")));
+    assert!(warnings.iter().any(|w| w.message.contains("unused_anchor")));
+    assert!(warnings.iter().any(|w| w.message.contains("unused_tag")));
+
+    // 2. Envelope invariant: telegraph + expand + collapse > total must fail at compile time.
+    let bad_env = r#"
+        shot bad_beam {
+            trajectory: static()
+            sdf: beam(length: 10.0, radius: 0.5)
+            lifetime: envelope(1.0, telegraph: 0.6, expand: 0.3, collapse: 0.3)
+        }
+        main {
+            emit(bad_beam, at: 0.0)
+        }
+    "#;
+    let err = compile_dmk_to_program(bad_env).expect_err("must reject overflowing envelope");
+    assert!(err.to_string().contains("exceed total lifetime"));
+}

@@ -682,8 +682,8 @@ fn split_top_level_once(input: &str, delim: char) -> Option<(&str, &str)> {
     let mut depth = 0usize;
     for (idx, ch) in input.char_indices() {
         match ch {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
             c if c == delim && depth == 0 => {
                 return Some((&input[..idx], &input[idx + ch.len_utf8()..]));
             }

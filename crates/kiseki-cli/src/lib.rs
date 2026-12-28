@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kiseki_dsl::{DslError, compile_dmk_to_program};
+use kiseki_dsl::{DslError, compile_dmk_to_program, lint_dmk};
 use kiseki_ir::{CURRENT_SCHEMA_VERSION, IrError, KirProgram, TrajectoryPrimitive};
 use thiserror::Error;
 
@@ -100,7 +100,8 @@ pub fn check_file(input_dmk: &Path) -> Result<String, CliError> {
         .fold(0.0_f64, f64::max);
 
     let total_spawns = program.total_instance_count()?;
-    Ok(format!(
+    let warnings = lint_dmk(&source)?;
+    let mut out = format!(
         "ok '{}' (schema {}, {} templates, {} emit_ops, {} spawns, max L <= {:.4}, {} bindings, {} required tags)",
         input_dmk.display(),
         program.schema,
@@ -110,7 +111,11 @@ pub fn check_file(input_dmk: &Path) -> Result<String, CliError> {
         max_l,
         program.manifest.bindings.len(),
         program.manifest.required_tags.len()
-    ))
+    );
+    for w in warnings {
+        let _ = write!(out, "\nwarning (line {}): {}", w.line, w.message);
+    }
+    Ok(out)
 }
 
 /// Validates and inspects a compiled `.kir` bytecode file, returning a human-readable report.

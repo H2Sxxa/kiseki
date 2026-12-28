@@ -61,7 +61,7 @@ behavior wall_bounce(restitution = 0.92, bounces = 3) {
 
 behavior proximity_slow(radius = 2.8, factor = 0.24) {
     on enter(living & !caster, radius) {
-        mul_speed(factor)
+        speed_scale(factor)
         color(cycle([hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step))
         emissive(3.0)
     }

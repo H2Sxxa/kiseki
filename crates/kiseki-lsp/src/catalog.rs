@@ -496,7 +496,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
             ParamSpec { name: "radius", hint: "radius", desc: "Detection radius in world units", default: "2.8" },
         ]],
         named: &[],
-        example: Some("on enter(living & !caster, 2.8) {\n    mul_speed(0.25)\n}"),
+        example: Some("on enter(living & !caster, 2.8) {\n    speed_scale(0.25)\n}"),
     },
     CallSpec {
         name: "exit",
@@ -1185,7 +1185,7 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         signature: "speed_scale: <multiplier>",
         summary: "Scales the projectile's linear speed via Copy-on-Time-Split (`0.0` performs time-stop).",
         params: &[],
-        example: Some("on enter(living & !caster, 2.8) {\n    mul_speed(0.25)\n}"),
+        example: Some("on enter(living & !caster, 2.8) {\n    speed_scale(0.25)\n}"),
     },
     KeywordSpec {
         name: "angular_scale",

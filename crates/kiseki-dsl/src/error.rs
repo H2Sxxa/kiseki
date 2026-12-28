@@ -3,6 +3,15 @@
 use kiseki_ir::IrError;
 use thiserror::Error;
 
+/// Non-blocking static lint warning emitted for a valid `.dmk` module (e.g. unused `extern` bindings).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DslWarning {
+    /// 1-based line number in the `.dmk` source.
+    pub line: usize,
+    /// Actionable warning message.
+    pub message: String,
+}
+
 /// Errors produced while parsing, validating, or lowering `.dmk` source into `.kir`.
 #[derive(Clone, Debug, PartialEq, Error)]
 pub enum DslError {

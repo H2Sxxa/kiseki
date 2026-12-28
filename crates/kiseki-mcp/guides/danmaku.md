@@ -74,7 +74,7 @@ behavior gyro_stop_relaunch {
         emissive(2.7)
     }
     on time(1.75) {
-        mul_speed(1.65)
+        speed_scale(1.65)
         color(hex("#FFEB73"))
         emissive(2.2)
     }
@@ -156,7 +156,7 @@ shot sentinel_orb {
 
 behavior proximity_slow(radius = 2.8) {
     on enter(living & !caster, radius) {
-        mul_speed(0.24)
+        speed_scale(0.24)
         color(cycle([hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step))
         emissive(3.0)
     }

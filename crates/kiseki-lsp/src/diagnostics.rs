@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use kiseki_dsl::{DslError, compile_dmk_to_program};
+use kiseki_dsl::{DslError, compile_dmk_to_program, lint_dmk};
 use kiseki_world::parse_world_script_diagnostics;
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 
@@ -13,7 +13,25 @@ use crate::navigation::find_shot_line;
 /// subsequent errors in the same file are also reported accurately.
 pub fn diagnose_dmk(source: &str) -> Vec<Diagnostic> {
     match compile_dmk_to_program(source) {
-        Ok(_) => Vec::new(),
+        Ok(_) => lint_dmk(source)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| {
+                let line = w.line.saturating_sub(1) as u32;
+                let width = source
+                    .lines()
+                    .nth(line as usize)
+                    .map_or(1, |s| s.len() as u32)
+                    .max(1);
+                Diagnostic {
+                    range: Range::new(Position::new(line, 0), Position::new(line, width)),
+                    severity: Some(DiagnosticSeverity::WARNING),
+                    source: Some("kiseki-dsl".to_string()),
+                    message: w.message,
+                    ..Diagnostic::default()
+                }
+            })
+            .collect(),
         Err(err) => recover_dmk_diagnostics(source, err),
     }
 }
