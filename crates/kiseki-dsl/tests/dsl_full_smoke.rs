@@ -546,3 +546,63 @@ fn anonymous_behaviors_envelope_invariant_and_unused_extern_warnings() {
     let err = compile_dmk_to_program(bad_env).expect_err("must reject overflowing envelope");
     assert!(err.to_string().contains("exceed total lifetime"));
 }
+
+#[test]
+fn unified_let_for_if_else_and_vec3_arithmetic() {
+    let src = r#"
+        let BASE_VEL = (4.0, 0.0, 0.0)
+        let GRAV = (0.0, -6.0, 0.0)
+        let LIFT = (0.0, 2.0, 0.0)
+
+        shot smart_orb(hue, boost) {
+            let v = BASE_VEL * boost + LIFT
+            trajectory: accel(vel: v, acc: GRAV * 0.5)
+            sdf: sphere(0.2)
+            lifetime: 4.0
+            color: hsv(hue, 0.85, 1.0)
+        }
+
+        emitter child_ring {
+            repeat 4 ring(radius: 0.2): smart_orb(190.0, 1.0)
+        }
+
+        behavior multi_burst(n, fast_mode) {
+            let step = 0.25
+            for k in 1..n {
+                on time(k * step) {
+                    let extra = 0.5 * k
+                    if fast_mode > 0 {
+                        speed(10.0 + extra)
+                    } else {
+                        burst(child_ring)
+                    }
+                }
+            }
+        }
+
+        emitter wave_em(idx) {
+            if idx % 3 == 1 {
+                repeat 6 ring(radius: 1.0): smart_orb(52.0, 1.5) with multi_burst(3, 1)
+            } else if idx % 3 == 2 {
+                repeat 6 ring(radius: 1.0): smart_orb(285.0, 1.2) with multi_burst(3, 0)
+            } else {
+                repeat 6 ring(radius: 1.0): smart_orb(195.0, 1.0)
+            }
+        }
+
+        main {
+            let base_origin = (0.0, 1.0, 0.0)
+            for w in 0..3 {
+                let offset = base_origin + (0.0, 0.5, 0.0) * w
+                if w == 0 || w == 2 {
+                    emit(wave_em(w), at: w * 0.5, origin: offset)
+                } else {
+                    emit(wave_em(w), at: w * 0.5, origin: -offset)
+                }
+            }
+        }
+    "#;
+    let prog = compile_dmk_to_program(src).expect("let/for/if/vec3 compiles cleanly");
+    assert_eq!(prog.templates.len(), 4);
+    assert!(!prog.burst_ops.is_empty());
+}

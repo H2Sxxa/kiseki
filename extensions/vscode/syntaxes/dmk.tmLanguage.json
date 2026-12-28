@@ -88,7 +88,7 @@
       "patterns": [
         {
           "name": "keyword.control.dmk",
-          "match": "\\b(extern|let|shot|behavior|emitter|main|phase|for|in|repeat|alt|emit|with|on)\\b"
+          "match": "\\b(extern|let|shot|behavior|emitter|main|phase|for|in|if|else|true|false|repeat|alt|emit|with|on)\\b"
         }
       ]
     },

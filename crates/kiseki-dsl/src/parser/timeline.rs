@@ -1,21 +1,19 @@
-//! Parser for `.dmk` v0.2 `emitter`, `main`, `phase`, `for`, `emit(...)`, `repeat`, and 2D/3D spawn shapes.
+//! Parser for `.dmk` v0.2 `emitter`, `main`, `phase`, `emit(...)`, and `repeat` statements.
 
 use std::collections::HashMap;
 
 use kiseki_ir::{BindingKind, PoseMode, Vec3};
 
-use crate::ast::{
-    BindingDecl, EmissionDecl, EmitterDecl, MainDecl, PhaseDecl, PhaseEmitDecl, SpawnPattern,
-};
+use crate::ast::{BindingDecl, EmissionDecl, EmitterDecl, MainDecl, PhaseDecl, PhaseEmitDecl};
 use crate::error::DslError;
 use crate::parser::const_expr::{ConstEnv, ConstVal};
+use crate::parser::control::{parse_for_header, resolve_if_chain};
+use crate::parser::shapes::parse_pattern_call;
 use crate::parser::{
     EvalEnv, ParamDef, bind_template_args, parse_f64, parse_local_let_decl,
     parse_named_block_header, parse_param_list, parse_u32, parse_vec3, resolve_emit_target,
-    resolve_shot_expr, split_top_level, strip_call,
+    resolve_shot_expr, split_top_level, split_top_level_once, strip_call,
 };
-
-const MAX_FOR_ITERATIONS: i64 = 4096;
 
 /// Parameterized `emitter name(p1, p2 = default) { ... }` template stored for compile-time expansion.
 #[derive(Clone, Debug)]
@@ -132,6 +130,12 @@ pub(crate) fn parse_emitter_block(
             idx += 1;
         } else if text.starts_with("for ") {
             idx = parse_emitter_for_block(lines, idx, &local_consts, env, &mut emissions)?;
+        } else if text.starts_with("if ") {
+            let (chosen, next_idx) = resolve_if_chain(lines, idx, &local_consts)?;
+            if let Some((b_start, b_end)) = chosen {
+                parse_emitter_body_range(lines, b_start, b_end, &local_consts, env, &mut emissions)?;
+            }
+            idx = next_idx;
         } else if text.starts_with("repeat ") {
             let (emission, next_idx) = parse_repeat_line(lines, idx, &local_consts, env)?;
             emissions.push(emission);
@@ -202,6 +206,57 @@ fn parse_emitter_header(header: &str, line: usize) -> Result<(String, Vec<ParamD
     Ok((rest.to_owned(), Vec::new()))
 }
 
+fn parse_emitter_body_range(
+    lines: &[(usize, &str)],
+    start_idx: usize,
+    end_idx: usize,
+    consts: &ConstEnv,
+    env: &mut EvalEnv<'_>,
+    out_emissions: &mut Vec<EmissionDecl>,
+) -> Result<(), DslError> {
+    let mut local_consts = consts.clone();
+    let mut body_idx = start_idx;
+    while body_idx < end_idx {
+        let (line_no, text) = lines[body_idx];
+        if text.is_empty() {
+            body_idx += 1;
+            continue;
+        }
+        if let Some(let_rest) = text.strip_prefix("let ") {
+            parse_local_let_decl(let_rest.trim(), line_no, &mut local_consts, env)?;
+            body_idx += 1;
+        } else if text.starts_with("for ") {
+            body_idx =
+                parse_emitter_for_block(lines, body_idx, &local_consts, env, out_emissions)?;
+        } else if text.starts_with("if ") {
+            let (chosen, next_idx) = resolve_if_chain(lines, body_idx, &local_consts)?;
+            if let Some((b_start, b_end)) = chosen {
+                parse_emitter_body_range(
+                    lines,
+                    b_start,
+                    b_end,
+                    &local_consts,
+                    env,
+                    out_emissions,
+                )?;
+            }
+            body_idx = next_idx;
+        } else if text.starts_with("repeat ") {
+            let (em, next_idx) = parse_repeat_line(lines, body_idx, &local_consts, env)?;
+            out_emissions.push(em);
+            body_idx = next_idx;
+        } else {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "expected 'let', 'for', 'if', or 'repeat' inside emitter block, found '{text}'"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn parse_emitter_for_block(
     lines: &[(usize, &str)],
     start_idx: usize,
@@ -213,32 +268,7 @@ fn parse_emitter_for_block(
     for iter_val in start_i..end_i {
         let mut iter_consts = consts.clone();
         iter_consts.insert(var.clone(), ConstVal::Scalar(iter_val as f64));
-        let mut body_idx = start_idx + 1;
-        while body_idx < close_idx {
-            let (line_no, text) = lines[body_idx];
-            if text.is_empty() {
-                body_idx += 1;
-                continue;
-            }
-            if let Some(let_rest) = text.strip_prefix("let ") {
-                parse_local_let_decl(let_rest.trim(), line_no, &mut iter_consts, env)?;
-                body_idx += 1;
-            } else if text.starts_with("for ") {
-                body_idx =
-                    parse_emitter_for_block(lines, body_idx, &iter_consts, env, out_emissions)?;
-            } else if text.starts_with("repeat ") {
-                let (em, next_idx) = parse_repeat_line(lines, body_idx, &iter_consts, env)?;
-                out_emissions.push(em);
-                body_idx = next_idx;
-            } else {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: format!(
-                        "expected 'let', 'for', or 'repeat' inside emitter for loop, found '{text}'"
-                    ),
-                });
-            }
-        }
+        parse_emitter_body_range(lines, start_idx + 1, close_idx, &iter_consts, env, out_emissions)?;
     }
     Ok(close_idx + 1)
 }
@@ -317,6 +347,12 @@ pub(crate) fn parse_main_block(
             idx += 1;
         } else if text.starts_with("for ") {
             idx = parse_timeline_for_block(lines, idx, &local_consts, env, &mut emits)?;
+        } else if text.starts_with("if ") {
+            let (chosen, next_idx) = resolve_if_chain(lines, idx, &local_consts)?;
+            if let Some((b_start, b_end)) = chosen {
+                parse_timeline_body_range(lines, b_start, b_end, &local_consts, env, &mut emits)?;
+            }
+            idx = next_idx;
         } else if strip_call(text, "emit").is_some() {
             emits.push(parse_emit_call(text, line_no, &local_consts, env)?);
             idx += 1;
@@ -385,6 +421,12 @@ fn parse_phase_block(
             idx += 1;
         } else if text.starts_with("for ") {
             idx = parse_timeline_for_block(lines, idx, &local_consts, env, &mut emits)?;
+        } else if text.starts_with("if ") {
+            let (chosen, next_idx) = resolve_if_chain(lines, idx, &local_consts)?;
+            if let Some((b_start, b_end)) = chosen {
+                parse_timeline_body_range(lines, b_start, b_end, &local_consts, env, &mut emits)?;
+            }
+            idx = next_idx;
         } else if strip_call(text, "emit").is_some() {
             emits.push(parse_emit_call(text, line_no, &local_consts, env)?);
             idx += 1;
@@ -415,80 +457,47 @@ fn parse_phase_block(
     ))
 }
 
-fn find_matching_brace(lines: &[(usize, &str)], open_idx: usize) -> Result<usize, DslError> {
-    let mut depth = 1usize;
-    let mut idx = open_idx + 1;
-    while idx < lines.len() {
-        let text = lines[idx].1;
-        if text.ends_with('{') {
-            depth += 1;
-        } else if text == "}" {
-            depth -= 1;
-            if depth == 0 {
-                return Ok(idx);
-            }
-        }
-        idx += 1;
-    }
-    Err(DslError::Parse {
-        line: lines[open_idx].0,
-        message: "unclosed 'for' block".to_string(),
-    })
-}
-
-fn parse_for_header(
+fn parse_timeline_body_range(
     lines: &[(usize, &str)],
     start_idx: usize,
+    end_idx: usize,
     consts: &ConstEnv,
-) -> Result<(String, i64, i64, usize), DslError> {
-    let (header_line, header) = lines[start_idx];
-    let rest = header
-        .strip_prefix("for ")
-        .and_then(|s| s.strip_suffix('{'))
-        .ok_or_else(|| DslError::Parse {
-            line: header_line,
-            message: format!("expected 'for <var> in <start>..<end> {{', found '{header}'"),
-        })?
-        .trim();
-    let (var_raw, range_raw) = rest.split_once(" in ").ok_or_else(|| DslError::Parse {
-        line: header_line,
-        message: format!("expected 'for <var> in <start>..<end> {{', found '{header}'"),
-    })?;
-    let var = var_raw.trim();
-    if var.is_empty()
-        || !var.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || !var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return Err(DslError::Parse {
-            line: header_line,
-            message: format!("invalid loop variable '{var}'"),
-        });
+    env: &mut EvalEnv<'_>,
+    out_emits: &mut Vec<PhaseEmitDecl>,
+) -> Result<(), DslError> {
+    let mut local_consts = consts.clone();
+    let mut body_idx = start_idx;
+    while body_idx < end_idx {
+        let (line_no, text) = lines[body_idx];
+        if text.is_empty() {
+            body_idx += 1;
+            continue;
+        }
+        if let Some(let_rest) = text.strip_prefix("let ") {
+            parse_local_let_decl(let_rest.trim(), line_no, &mut local_consts, env)?;
+            body_idx += 1;
+        } else if text.starts_with("for ") {
+            body_idx =
+                parse_timeline_for_block(lines, body_idx, &local_consts, env, out_emits)?;
+        } else if text.starts_with("if ") {
+            let (chosen, next_idx) = resolve_if_chain(lines, body_idx, &local_consts)?;
+            if let Some((b_start, b_end)) = chosen {
+                parse_timeline_body_range(lines, b_start, b_end, &local_consts, env, out_emits)?;
+            }
+            body_idx = next_idx;
+        } else if strip_call(text, "emit").is_some() {
+            out_emits.push(parse_emit_call(text, line_no, &local_consts, env)?);
+            body_idx += 1;
+        } else {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "expected 'let', 'for', 'if', or 'emit(...)' inside timeline block, found '{text}'"
+                ),
+            });
+        }
     }
-    let (start_expr, end_expr) = range_raw.split_once("..").ok_or_else(|| DslError::Parse {
-        line: header_line,
-        message: format!("expected '<start>..<end>' range in for loop, found '{range_raw}'"),
-    })?;
-    let start_f = parse_f64(start_expr.trim(), header_line, consts)?;
-    let end_f = parse_f64(end_expr.trim(), header_line, consts)?;
-    let start_i = start_f.round() as i64;
-    let end_i = end_f.round() as i64;
-    if end_i < start_i {
-        return Err(DslError::Parse {
-            line: header_line,
-            message: format!("for loop range {start_i}..{end_i} has end < start"),
-        });
-    }
-    if end_i - start_i > MAX_FOR_ITERATIONS {
-        return Err(DslError::Parse {
-            line: header_line,
-            message: format!(
-                "for loop exceeds compile-time cap ({} > {MAX_FOR_ITERATIONS})",
-                end_i - start_i
-            ),
-        });
-    }
-    let close_idx = find_matching_brace(lines, start_idx)?;
-    Ok((var.to_owned(), start_i, end_i, close_idx))
+    Ok(())
 }
 
 fn parse_timeline_for_block(
@@ -502,31 +511,7 @@ fn parse_timeline_for_block(
     for iter_val in start_i..end_i {
         let mut iter_consts = consts.clone();
         iter_consts.insert(var.clone(), ConstVal::Scalar(iter_val as f64));
-        let mut body_idx = start_idx + 1;
-        while body_idx < close_idx {
-            let (line_no, text) = lines[body_idx];
-            if text.is_empty() {
-                body_idx += 1;
-                continue;
-            }
-            if let Some(let_rest) = text.strip_prefix("let ") {
-                parse_local_let_decl(let_rest.trim(), line_no, &mut iter_consts, env)?;
-                body_idx += 1;
-            } else if text.starts_with("for ") {
-                body_idx =
-                    parse_timeline_for_block(lines, body_idx, &iter_consts, env, out_emits)?;
-            } else if strip_call(text, "emit").is_some() {
-                out_emits.push(parse_emit_call(text, line_no, &iter_consts, env)?);
-                body_idx += 1;
-            } else {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: format!(
-                        "expected 'let', 'for', or 'emit(...)' inside for loop, found '{text}'"
-                    ),
-                });
-            }
-        }
+        parse_timeline_body_range(lines, start_idx + 1, close_idx, &iter_consts, env, out_emits)?;
     }
 
     Ok(close_idx + 1)
@@ -676,388 +661,4 @@ fn parse_repeat_line(
         },
         start_idx + 1,
     ))
-}
-
-fn split_top_level_once(input: &str, delim: char) -> Option<(&str, &str)> {
-    let mut depth = 0usize;
-    for (idx, ch) in input.char_indices() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            c if c == delim && depth == 0 => {
-                return Some((&input[..idx], &input[idx + ch.len_utf8()..]));
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn parse_pattern_call(
-    text: &str,
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<(SpawnPattern, f64, u32, u32), DslError> {
-    let (kind, rest) = text.split_once('(').ok_or_else(|| DslError::Parse {
-        line,
-        message: format!("expected shape call '<point|ring|fan|spiral|sphere|line|polygon|star|helix|grid>(...)', found '{text}'"),
-    })?;
-    let args_str = rest.strip_suffix(')').ok_or_else(|| DslError::Parse {
-        line,
-        message: format!("missing closing ')' in shape '{text}'"),
-    })?;
-
-    let mut t_birth = 0.0;
-    let mut collision_group = 1u32;
-    let mut collision_mask = 0u32;
-    let mut pairs: Vec<(&str, &str)> = Vec::new();
-    if !args_str.trim().is_empty() {
-        for arg in split_top_level(args_str, ',') {
-            let arg = arg.trim();
-            if arg.is_empty() {
-                continue;
-            }
-            let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-                line,
-                message: format!("expected 'key: value' in shape args, found '{arg}'"),
-            })?;
-            let key = k.trim();
-            let val = v.trim();
-            match key {
-                "at" => t_birth = parse_f64(val, line, consts)?,
-                "group" => collision_group = parse_u32(val, line, consts)?,
-                "mask" => collision_mask = parse_u32(val, line, consts)?,
-                _ => pairs.push((key, val)),
-            }
-        }
-    }
-
-    let pattern = match kind.trim() {
-        "point" => parse_point_pattern(&pairs, line, consts)?,
-        "ring" => parse_ring_pattern(&pairs, line, consts)?,
-        "fan" => parse_fan_pattern(&pairs, line, consts)?,
-        "sphere" => parse_sphere_pattern(&pairs, line, consts)?,
-        "spiral" => parse_spiral_pattern(&pairs, line, consts)?,
-        "line" => parse_line_pattern(&pairs, line, consts)?,
-        "polygon" => parse_polygon_pattern(&pairs, line, consts)?,
-        "star" => parse_star_pattern(&pairs, line, consts)?,
-        "helix" => parse_helix_pattern(&pairs, line, consts)?,
-        "grid" => parse_grid_pattern(&pairs, line, consts)?,
-        other => {
-            return Err(DslError::Parse {
-                line,
-                message: format!(
-                    "unknown spawn shape '{other}' (expected point, ring, fan, spiral, sphere, line, polygon, star, helix, or grid)"
-                ),
-            });
-        }
-    };
-    Ok((pattern, t_birth, collision_group, collision_mask))
-}
-
-fn parse_point_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut x, mut y, mut z, mut yaw_deg, mut pitch_deg) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "x" => x = parse_f64(v, line, consts)?,
-            "y" => y = parse_f64(v, line, consts)?,
-            "z" => z = parse_f64(v, line, consts)?,
-            "yaw" => yaw_deg = parse_f64(v, line, consts)?,
-            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown point argument '{other}'"),
-                });
-            }
-        }
-    }
-    Ok(SpawnPattern::Point {
-        origin: Vec3::new(x, y, z),
-        yaw_deg,
-        pitch_deg,
-    })
-}
-
-fn parse_ring_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut radius, mut phase_deg, mut tilt_deg) = (0.0, 0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "radius" => radius = parse_f64(v, line, consts)?,
-            "phase" => phase_deg = parse_f64(v, line, consts)?,
-            "tilt" => tilt_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown ring argument '{other}'"),
-                });
-            }
-        }
-    }
-    Ok(SpawnPattern::Ring {
-        radius,
-        phase_deg,
-        tilt_deg,
-    })
-}
-
-fn parse_fan_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut spread_deg, mut radius, mut phase_deg, mut pitch_deg) = (90.0, 0.0, 0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "spread" => spread_deg = parse_f64(v, line, consts)?,
-            "radius" => radius = parse_f64(v, line, consts)?,
-            "phase" => phase_deg = parse_f64(v, line, consts)?,
-            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown fan argument '{other}'"),
-                });
-            }
-        }
-    }
-    Ok(SpawnPattern::Fan {
-        spread_deg,
-        radius,
-        phase_deg,
-        pitch_deg,
-    })
-}
-
-fn parse_sphere_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut radius, mut phase_deg) = (0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "radius" => radius = parse_f64(v, line, consts)?,
-            "phase" => phase_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown sphere argument '{other}'"),
-                });
-            }
-        }
-    }
-    Ok(SpawnPattern::Sphere { radius, phase_deg })
-}
-
-fn parse_spiral_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut turns, mut radius_start, mut radius_end, mut dt, mut phase_deg) =
-        (1.0, 0.0, 1.0, 0.05, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "turns" => turns = parse_f64(v, line, consts)?,
-            "radius_start" => radius_start = parse_f64(v, line, consts)?,
-            "radius_end" => radius_end = parse_f64(v, line, consts)?,
-            "dt" => dt = parse_f64(v, line, consts)?,
-            "phase" => phase_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown spiral argument '{other}'"),
-                });
-            }
-        }
-    }
-    Ok(SpawnPattern::Spiral {
-        turns,
-        radius_start,
-        radius_end,
-        dt,
-        phase_deg,
-    })
-}
-
-fn parse_line_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut start, mut end, mut yaw_deg, mut pitch_deg) = (Vec3::ZERO, Vec3::ZERO, 0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "start" => start = parse_vec3(v, line, consts)?,
-            "end" => end = parse_vec3(v, line, consts)?,
-            "yaw" => yaw_deg = parse_f64(v, line, consts)?,
-            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown line argument '{other}'"),
-                });
-            }
-        }
-    }
-    Ok(SpawnPattern::Line {
-        start,
-        end,
-        yaw_deg,
-        pitch_deg,
-    })
-}
-
-fn parse_polygon_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut sides, mut radius, mut phase_deg, mut tilt_deg) = (6u32, 1.0, 0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "sides" => sides = parse_u32(v, line, consts)?,
-            "radius" => radius = parse_f64(v, line, consts)?,
-            "phase" => phase_deg = parse_f64(v, line, consts)?,
-            "tilt" => tilt_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown polygon argument '{other}'"),
-                });
-            }
-        }
-    }
-    if sides < 3 {
-        return Err(DslError::Parse {
-            line,
-            message: format!("polygon requires sides >= 3, found {sides}"),
-        });
-    }
-    Ok(SpawnPattern::Polygon {
-        sides,
-        radius,
-        inner_radius: 0.0,
-        phase_deg,
-        tilt_deg,
-    })
-}
-
-fn parse_star_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut points, mut outer, mut inner, mut phase_deg, mut tilt_deg) = (5u32, 1.5, 0.65, 0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "points" => points = parse_u32(v, line, consts)?,
-            "outer" => outer = parse_f64(v, line, consts)?,
-            "inner" => inner = parse_f64(v, line, consts)?,
-            "phase" => phase_deg = parse_f64(v, line, consts)?,
-            "tilt" => tilt_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown star argument '{other}'"),
-                });
-            }
-        }
-    }
-    if points < 2 {
-        return Err(DslError::Parse {
-            line,
-            message: format!("star requires points >= 2, found {points}"),
-        });
-    }
-    Ok(SpawnPattern::Polygon {
-        sides: points,
-        radius: outer,
-        inner_radius: inner,
-        phase_deg,
-        tilt_deg,
-    })
-}
-
-fn parse_helix_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut radius, mut height, mut turns, mut dt, mut phase_deg) = (1.5, 4.0, 2.0, 0.03, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "radius" => radius = parse_f64(v, line, consts)?,
-            "height" => height = parse_f64(v, line, consts)?,
-            "turns" => turns = parse_f64(v, line, consts)?,
-            "dt" => dt = parse_f64(v, line, consts)?,
-            "phase" => phase_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown helix argument '{other}'"),
-                });
-            }
-        }
-    }
-    Ok(SpawnPattern::Helix {
-        radius,
-        height,
-        turns,
-        dt,
-        phase_deg,
-    })
-}
-
-fn parse_grid_pattern(
-    pairs: &[(&str, &str)],
-    line: usize,
-    consts: &ConstEnv,
-) -> Result<SpawnPattern, DslError> {
-    let (mut cols, mut rows, mut spacing_x, mut spacing_y, mut yaw_deg, mut pitch_deg) =
-        (3u32, 3u32, 1.0, 1.0, 0.0, 0.0);
-    for &(k, v) in pairs {
-        match k {
-            "cols" => cols = parse_u32(v, line, consts)?,
-            "rows" => rows = parse_u32(v, line, consts)?,
-            "spacing" => {
-                let s = parse_f64(v, line, consts)?;
-                spacing_x = s;
-                spacing_y = s;
-            }
-            "spacing_x" => spacing_x = parse_f64(v, line, consts)?,
-            "spacing_y" => spacing_y = parse_f64(v, line, consts)?,
-            "yaw" => yaw_deg = parse_f64(v, line, consts)?,
-            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
-            other => {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unknown grid argument '{other}'"),
-                });
-            }
-        }
-    }
-    if cols == 0 || rows == 0 {
-        return Err(DslError::Parse {
-            line,
-            message: format!("grid requires cols >= 1 and rows >= 1, found {cols}x{rows}"),
-        });
-    }
-    Ok(SpawnPattern::Grid {
-        cols,
-        rows,
-        spacing_x,
-        spacing_y,
-        yaw_deg,
-        pitch_deg,
-    })
 }

@@ -8,7 +8,7 @@ use crate::parser::const_expr::ConstEnv;
 use crate::parser::expr::{parse_sdf_expr, parse_trajectory_expr};
 use crate::parser::{
     EvalEnv, ParamDef, bind_template_args, parse_color, parse_color_or_cycle, parse_f32, parse_f64,
-    parse_param_list, resolve_shot_expr, split_top_level, strip_call,
+    parse_local_let_decl, parse_param_list, resolve_shot_expr, split_top_level, strip_call,
 };
 
 /// Parameterized `shot name(p1, p2 = default) [: base] { ... }` template stored for compile-time expansion.
@@ -141,6 +141,7 @@ pub(crate) fn parse_shot_block(
     let mut scale: ScaleSpec = inherited.map_or(ScaleSpec::IDENTITY, |b| b.scale);
     let mut spin_rad: f32 = inherited.map_or(0.0, |b| b.spin_rad);
 
+    let mut local_consts = consts.clone();
     let mut idx = start_idx + 1;
     let mut closed = false;
     while idx < lines.len() {
@@ -153,6 +154,10 @@ pub(crate) fn parse_shot_block(
             closed = true;
             break;
         }
+        if let Some(rest) = text.strip_prefix("let ") {
+            parse_local_let_decl(rest.trim(), line_no, &mut local_consts, env)?;
+            continue;
+        }
         if text.starts_with("on ") {
             return Err(DslError::Parse {
                 line: line_no,
@@ -163,27 +168,27 @@ pub(crate) fn parse_shot_block(
         }
         let (key, value) = text.split_once(':').ok_or_else(|| DslError::Parse {
             line: line_no,
-            message: format!("expected 'key: value' inside shot '{name}', found '{text}'"),
+            message: format!("expected 'let' or 'key: value' inside shot '{name}', found '{text}'"),
         })?;
         let key = key.trim();
         let value = value.trim();
         match key {
-            "trajectory" => trajectory = Some(parse_trajectory_expr(value, line_no, consts)?),
-            "sdf" => sdf = Some(parse_sdf_expr(value, line_no, consts)?),
-            "radius" => bounding_radius = Some(parse_f64(value, line_no, consts)?),
+            "trajectory" => trajectory = Some(parse_trajectory_expr(value, line_no, &local_consts)?),
+            "sdf" => sdf = Some(parse_sdf_expr(value, line_no, &local_consts)?),
+            "radius" => bounding_radius = Some(parse_f64(value, line_no, &local_consts)?),
             "lifetime" => {
-                let (lt, env_opt) = parse_lifetime_or_envelope(value, line_no, consts)?;
+                let (lt, env_opt) = parse_lifetime_or_envelope(value, line_no, &local_consts)?;
                 lifetime = lt;
                 envelope = env_opt;
             }
             "color" => {
-                let (rgba, cycle_opt) = parse_color_or_cycle(value, line_no, consts)?;
+                let (rgba, cycle_opt) = parse_color_or_cycle(value, line_no, &local_consts)?;
                 color_rgba = rgba;
                 color_cycle = cycle_opt;
             }
             "hit" => hit_policy = parse_hit_policy(value, line_no)?,
             "scale" => {
-                let s = parse_f32(value, line_no, consts)?;
+                let s = parse_f32(value, line_no, &local_consts)?;
                 if !s.is_finite() || s <= 0.0 {
                     return Err(DslError::Parse {
                         line: line_no,
@@ -193,7 +198,7 @@ pub(crate) fn parse_shot_block(
                 scale.base = s;
             }
             "scale_rate" => {
-                let r = parse_f32(value, line_no, consts)?;
+                let r = parse_f32(value, line_no, &local_consts)?;
                 if !r.is_finite() {
                     return Err(DslError::Parse {
                         line: line_no,
@@ -203,7 +208,7 @@ pub(crate) fn parse_shot_block(
                 scale.rate = r;
             }
             "spin" => {
-                let deg = parse_f32(value, line_no, consts)?;
+                let deg = parse_f32(value, line_no, &local_consts)?;
                 if !deg.is_finite() {
                     return Err(DslError::Parse {
                         line: line_no,
@@ -212,7 +217,7 @@ pub(crate) fn parse_shot_block(
                 }
                 spin_rad = deg.to_radians();
             }
-            "emissive" => emissive = parse_f32(value, line_no, consts)?,
+            "emissive" => emissive = parse_f32(value, line_no, &local_consts)?,
             "asset" => asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
             "attach" => {
                 let parsed = parse_attach_mode(value, line_no)?;

@@ -472,3 +472,251 @@ fn splitmix_hash01(a: f64, b: f64) -> f64 {
     // Use top 53 bits for uniform IEEE-754 f64 in [0, 1).
     ((x >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
 }
+
+/// Evaluates a compile-time boolean condition (`||`, `&&`, `!`, `(...)`, `true`, `false`,
+/// and numeric comparisons `==`, `!=`, `<=`, `>=`, `<`, `>`).
+pub(crate) fn eval_bool_expr(text: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(DslError::Parse {
+            line,
+            message: "expected boolean condition".to_owned(),
+        });
+    }
+    eval_or(trimmed, consts, line)
+}
+
+fn eval_or(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+    if let Some((lhs, rhs)) = split_top_level_op(expr, "||") {
+        return Ok(eval_or(lhs, consts, line)? || eval_and(rhs, consts, line)?);
+    }
+    eval_and(expr, consts, line)
+}
+
+fn eval_and(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+    if let Some((lhs, rhs)) = split_top_level_op(expr, "&&") {
+        return Ok(eval_and(lhs, consts, line)? && eval_not(rhs, consts, line)?);
+    }
+    eval_not(expr, consts, line)
+}
+
+fn eval_not(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+    let trimmed = expr.trim();
+    if let Some(rest) = trimmed.strip_prefix('!') {
+        if !rest.starts_with('=') {
+            return Ok(!eval_not(rest, consts, line)?);
+        }
+    }
+    if let Some(inner) = strip_outer_parens(trimmed) {
+        return eval_or(inner, consts, line);
+    }
+    if trimmed == "true" {
+        return Ok(true);
+    }
+    if trimmed == "false" {
+        return Ok(false);
+    }
+    for op in ["==", "!=", "<=", ">=", "<", ">"] {
+        if let Some((lhs, rhs)) = split_top_level_op(trimmed, op) {
+            let a = eval_f64_expr(lhs, consts, line)?;
+            let b = eval_f64_expr(rhs, consts, line)?;
+            let res = match op {
+                "==" => (a - b).abs() <= 1e-9,
+                "!=" => (a - b).abs() > 1e-9,
+                "<=" => a <= b + 1e-9,
+                ">=" => a + 1e-9 >= b,
+                "<" => a < b - 1e-9,
+                ">" => a > b + 1e-9,
+                _ => unreachable!(),
+            };
+            return Ok(res);
+        }
+    }
+    Err(DslError::Parse {
+        line,
+        message: format!("invalid boolean condition '{trimmed}'"),
+    })
+}
+
+fn strip_outer_parens(s: &str) -> Option<&str> {
+    if !(s.starts_with('(') && s.ends_with(')')) {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    if idx + 1 == s.len() {
+                        return Some(&s[1..s.len() - 1]);
+                    }
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_top_level_op<'a>(input: &'a str, op: &str) -> Option<(&'a str, &'a str)> {
+    let bytes = input.as_bytes();
+    let op_bytes = op.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i + op_bytes.len() <= bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 && &bytes[i..i + op_bytes.len()] == op_bytes => {
+                // Avoid matching `<` or `>` as prefix of `<=` / `>=`, or `=` inside `==`/`!=`.
+                if op.len() == 1 && i + 1 < bytes.len() && bytes[i + 1] == b'=' {
+                    i += 2;
+                    continue;
+                }
+                return Some((&input[..i], &input[i + op_bytes.len()..]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Evaluates a 3D vector expression supporting `(x, y, z)` literals, `Vec3` constants,
+/// `v1 + v2`, `v1 - v2`, unary `-v`, `v * s`, `s * v`, and `v / s`.
+pub(crate) fn eval_vec3_expr(
+    text: &str,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<Vec3, DslError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(DslError::Parse {
+            line,
+            message: "expected 3D vector expression".to_owned(),
+        });
+    }
+    eval_vec3_add_sub(trimmed, consts, line)
+}
+
+fn eval_vec3_add_sub(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3, DslError> {
+    let trimmed = expr.trim();
+    if let Some((idx, op)) = rfind_top_level_add_sub(trimmed) {
+        let lhs = eval_vec3_add_sub(&trimmed[..idx], consts, line)?;
+        let rhs = eval_vec3_mul_div(&trimmed[idx + 1..], consts, line)?;
+        return Ok(if op == '+' { lhs + rhs } else { lhs - rhs });
+    }
+    eval_vec3_mul_div(trimmed, consts, line)
+}
+
+fn eval_vec3_mul_div(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3, DslError> {
+    let trimmed = expr.trim();
+    if let Some((idx, op)) = rfind_top_level_mul_div(trimmed) {
+        let lhs_str = trimmed[..idx].trim();
+        let rhs_str = trimmed[idx + 1..].trim();
+        if op == '*' {
+            if let Ok(v) = eval_vec3_mul_div(lhs_str, consts, line) {
+                let s = eval_f64_expr(rhs_str, consts, line)?;
+                return Ok(Vec3::new(v.x * s, v.y * s, v.z * s));
+            }
+            let s = eval_f64_expr(lhs_str, consts, line)?;
+            let v = eval_vec3_primary(rhs_str, consts, line)?;
+            return Ok(Vec3::new(v.x * s, v.y * s, v.z * s));
+        } else {
+            let v = eval_vec3_mul_div(lhs_str, consts, line)?;
+            let s = eval_f64_expr(rhs_str, consts, line)?;
+            if s == 0.0 {
+                return Err(DslError::Parse {
+                    line,
+                    message: "division by zero in 3D vector expression".to_owned(),
+                });
+            }
+            return Ok(Vec3::new(v.x / s, v.y / s, v.z / s));
+        }
+    }
+    eval_vec3_primary(trimmed, consts, line)
+}
+
+fn eval_vec3_primary(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3, DslError> {
+    let trimmed = expr.trim();
+    if let Some(rest) = trimmed.strip_prefix('-') {
+        let v = eval_vec3_primary(rest, consts, line)?;
+        return Ok(Vec3::new(-v.x, -v.y, -v.z));
+    }
+    if let Some(rest) = trimmed.strip_prefix('+') {
+        return eval_vec3_primary(rest, consts, line);
+    }
+    if let Some(val) = consts.get(trimmed) {
+        return match val {
+            ConstVal::Vec3(v) => Ok(*v),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("constant '{trimmed}' is not a 3D vector"),
+            }),
+        };
+    }
+    if let Some(inner) = strip_outer_parens(trimmed) {
+        let comps = crate::parser::split_top_level(inner, ',');
+        if comps.len() == 3 {
+            return Ok(Vec3::new(
+                eval_f64_expr(comps[0].trim(), consts, line)?,
+                eval_f64_expr(comps[1].trim(), consts, line)?,
+                eval_f64_expr(comps[2].trim(), consts, line)?,
+            ));
+        }
+        return eval_vec3_add_sub(inner, consts, line);
+    }
+    let comps = crate::parser::split_top_level(trimmed, ',');
+    if comps.len() == 3 {
+        return Ok(Vec3::new(
+            eval_f64_expr(comps[0].trim(), consts, line)?,
+            eval_f64_expr(comps[1].trim(), consts, line)?,
+            eval_f64_expr(comps[2].trim(), consts, line)?,
+        ));
+    }
+    Err(DslError::Parse {
+        line,
+        message: format!("expected 3D vector expression, found '{trimmed}'"),
+    })
+}
+
+fn rfind_top_level_add_sub(input: &str) -> Option<(usize, char)> {
+    let bytes = input.as_bytes();
+    let mut depth = 0usize;
+    let mut found = None;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'+' | b'-' if depth == 0 && idx > 0 => {
+                // Skip unary +/- immediately after another operator or `(`.
+                let prev = input[..idx].trim_end().as_bytes().last().copied();
+                if !matches!(prev, None | Some(b'+' | b'-' | b'*' | b'/' | b'(' | b',')) {
+                    found = Some((idx, b as char));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn rfind_top_level_mul_div(input: &str) -> Option<(usize, char)> {
+    let bytes = input.as_bytes();
+    let mut depth = 0usize;
+    let mut found = None;
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'*' | b'/' if depth == 0 => {
+                found = Some((idx, b as char));
+            }
+            _ => {}
+        }
+    }
+    found
+}
