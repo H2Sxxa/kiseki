@@ -1,6 +1,6 @@
-import { createMotion, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Button, Card, Icon, IconButton, Slider, Tooltip } from "nsh-m3";
+import { Button, Card, Icon, IconButton, M3, Slider, Tooltip } from "nsh-m3";
 import {
   EXPAND_MORE,
   PAUSE,
@@ -19,7 +19,6 @@ import {
   togglePlaying,
   toggleTimelineDock,
 } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING } from "../ui";
 
 export interface TimelineDockProps {
   /** Compact mode when the 3D stage is narrow. */
@@ -28,13 +27,9 @@ export interface TimelineDockProps {
 
 const SPEED_STEPS = [0.25, 0.5, 1.0, 2.0];
 
-/** Clean single-row floating playback transport bar with M3E wavy scrubber. */
+/** Clean single-row floating playback transport bar with M3E wavy scrubber and Container Transform morph. */
 export function TimelineDock(props: TimelineDockProps) {
   const isCompact = () => props.compact?.() ?? false;
-  const dockMotion = createMotion({
-    enter: M3_MOTION.dockEnter,
-    spring: M3_SPRING.defaultSpatial,
-  });
   const cycleSpeed = () => {
     const cur = playbackSpeed();
     const idx = SPEED_STEPS.findIndex((s) => Math.abs(s - cur) < 0.05);
@@ -43,24 +38,31 @@ export function TimelineDock(props: TimelineDockProps) {
   };
 
   return (
-    <Card
-      variant="elevated"
-      containerColor="surfaceContainerHigh"
-      shape="full"
-      elevation="level3"
+    <View
+      sharedBounds="timeline-dock"
+      sharedResize="clip"
+      sharedTransition={M3.sharedSpring("defaultSpatial")}
       style={{
         position: "absolute",
         left: 14,
         right: 14,
         bottom: 14,
-        flexDirection: "row",
-        alignItems: "center",
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        gap: 6,
-        ...dockMotion.style,
+        borderRadius: 999,
       }}
     >
+      <Card
+        variant="elevated"
+        containerColor="surfaceContainerHigh"
+        shape="full"
+        elevation="level3"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingHorizontal: 10,
+          paddingVertical: 6,
+          gap: 6,
+        }}
+      >
       {/* Left: Transport controls */}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
         <Tooltip text={isPlaying() ? t("timeline.pause") : t("timeline.play")} placement="top">
@@ -154,6 +156,7 @@ export function TimelineDock(props: TimelineDockProps) {
           </IconButton>
         </Tooltip>
       </View>
-    </Card>
+      </Card>
+    </View>
   );
 }

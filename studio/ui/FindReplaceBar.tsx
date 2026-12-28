@@ -1,7 +1,7 @@
 import { createMotion, Text, View } from "nsh";
 import { Collapsible, Input, type EditorSearchResult } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Button, Card, Icon, IconButton, Tooltip } from "nsh-m3";
+import { Button, Card, Icon, IconButton, M3, Tooltip } from "nsh-m3";
 import {
   CHEVRON_RIGHT,
   CLOSE,
@@ -10,7 +10,7 @@ import {
   FIND_REPLACE,
   SWAP_HORIZ,
 } from "nsh-m3/icons/outlined";
-import { M3_MOTION, M3_SPRING } from "./motion";
+import { M3_MOTION } from "./motion";
 
 export interface FindReplaceBarProps {
   query: () => string;
@@ -42,7 +42,7 @@ export interface FindReplaceBarProps {
 export function FindReplaceBar(props: FindReplaceBarProps) {
   const enterMotion = createMotion({
     enter: M3_MOTION.menuEnter,
-    spring: M3_SPRING.fastSpatial,
+    spring: M3.motion("fastSpatial"),
   });
 
   const hasQuery = () => props.query().length > 0;
@@ -88,7 +88,7 @@ export function FindReplaceBar(props: FindReplaceBarProps) {
       <Collapsible
         open={props.replaceOpen()}
         reveal
-        revealSpring={M3_SPRING.fastEffects}
+        revealSpring={M3.motion("fastEffects")}
         content={
           <View
             style={{

@@ -8,7 +8,7 @@ import {
   signal,
 } from "nsh";
 import { setLocale } from "nsh/i18n";
-import { M3_LAYOUT_SPRING } from "../ui/motion";
+import { M3 } from "nsh-m3";
 import {
   loadPersistedConfig,
   parseThemePreference,
@@ -185,7 +185,7 @@ export function toggleFileTreePanel() {
 }
 
 export function setFileTreeOpen(open: boolean) {
-  LayoutAnimation.configureNext(M3_LAYOUT_SPRING);
+  LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
   batch(() => {
     if (open && _fileTreeWidth() > 260) {
       _fileTreeWidth.set(216);
@@ -207,7 +207,7 @@ export function toggleEditorPanel() {
 }
 
 export function setEditorOpen(open: boolean) {
-  LayoutAnimation.configureNext(M3_LAYOUT_SPRING);
+  LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
   batch(() => {
     if (open) {
       if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);
@@ -226,7 +226,7 @@ export function togglePlayerPanel() {
 }
 
 export function setPlayerOpen(open: boolean) {
-  LayoutAnimation.configureNext(M3_LAYOUT_SPRING);
+  LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
   batch(() => {
     if (open) {
       if (_fileTreeWidth() > 260) _fileTreeWidth.set(216);
@@ -245,11 +245,13 @@ export function setEditorPanelWidth(width: number) {
 }
 
 export function toggleExecWidget() {
+  LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
   _showExecWidget.set(!_showExecWidget());
   persistUiConfig();
 }
 
 export function toggleSandboxWidget() {
+  LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
   _showSandboxWidget.set(!_showSandboxWidget());
   persistUiConfig();
 }

@@ -1,32 +1,26 @@
-import type { LayoutAnimationConfig, MotionSpec } from "nsh";
-import { M3 } from "nsh-m3";
+import type { MotionSpec } from "nsh";
 
-/** Material 3 Expressive spring physics tokens sourced from `nsh-m3`. */
-export const M3_SPRING = {
-  fastSpatial: M3.motion("fastSpatial"),
-  defaultSpatial: M3.motion("defaultSpatial"),
-  slowSpatial: M3.motion("slowSpatial"),
-  fastEffects: M3.motion("fastEffects"),
-} as const;
-
-/** Reusable `MotionSpec` keyframe presets for `createMotion(...)`. */
+/** Reusable app-level `MotionSpec` keyframe presets for `createMotion(...)`.
+ *  Pair with `M3.motion(token)` / `M3.layoutSpring(token)` / `M3.sharedSpring(token)` from `nsh-m3`. */
 export const M3_MOTION = {
-  /** Crisp expressive spring drop-in for context menus and in-stage popovers. */
+  /** Expressive spring emerge from top-right anchor for context menus and in-stage popovers. */
   menuEnter: {
-    duration: 220,
+    duration: 240,
     keyframes: {
       opacity: [0, 1],
-      scale: [0.92, 1],
-      translateY: [-6, 0],
+      scale: [0.93, 1],
+      translateX: [6, 0],
+      translateY: [-10, 0],
     },
   } satisfies MotionSpec,
-  /** Smooth upward spring reveal for the bottom `TimelineDock`. */
-  dockEnter: {
-    duration: 280,
+  /** Crisp critically-damped exit tucking a popover back toward its top-right anchor. */
+  menuExit: {
+    duration: 150,
     keyframes: {
-      opacity: [0, 1],
-      translateY: [18, 0],
-      scale: [0.97, 1],
+      opacity: [1, 0],
+      scale: [1, 0.94],
+      translateX: [0, 6],
+      translateY: [0, -8],
     },
   } satisfies MotionSpec,
   /** Gentle spring reveal for floating HUD widgets (`ExecutionWidget`, `SandboxWidget`). */
@@ -38,7 +32,7 @@ export const M3_MOTION = {
       scale: [0.96, 1],
     },
   } satisfies MotionSpec,
-  /** Subtle expressive glide for Settings category switches and page content. */
+  /** Subtle expressive glide for Settings/Docs category switches and page content. */
   sectionEnter: {
     duration: 260,
     keyframes: {
@@ -46,8 +40,13 @@ export const M3_MOTION = {
       translateY: [10, 0],
     },
   } satisfies MotionSpec,
+  /** M3 Fade-Through + gentle glide for top-level route transitions (Welcome / Studio / Docs / Settings). */
+  pageEnter: {
+    duration: 240,
+    keyframes: {
+      opacity: [0, 1],
+      translateY: [10, 0],
+      scale: [0.988, 1],
+    },
+  } satisfies MotionSpec,
 } as const;
-
-/** M3 Expressive layout spring config for `LayoutAnimation.configureNext(...)`. */
-export const M3_LAYOUT_SPRING: LayoutAnimationConfig =
-  M3.layoutSpring("defaultSpatial");

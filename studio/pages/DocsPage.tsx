@@ -25,7 +25,7 @@ import {
   navigateTo,
   type DocGuideId,
 } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING } from "../ui";
+import { M3_MOTION } from "../ui";
 import { MarkdownView } from "./docs/MarkdownView";
 
 interface GuideNavItem {
@@ -49,14 +49,14 @@ export function DocsPage() {
   const filterQuery = signal("");
   const contentMotion = createMotion({
     enter: M3_MOTION.sectionEnter,
-    spring: M3_SPRING.defaultSpatial,
+    spring: M3.motion("defaultSpatial"),
   });
 
   function selectGuide(next: DocGuideId) {
     if (activeGuide() === next) return;
     activeGuide.set(next);
     contentMotion.play(M3_MOTION.sectionEnter, {
-      spring: M3_SPRING.defaultSpatial,
+      spring: M3.motion("defaultSpatial"),
     });
   }
 

@@ -1,15 +1,15 @@
 import { createMotion, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Badge, Card, Divider, Icon } from "nsh-m3";
+import { Badge, Card, Divider, Icon, M3 } from "nsh-m3";
 import { MONITORING } from "nsh-m3/icons/outlined";
 import { activeExecLines, activeUnitCount } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING } from "../ui";
+import { M3_MOTION } from "../ui";
 
 /** Compact floating widget displaying active `.dmk` / `.world` lines without overlapping text. */
 export function ExecutionWidget() {
   const widgetMotion = createMotion({
     enter: M3_MOTION.widgetEnter,
-    spring: M3_SPRING.defaultSpatial,
+    spring: M3.motion("defaultSpatial"),
   });
 
   return (

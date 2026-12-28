@@ -1,6 +1,6 @@
 import { createMotion, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { Button, Card, Divider, Icon } from "nsh-m3";
+import { Button, Card, Divider, Icon, M3 } from "nsh-m3";
 import { PUBLIC } from "nsh-m3/icons/outlined";
 import {
   activeWorldIndex,
@@ -12,13 +12,13 @@ import {
   wallClampedCount,
   worldEntities,
 } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING } from "../ui";
+import { M3_MOTION } from "../ui";
 
 /** Compact floating widget inspecting the active programmable `.world` scenario & SDF telemetry. */
 export function SandboxWidget() {
   const widgetMotion = createMotion({
     enter: M3_MOTION.widgetEnter,
-    spring: M3_SPRING.defaultSpatial,
+    spring: M3.motion("defaultSpatial"),
   });
 
   return (

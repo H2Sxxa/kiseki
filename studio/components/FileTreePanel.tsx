@@ -75,7 +75,7 @@ import {
   workspacePath,
 } from "../store/studioStore";
 import { isEditorOpen, setEditorOpen } from "../store/preferencesStore";
-import { M3_SPRING, studioTokens } from "../ui";
+import { studioTokens } from "../ui";
 
 type ResourceKind = FileSummary["kind"];
 
@@ -227,7 +227,7 @@ export function FileTreePanel() {
         pillOpacity.set(0);
         pillInitialized = true;
       } else {
-        pillOpacity.spring(0, M3_SPRING.fastEffects);
+        pillOpacity.spring(0, M3.motion("fastEffects"));
       }
       return;
     }
@@ -236,8 +236,8 @@ export function FileTreePanel() {
       pillOpacity.set(1);
       pillInitialized = true;
     } else {
-      pillY.spring(targetY, M3_SPRING.fastSpatial);
-      pillOpacity.spring(1, M3_SPRING.fastEffects);
+      pillY.spring(targetY, M3.motion("fastSpatial"));
+      pillOpacity.spring(1, M3.motion("fastEffects"));
     }
   });
 
@@ -457,7 +457,7 @@ export function FileTreePanel() {
                 <Collapsible
                   open={isCategoryExpanded(cat.kind)}
                   reveal
-                  revealSpring={M3_SPRING.fastEffects}
+                  revealSpring={M3.motion("fastEffects")}
                   content={
                     <View style={{ paddingTop: ROW_GAP, gap: ROW_GAP }}>
                       {() => {

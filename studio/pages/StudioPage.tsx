@@ -1,7 +1,7 @@
 import { KisekiStudio } from "kiseki-studio-native";
 import { t } from "nsh/i18n";
 import { gpuView, signal, Text, View, windowSize } from "nsh";
-import { Fab, Icon, Tooltip } from "nsh-m3";
+import { Fab, Icon, M3, Tooltip } from "nsh-m3";
 import { TUNE } from "nsh-m3/icons/outlined";
 import { DmkWorkspacePanel } from "../components/DmkWorkspacePanel";
 import { ExecutionWidget } from "../components/ExecutionWidget";
@@ -170,7 +170,7 @@ function PlayerStagePane() {
         <SandboxToolbar />
       </View>
 
-      {/* Top-right independent overlay menu & HUD widgets (never pushed off-screen by toolbar) */}
+      {/* Top-right menu & HUD widgets stack (smoothly yields via LayoutAnimation when menu opens/closes) */}
       <View
         style={{
           position: "absolute",
@@ -205,10 +205,14 @@ function PlayerStagePane() {
           <TimelineDock compact={isNarrowStage} />
         ) : (
           <View
+            sharedBounds="timeline-dock"
+            sharedResize="clip"
+            sharedTransition={M3.sharedSpring("defaultSpatial")}
             style={{
               position: "absolute",
               right: 14,
               bottom: 14,
+              borderRadius: 12,
             }}
           >
             <Tooltip text={t("playerMenu.timeline")} placement="left">

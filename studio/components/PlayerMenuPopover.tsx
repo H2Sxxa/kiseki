@@ -1,4 +1,12 @@
-import { createMotion, platform, Scroll, signal, Text, View } from "nsh";
+import {
+  createMotion,
+  LayoutAnimation,
+  platform,
+  Scroll,
+  signal,
+  Text,
+  View,
+} from "nsh";
 import { t } from "nsh/i18n";
 import {
   Badge,
@@ -12,6 +20,7 @@ import {
   LinearProgressIndicator,
   List,
   ListItem,
+  M3,
   TextField,
   Tooltip,
 } from "nsh-m3";
@@ -59,7 +68,7 @@ import {
   toggleTimelineDock,
   workspaceFiles,
 } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING, StudioSwitch, studioTokens } from "../ui";
+import { M3_MOTION, StudioSwitch, studioTokens } from "../ui";
 
 type MenuView = "menu" | "replay" | "export";
 
@@ -131,7 +140,9 @@ function groupReplayMarkers(markers: { t: number; kind: string }[]): GroupedRepl
  */
 export function PlayerMenuPopover() {
   const open = signal(false);
+  const mounted = signal(false);
   const view = signal<MenuView>("menu");
+  const popoverMotion = createMotion();
   const exportFormat = signal<ExportFormat>("mp4");
   const resIndex = signal(1); // 1080p default
   const exportFps = signal<30 | 60>(60);
@@ -140,9 +151,32 @@ export function PlayerMenuPopover() {
   const orbitDeg = signal<number>(18);
   const ffmpegPath = signal("");
 
+  const setMenuView = (next: MenuView) => {
+    LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
+    view.set(next);
+  };
+
+  const openMenu = () => {
+    LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
+    open.set(true);
+    mounted.set(true);
+    void popoverMotion.play(M3_MOTION.menuEnter, {
+      spring: M3.motion("defaultSpatial"),
+    });
+  };
+
   const closeMenu = () => {
+    if (!open()) return;
     open.set(false);
-    view.set("menu");
+    void popoverMotion
+      .play(M3_MOTION.menuExit, { spring: M3.motion("fastEffects") })
+      .then(({ finished }) => {
+        if (finished && !open()) {
+          LayoutAnimation.configureNext(M3.layoutSpring("defaultSpatial"));
+          mounted.set(false);
+          view.set("menu");
+        }
+      });
   };
 
   const openExportView = () => {
@@ -151,7 +185,7 @@ export function PlayerMenuPopover() {
     if (!st.ffmpegAvailable && exportFormat() !== "png_seq") {
       exportFormat.set("png_seq");
     }
-    view.set("export");
+    setMenuView("export");
   };
 
   const beginExport = () => {
@@ -182,7 +216,7 @@ export function PlayerMenuPopover() {
     if (open()) {
       closeMenu();
     } else {
-      open.set(true);
+      openMenu();
     }
   };
 
@@ -193,37 +227,44 @@ export function PlayerMenuPopover() {
         <IconButton
           accessibilityLabel={t("playerMenu.title")}
           variant={open() ? "filled" : "elevated"}
-          size={38}
+          size={42}
           shape={open() ? "round" : "square"}
           onPress={toggleMenu}
         >
-          <Icon source={open() ? CLOSE : MENU} size={19} />
+          <Icon source={open() ? CLOSE : MENU} size={20} />
         </IconButton>
       </Tooltip>
 
-      {/* In-stage floating menu / ReplayLog panel */}
-      {() => {
-        if (!open()) return null;
-
-        if (view() === "replay") {
-          const replayMotion = createMotion({
-            enter: M3_MOTION.menuEnter,
-            spring: M3_SPRING.fastSpatial,
-          });
-          return (
-            <Card
-              variant="elevated"
-              containerColor="surfaceContainer"
-              shape="extraLarge"
-              elevation="level3"
-              style={{
-                width: 276,
-                maxWidth: "100%",
-                padding: 14,
-                gap: 10,
-                ...replayMotion.style,
-              }}
-            >
+      {/* In-stage floating menu / ReplayLog / Export panel with enter/exit motion & sub-view Container Transform */}
+      {() =>
+        mounted() ? (
+          <View
+            style={{
+              pointerEvents: open() ? "auto" : "none",
+              ...popoverMotion.style,
+            }}
+          >
+            {() => {
+              if (view() === "replay") {
+                return (
+                  <View
+                    sharedBounds="player-menu-card"
+                    sharedResize="clip"
+                    sharedTransition={M3.sharedSpring("defaultSpatial")}
+                    style={{ borderRadius: 28 }}
+                  >
+                    <Card
+                      variant="elevated"
+                      containerColor="surfaceContainer"
+                      shape="extraLarge"
+                      elevation="level3"
+                      style={{
+                        width: 276,
+                        maxWidth: "100%",
+                        padding: 14,
+                        gap: 10,
+                      }}
+                    >
               {/* ReplayLog Header */}
               <View
                 style={{
@@ -234,7 +275,7 @@ export function PlayerMenuPopover() {
                 }}
               >
                 <View
-                  onPress={() => view.set("menu")}
+                  onPress={() => setMenuView("menu")}
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
@@ -327,29 +368,31 @@ export function PlayerMenuPopover() {
                   </Scroll>
                 );
               }}
-            </Card>
-          );
-        }
+                    </Card>
+                  </View>
+                );
+              }
 
-        if (view() === "export") {
-          const exportMotion = createMotion({
-            enter: M3_MOTION.menuEnter,
-            spring: M3_SPRING.fastSpatial,
-          });
-          return (
-            <Card
-              variant="elevated"
-              containerColor="surfaceContainer"
-              shape="extraLarge"
-              elevation="level3"
-              style={{
-                width: 312,
-                maxWidth: "100%",
-                padding: 14,
-                gap: 10,
-                ...exportMotion.style,
-              }}
-            >
+              if (view() === "export") {
+                return (
+                  <View
+                    sharedBounds="player-menu-card"
+                    sharedResize="clip"
+                    sharedTransition={M3.sharedSpring("defaultSpatial")}
+                    style={{ borderRadius: 28 }}
+                  >
+                    <Card
+                      variant="elevated"
+                      containerColor="surfaceContainer"
+                      shape="extraLarge"
+                      elevation="level3"
+                      style={{
+                        width: 312,
+                        maxWidth: "100%",
+                        padding: 14,
+                        gap: 10,
+                      }}
+                    >
               {/* Export Header */}
               <View
                 style={{
@@ -360,7 +403,7 @@ export function PlayerMenuPopover() {
                 }}
               >
                 <View
-                  onPress={() => view.set("menu")}
+                  onPress={() => setMenuView("menu")}
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
@@ -618,28 +661,30 @@ export function PlayerMenuPopover() {
                   </View>
                 );
               }}
-            </Card>
-          );
-        }
+                    </Card>
+                  </View>
+                );
+              }
 
-        const menuMotion = createMotion({
-          enter: M3_MOTION.menuEnter,
-          spring: M3_SPRING.fastSpatial,
-        });
-        return (
-          <Card
-            variant="elevated"
-            containerColor="surfaceContainer"
-            shape="extraLarge"
-            elevation="level3"
-            style={{
-              width: 276,
-              maxWidth: "100%",
-              padding: 14,
-              gap: 10,
-              ...menuMotion.style,
-            }}
-          >
+              return (
+                <View
+                  sharedBounds="player-menu-card"
+                  sharedResize="clip"
+                  sharedTransition={M3.sharedSpring("defaultSpatial")}
+                  style={{ borderRadius: 28 }}
+                >
+                  <Card
+                    variant="elevated"
+                    containerColor="surfaceContainer"
+                    shape="extraLarge"
+                    elevation="level3"
+                    style={{
+                      width: 276,
+                      maxWidth: "100%",
+                      padding: 14,
+                      gap: 10,
+                    }}
+                  >
             <Text
               class="text-m3-on-surface-variant"
               style={{ fontSize: 11.5, fontWeight: "600" }}
@@ -698,7 +743,7 @@ export function PlayerMenuPopover() {
                     />
                   </View>
                 }
-                onPress={() => view.set("replay")}
+                onPress={() => setMenuView("replay")}
               />
               {platform.os !== "web" ? (
                 <ListItem
@@ -722,9 +767,13 @@ export function PlayerMenuPopover() {
                 />
               ) : null}
             </List>
-          </Card>
-        );
-      }}
+                  </Card>
+                </View>
+              );
+            }}
+          </View>
+        ) : null
+      }
     </View>
   );
 }

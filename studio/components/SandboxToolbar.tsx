@@ -32,19 +32,14 @@ import {
   toggleWorldGrid,
 } from "../store/studioStore";
 
-/** Compact top-left floating M3E Toolbar for viewport layers, camera menu, and 3D/2D mode. */
+/** Compact top-left floating M3E Toolbar (42px tall, aligned with top-right PlayerMenuPopover trigger). */
 export function SandboxToolbar() {
   return (
     <Toolbar
       variant="floating"
       color="standard"
+      size={42}
       accessibilityLabel="Viewport controls"
-      style={{
-        minHeight: 42,
-        paddingHorizontal: 6,
-        paddingVertical: 4,
-        gap: 2,
-      }}
     >
       <Tooltip text={t("toolbar.entities")} placement="bottom">
         <IconButton
@@ -91,7 +86,10 @@ export function SandboxToolbar() {
         </IconButton>
       </Tooltip>
 
-      <Divider orientation="vertical" style={{ height: 20, marginHorizontal: 4 }} />
+      <Divider
+        orientation="vertical"
+        style={{ height: 20, alignSelf: "center", marginHorizontal: 4 }}
+      />
 
       <Menu
         placement="bottom"
@@ -124,7 +122,7 @@ export function SandboxToolbar() {
             : t("toolbar.style2d")
         }
         variant={renderStyle() === "3d" ? "tonal" : "outlined"}
-        size={28}
+        size={30}
         onPress={toggleRenderStyle}
       />
     </Toolbar>

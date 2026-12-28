@@ -10,7 +10,7 @@ import {
   SETTINGS,
 } from "nsh-m3/icons/outlined";
 import { navigateTo } from "../store/studioStore";
-import { M3_MOTION, M3_SPRING } from "../ui";
+import { M3_MOTION } from "../ui";
 import { EditorSettingsSection } from "./settings/EditorSettingsSection";
 import { GeneralSettingsSection } from "./settings/GeneralSettingsSection";
 import { KernelSettingsSection } from "./settings/KernelSettingsSection";
@@ -23,14 +23,14 @@ export function SettingsPage() {
   const section = signal<SettingsSection>("general");
   const contentMotion = createMotion({
     enter: M3_MOTION.sectionEnter,
-    spring: M3_SPRING.defaultSpatial,
+    spring: M3.motion("defaultSpatial"),
   });
 
   function selectSection(next: SettingsSection) {
     if (section() === next) return;
     section.set(next);
     contentMotion.play(M3_MOTION.sectionEnter, {
-      spring: M3_SPRING.defaultSpatial,
+      spring: M3.motion("defaultSpatial"),
     });
   }
 
