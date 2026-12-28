@@ -7,7 +7,16 @@ use kiseki_ir::Vec3;
 use crate::error::DslError;
 use crate::parser::behavior::BehaviorVal;
 
-/// Typed compile-time value bound by `let <name> = <expr>` or a template parameter.
+/// Pure single-expression compile-time formula function `fn name(p1, p2) = <expr>`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FnDef {
+    pub(crate) params: Vec<String>,
+    pub(crate) body: String,
+}
+
+const MAX_FN_DEPTH: usize = 16;
+
+/// Typed compile-time value bound by `let <name> = <expr>`, `fn`, or a template parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ConstVal {
     Scalar(f64),
@@ -21,21 +30,42 @@ pub(crate) enum ConstVal {
     Emitter(String),
     /// Opaque symbol identifier (e.g. an entity tag name passed as a parameter).
     Symbol(String),
+    /// Pure compile-time formula function (`fn name(p1, ...) = <expr>`).
+    Fn(FnDef),
 }
 
 /// Compile-time table of typed `let <name> = <expr>` constants and active template parameters.
 pub(crate) type ConstEnv = HashMap<String, ConstVal>;
 
 /// Evaluates a scalar numeric expression (`+`, `-`, `*`, `/`, `%`, unary `-`/`+`, parentheses,
-/// numeric literals, built-in constants `pi`/`tau`/`e`, built-in math functions, and `let`
+/// `if ... { ... } else { ... }`, `Vec3` component access `.x`/`.y`/`.z`, `len`/`dot`,
+/// numeric literals, built-in constants `pi`/`tau`/`e`, built-in & user `fn` functions, and `let`
 /// constant identifiers) at compile time.
 pub(crate) fn eval_f64_expr(text: &str, consts: &ConstEnv, line: usize) -> Result<f64, DslError> {
+    eval_f64_expr_depth(text, consts, line, 0)
+}
+
+fn eval_f64_expr_depth(
+    text: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<f64, DslError> {
+    if depth > MAX_FN_DEPTH {
+        return Err(DslError::Parse {
+            line,
+            message: format!("formula evaluation exceeded maximum nesting depth ({MAX_FN_DEPTH})"),
+        });
+    }
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(DslError::Parse {
             line,
             message: "expected numeric expression".to_owned(),
         });
+    }
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line, depth)? {
+        return eval_f64_expr_depth(branch, consts, line, depth + 1);
     }
     // Zero-overhead fast path for plain numeric literals.
     if let Ok(v) = trimmed.parse::<f64>() {
@@ -46,6 +76,7 @@ pub(crate) fn eval_f64_expr(text: &str, consts: &ConstEnv, line: usize) -> Resul
         pos: 0,
         consts,
         line,
+        depth,
     };
     let val = parser.parse_add_sub()?;
     parser.skip_ws();
@@ -69,6 +100,7 @@ struct ExprParser<'a> {
     pos: usize,
     consts: &'a ConstEnv,
     line: usize,
+    depth: usize,
 }
 
 impl<'a> ExprParser<'a> {
@@ -151,9 +183,62 @@ impl<'a> ExprParser<'a> {
         }
     }
 
+    fn find_matching_paren(&self, open_pos: usize) -> Result<usize, DslError> {
+        let mut depth = 0usize;
+        let mut i = open_pos;
+        while i < self.src.len() {
+            match self.src[i] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 && self.src[i] == b')' {
+                        return Ok(i);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        Err(DslError::Parse {
+            line: self.line,
+            message: "missing closing ')' in numeric expression".to_owned(),
+        })
+    }
+
+    fn peek_vec3_component(&self, pos: usize) -> Option<u8> {
+        if pos + 2 <= self.src.len() && self.src[pos] == b'.' {
+            let axis = self.src[pos + 1];
+            if matches!(axis, b'x' | b'y' | b'z') {
+                let next_is_ident = self
+                    .src
+                    .get(pos + 2)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
+                if !next_is_ident {
+                    return Some(axis);
+                }
+            }
+        }
+        None
+    }
+
     fn parse_primary(&mut self) -> Result<f64, DslError> {
         match self.peek() {
             Some(b'(') => {
+                let open_pos = self.pos;
+                let close_pos = self.find_matching_paren(open_pos)?;
+                if let Some(axis) = self.peek_vec3_component(close_pos + 1) {
+                    let vec_slice =
+                        std::str::from_utf8(&self.src[open_pos..=close_pos]).unwrap_or("");
+                    self.pos = close_pos + 3;
+                    let v = eval_vec3_expr_depth(vec_slice, self.consts, self.line, self.depth)?;
+                    return Ok(extract_vec3_axis(v, axis));
+                }
+                let inner_str =
+                    std::str::from_utf8(&self.src[open_pos + 1..close_pos]).unwrap_or("");
+                if inner_str.trim().starts_with("if ") {
+                    self.pos = close_pos + 1;
+                    return eval_f64_expr_depth(inner_str, self.consts, self.line, self.depth);
+                }
                 self.pos += 1;
                 let inner = self.parse_add_sub()?;
                 if self.peek() != Some(b')') {
@@ -187,30 +272,103 @@ impl<'a> ExprParser<'a> {
                 }
                 let ident = std::str::from_utf8(&self.src[start..self.pos]).unwrap_or("");
                 if self.peek() == Some(b'(') {
-                    self.pos += 1;
-                    let mut args = Vec::new();
-                    if self.peek() != Some(b')') {
-                        loop {
-                            args.push(self.parse_add_sub()?);
-                            match self.peek() {
-                                Some(b',') => {
-                                    self.pos += 1;
-                                }
-                                Some(b')') => break,
-                                _ => {
-                                    return Err(DslError::Parse {
-                                        line: self.line,
-                                        message: format!(
-                                            "expected ',' or ')' in call to '{ident}(...)'"
-                                        ),
-                                    });
-                                }
-                            }
-                        }
+                    let open_pos = self.pos;
+                    let close_pos = self.find_matching_paren(open_pos)?;
+                    let args_str =
+                        std::str::from_utf8(&self.src[open_pos + 1..close_pos]).unwrap_or("");
+                    let call_slice =
+                        std::str::from_utf8(&self.src[start..=close_pos]).unwrap_or("");
+                    self.pos = close_pos + 1;
+
+                    if let Some(axis) = self.peek_vec3_component(self.pos) {
+                        self.pos += 2;
+                        let v =
+                            eval_vec3_expr_depth(call_slice, self.consts, self.line, self.depth)?;
+                        return Ok(extract_vec3_axis(v, axis));
                     }
-                    self.pos += 1;
+
+                    if ident == "len" {
+                        let raw_args = split_call_args(args_str);
+                        if raw_args.len() != 1 {
+                            return Err(DslError::Parse {
+                                line: self.line,
+                                message: format!(
+                                    "function 'len' expects 1 vector argument, found {}",
+                                    raw_args.len()
+                                ),
+                            });
+                        }
+                        let v =
+                            eval_vec3_expr_depth(raw_args[0], self.consts, self.line, self.depth)?;
+                        return Ok((v.x * v.x + v.y * v.y + v.z * v.z).sqrt());
+                    }
+
+                    if ident == "dot" {
+                        let raw_args = split_call_args(args_str);
+                        if raw_args.len() != 2 {
+                            return Err(DslError::Parse {
+                                line: self.line,
+                                message: format!(
+                                    "function 'dot' expects 2 vector arguments, found {}",
+                                    raw_args.len()
+                                ),
+                            });
+                        }
+                        let a =
+                            eval_vec3_expr_depth(raw_args[0], self.consts, self.line, self.depth)?;
+                        let b =
+                            eval_vec3_expr_depth(raw_args[1], self.consts, self.line, self.depth)?;
+                        return Ok(a.x * b.x + a.y * b.y + a.z * b.z);
+                    }
+
+                    if let Some(ConstVal::Fn(fn_def)) = self.consts.get(ident) {
+                        let local_consts = bind_fn_args(
+                            ident,
+                            fn_def,
+                            args_str,
+                            self.consts,
+                            self.line,
+                            self.depth,
+                        )?;
+                        return eval_f64_expr_depth(
+                            &fn_def.body,
+                            &local_consts,
+                            self.line,
+                            self.depth + 1,
+                        );
+                    }
+
+                    let raw_args = split_call_args(args_str);
+                    let mut args = Vec::with_capacity(raw_args.len());
+                    for arg in raw_args {
+                        args.push(eval_f64_expr_depth(
+                            arg,
+                            self.consts,
+                            self.line,
+                            self.depth,
+                        )?);
+                    }
                     return eval_builtin_fn(ident, &args, self.line);
                 }
+
+                if let Some(axis) = self.peek_vec3_component(self.pos) {
+                    self.pos += 2;
+                    return match self.consts.get(ident) {
+                        Some(ConstVal::Vec3(v)) => Ok(extract_vec3_axis(*v, axis)),
+                        Some(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is not a 3D vector, cannot access '.{}'",
+                                axis as char
+                            ),
+                        }),
+                        None => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!("unknown vector constant '{ident}'"),
+                        }),
+                    };
+                }
+
                 if let Some(val) = self.consts.get(ident) {
                     return match val {
                         ConstVal::Scalar(v) => Ok(*v),
@@ -249,6 +407,10 @@ impl<'a> ExprParser<'a> {
                             message: format!(
                                 "constant '{ident}' is a symbol, cannot be used as a scalar"
                             ),
+                        }),
+                        ConstVal::Fn(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!("function '{ident}' must be called with '(...)'"),
                         }),
                     };
                 }
@@ -476,6 +638,15 @@ fn splitmix_hash01(a: f64, b: f64) -> f64 {
 /// Evaluates a compile-time boolean condition (`||`, `&&`, `!`, `(...)`, `true`, `false`,
 /// and numeric comparisons `==`, `!=`, `<=`, `>=`, `<`, `>`).
 pub(crate) fn eval_bool_expr(text: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+    eval_bool_expr_depth(text, consts, line, 0)
+}
+
+fn eval_bool_expr_depth(
+    text: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<bool, DslError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(DslError::Parse {
@@ -483,32 +654,32 @@ pub(crate) fn eval_bool_expr(text: &str, consts: &ConstEnv, line: usize) -> Resu
             message: "expected boolean condition".to_owned(),
         });
     }
-    eval_or(trimmed, consts, line)
+    eval_or(trimmed, consts, line, depth)
 }
 
-fn eval_or(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+fn eval_or(expr: &str, consts: &ConstEnv, line: usize, depth: usize) -> Result<bool, DslError> {
     if let Some((lhs, rhs)) = split_top_level_op(expr, "||") {
-        return Ok(eval_or(lhs, consts, line)? || eval_and(rhs, consts, line)?);
+        return Ok(eval_or(lhs, consts, line, depth)? || eval_and(rhs, consts, line, depth)?);
     }
-    eval_and(expr, consts, line)
+    eval_and(expr, consts, line, depth)
 }
 
-fn eval_and(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+fn eval_and(expr: &str, consts: &ConstEnv, line: usize, depth: usize) -> Result<bool, DslError> {
     if let Some((lhs, rhs)) = split_top_level_op(expr, "&&") {
-        return Ok(eval_and(lhs, consts, line)? && eval_not(rhs, consts, line)?);
+        return Ok(eval_and(lhs, consts, line, depth)? && eval_not(rhs, consts, line, depth)?);
     }
-    eval_not(expr, consts, line)
+    eval_not(expr, consts, line, depth)
 }
 
-fn eval_not(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError> {
+fn eval_not(expr: &str, consts: &ConstEnv, line: usize, depth: usize) -> Result<bool, DslError> {
     let trimmed = expr.trim();
     if let Some(rest) = trimmed.strip_prefix('!') {
         if !rest.starts_with('=') {
-            return Ok(!eval_not(rest, consts, line)?);
+            return Ok(!eval_not(rest, consts, line, depth)?);
         }
     }
     if let Some(inner) = strip_outer_parens(trimmed) {
-        return eval_or(inner, consts, line);
+        return eval_or(inner, consts, line, depth);
     }
     if trimmed == "true" {
         return Ok(true);
@@ -518,8 +689,8 @@ fn eval_not(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError
     }
     for op in ["==", "!=", "<=", ">=", "<", ">"] {
         if let Some((lhs, rhs)) = split_top_level_op(trimmed, op) {
-            let a = eval_f64_expr(lhs, consts, line)?;
-            let b = eval_f64_expr(rhs, consts, line)?;
+            let a = eval_f64_expr_depth(lhs, consts, line, depth)?;
+            let b = eval_f64_expr_depth(rhs, consts, line, depth)?;
             let res = match op {
                 "==" => (a - b).abs() <= 1e-9,
                 "!=" => (a - b).abs() > 1e-9,
@@ -536,6 +707,163 @@ fn eval_not(expr: &str, consts: &ConstEnv, line: usize) -> Result<bool, DslError
         line,
         message: format!("invalid boolean condition '{trimmed}'"),
     })
+}
+
+/// Evaluates an expression-level `if <cond> { <a_expr> } [else if <cond> { <b_expr> }]* else { <c_expr> }`
+/// chain, returning the selected branch's raw expression text (or `Ok(None)` if `expr` is not an `if` expression).
+pub(crate) fn eval_if_expr_branch<'a>(
+    expr: &'a str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<Option<&'a str>, DslError> {
+    let trimmed = expr.trim();
+    if !trimmed.starts_with("if ") {
+        return Ok(None);
+    }
+    let mut rest = trimmed;
+    let mut chosen: Option<&'a str> = None;
+    let mut first = true;
+
+    loop {
+        let after_kw = if first {
+            first = false;
+            rest.strip_prefix("if ").ok_or_else(|| DslError::Parse {
+                line,
+                message: format!("expected 'if <cond> {{ ... }} else {{ ... }}', found '{trimmed}'"),
+            })?
+        } else if let Some(s) = rest.strip_prefix("else if ") {
+            s
+        } else if let Some(s) = rest.strip_prefix("else") {
+            let s_trim = s.trim_start();
+            if !s_trim.starts_with('{') {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("expected 'else {{ ... }}' in if-expression, found '{trimmed}'"),
+                });
+            }
+            let close = find_matching_brace_str(s_trim, 0, line)?;
+            let body = s_trim[1..close].trim();
+            if !s_trim[close + 1..].trim().is_empty() {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unexpected trailing tokens after if-expression in '{trimmed}'"),
+                });
+            }
+            return Ok(Some(chosen.unwrap_or(body)));
+        } else {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "if-expression requires an 'else {{ ... }}' branch in '{trimmed}'"
+                ),
+            });
+        };
+
+        let open_brace = find_top_level_open_brace(after_kw).ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("expected '{{' after condition in if-expression '{trimmed}'"),
+        })?;
+        let cond_str = after_kw[..open_brace].trim();
+        let close_brace = find_matching_brace_str(after_kw, open_brace, line)?;
+        let body = after_kw[open_brace + 1..close_brace].trim();
+        if chosen.is_none() && eval_bool_expr_depth(cond_str, consts, line, depth)? {
+            chosen = Some(body);
+        }
+        rest = after_kw[close_brace + 1..].trim_start();
+        if rest.is_empty() {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "if-expression requires an 'else {{ ... }}' branch in '{trimmed}'"
+                ),
+            });
+        }
+    }
+}
+
+fn find_top_level_open_brace(s: &str) -> Option<usize> {
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            '{' if paren == 0 && bracket == 0 => return Some(idx),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_matching_brace_str(s: &str, open_idx: usize, line: usize) -> Result<usize, DslError> {
+    let mut depth = 0usize;
+    for (rel, ch) in s[open_idx..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Ok(open_idx + rel);
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(DslError::Parse {
+        line,
+        message: "unclosed '{' in if-expression".to_owned(),
+    })
+}
+
+fn extract_vec3_axis(v: Vec3, axis: u8) -> f64 {
+    match axis {
+        b'x' => v.x,
+        b'y' => v.y,
+        b'z' => v.z,
+        _ => unreachable!(),
+    }
+}
+
+fn split_call_args(args_str: &str) -> Vec<&str> {
+    crate::parser::split_top_level(args_str, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn bind_fn_args(
+    name: &str,
+    fn_def: &FnDef,
+    args_str: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<ConstEnv, DslError> {
+    let raw_args = split_call_args(args_str);
+    if raw_args.len() != fn_def.params.len() {
+        return Err(DslError::Parse {
+            line,
+            message: format!(
+                "function '{name}' expects {} argument(s), found {}",
+                fn_def.params.len(),
+                raw_args.len()
+            ),
+        });
+    }
+    let mut local_consts = consts.clone();
+    for (param, arg_expr) in fn_def.params.iter().zip(raw_args.iter()) {
+        let val = if let Ok(v) = eval_vec3_expr_depth(arg_expr, consts, line, depth) {
+            ConstVal::Vec3(v)
+        } else {
+            ConstVal::Scalar(eval_f64_expr_depth(arg_expr, consts, line, depth)?)
+        };
+        local_consts.insert(param.clone(), val);
+    }
+    Ok(local_consts)
 }
 
 fn strip_outer_parens(s: &str) -> Option<&str> {
@@ -586,12 +914,28 @@ fn split_top_level_op<'a>(input: &'a str, op: &str) -> Option<(&'a str, &'a str)
 }
 
 /// Evaluates a 3D vector expression supporting `(x, y, z)` literals, `Vec3` constants,
+/// `if ... { ... } else { ... }`, `norm(v)`, `cross(a, b)`, user `fn` calls,
 /// `v1 + v2`, `v1 - v2`, unary `-v`, `v * s`, `s * v`, and `v / s`.
 pub(crate) fn eval_vec3_expr(
     text: &str,
     consts: &ConstEnv,
     line: usize,
 ) -> Result<Vec3, DslError> {
+    eval_vec3_expr_depth(text, consts, line, 0)
+}
+
+fn eval_vec3_expr_depth(
+    text: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<Vec3, DslError> {
+    if depth > MAX_FN_DEPTH {
+        return Err(DslError::Parse {
+            line,
+            message: format!("formula evaluation exceeded maximum nesting depth ({MAX_FN_DEPTH})"),
+        });
+    }
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(DslError::Parse {
@@ -599,35 +943,48 @@ pub(crate) fn eval_vec3_expr(
             message: "expected 3D vector expression".to_owned(),
         });
     }
-    eval_vec3_add_sub(trimmed, consts, line)
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line, depth)? {
+        return eval_vec3_expr_depth(branch, consts, line, depth + 1);
+    }
+    eval_vec3_add_sub(trimmed, consts, line, depth)
 }
 
-fn eval_vec3_add_sub(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3, DslError> {
+fn eval_vec3_add_sub(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<Vec3, DslError> {
     let trimmed = expr.trim();
     if let Some((idx, op)) = rfind_top_level_add_sub(trimmed) {
-        let lhs = eval_vec3_add_sub(&trimmed[..idx], consts, line)?;
-        let rhs = eval_vec3_mul_div(&trimmed[idx + 1..], consts, line)?;
+        let lhs = eval_vec3_add_sub(&trimmed[..idx], consts, line, depth)?;
+        let rhs = eval_vec3_mul_div(&trimmed[idx + 1..], consts, line, depth)?;
         return Ok(if op == '+' { lhs + rhs } else { lhs - rhs });
     }
-    eval_vec3_mul_div(trimmed, consts, line)
+    eval_vec3_mul_div(trimmed, consts, line, depth)
 }
 
-fn eval_vec3_mul_div(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3, DslError> {
+fn eval_vec3_mul_div(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<Vec3, DslError> {
     let trimmed = expr.trim();
     if let Some((idx, op)) = rfind_top_level_mul_div(trimmed) {
         let lhs_str = trimmed[..idx].trim();
         let rhs_str = trimmed[idx + 1..].trim();
         if op == '*' {
-            if let Ok(v) = eval_vec3_mul_div(lhs_str, consts, line) {
-                let s = eval_f64_expr(rhs_str, consts, line)?;
+            if let Ok(v) = eval_vec3_mul_div(lhs_str, consts, line, depth) {
+                let s = eval_f64_expr_depth(rhs_str, consts, line, depth)?;
                 return Ok(Vec3::new(v.x * s, v.y * s, v.z * s));
             }
-            let s = eval_f64_expr(lhs_str, consts, line)?;
-            let v = eval_vec3_primary(rhs_str, consts, line)?;
+            let s = eval_f64_expr_depth(lhs_str, consts, line, depth)?;
+            let v = eval_vec3_primary(rhs_str, consts, line, depth)?;
             return Ok(Vec3::new(v.x * s, v.y * s, v.z * s));
         } else {
-            let v = eval_vec3_mul_div(lhs_str, consts, line)?;
-            let s = eval_f64_expr(rhs_str, consts, line)?;
+            let v = eval_vec3_mul_div(lhs_str, consts, line, depth)?;
+            let s = eval_f64_expr_depth(rhs_str, consts, line, depth)?;
             if s == 0.0 {
                 return Err(DslError::Parse {
                     line,
@@ -637,17 +994,71 @@ fn eval_vec3_mul_div(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3,
             return Ok(Vec3::new(v.x / s, v.y / s, v.z / s));
         }
     }
-    eval_vec3_primary(trimmed, consts, line)
+    eval_vec3_primary(trimmed, consts, line, depth)
 }
 
-fn eval_vec3_primary(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3, DslError> {
+fn eval_vec3_primary(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<Vec3, DslError> {
     let trimmed = expr.trim();
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line, depth)? {
+        return eval_vec3_expr_depth(branch, consts, line, depth + 1);
+    }
     if let Some(rest) = trimmed.strip_prefix('-') {
-        let v = eval_vec3_primary(rest, consts, line)?;
+        let v = eval_vec3_primary(rest, consts, line, depth)?;
         return Ok(Vec3::new(-v.x, -v.y, -v.z));
     }
     if let Some(rest) = trimmed.strip_prefix('+') {
-        return eval_vec3_primary(rest, consts, line);
+        return eval_vec3_primary(rest, consts, line, depth);
+    }
+    if let Some((call_name, args_str)) = crate::parser::lexer::split_call_expr(trimmed) {
+        if call_name == "norm" {
+            let raw_args = split_call_args(args_str);
+            if raw_args.len() != 1 {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!(
+                        "function 'norm' expects 1 vector argument, found {}",
+                        raw_args.len()
+                    ),
+                });
+            }
+            let v = eval_vec3_expr_depth(raw_args[0], consts, line, depth)?;
+            let len = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+            if len <= 1e-12 {
+                return Err(DslError::Parse {
+                    line,
+                    message: "cannot normalize zero-length 3D vector".to_owned(),
+                });
+            }
+            return Ok(Vec3::new(v.x / len, v.y / len, v.z / len));
+        }
+        if call_name == "cross" {
+            let raw_args = split_call_args(args_str);
+            if raw_args.len() != 2 {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!(
+                        "function 'cross' expects 2 vector arguments, found {}",
+                        raw_args.len()
+                    ),
+                });
+            }
+            let a = eval_vec3_expr_depth(raw_args[0], consts, line, depth)?;
+            let b = eval_vec3_expr_depth(raw_args[1], consts, line, depth)?;
+            return Ok(Vec3::new(
+                a.y * b.z - a.z * b.y,
+                a.z * b.x - a.x * b.z,
+                a.x * b.y - a.y * b.x,
+            ));
+        }
+        if let Some(ConstVal::Fn(fn_def)) = consts.get(call_name) {
+            let local_consts = bind_fn_args(call_name, fn_def, args_str, consts, line, depth)?;
+            return eval_vec3_expr_depth(&fn_def.body, &local_consts, line, depth + 1);
+        }
     }
     if let Some(val) = consts.get(trimmed) {
         return match val {
@@ -662,19 +1073,19 @@ fn eval_vec3_primary(expr: &str, consts: &ConstEnv, line: usize) -> Result<Vec3,
         let comps = crate::parser::split_top_level(inner, ',');
         if comps.len() == 3 {
             return Ok(Vec3::new(
-                eval_f64_expr(comps[0].trim(), consts, line)?,
-                eval_f64_expr(comps[1].trim(), consts, line)?,
-                eval_f64_expr(comps[2].trim(), consts, line)?,
+                eval_f64_expr_depth(comps[0].trim(), consts, line, depth)?,
+                eval_f64_expr_depth(comps[1].trim(), consts, line, depth)?,
+                eval_f64_expr_depth(comps[2].trim(), consts, line, depth)?,
             ));
         }
-        return eval_vec3_add_sub(inner, consts, line);
+        return eval_vec3_expr_depth(inner, consts, line, depth);
     }
     let comps = crate::parser::split_top_level(trimmed, ',');
     if comps.len() == 3 {
         return Ok(Vec3::new(
-            eval_f64_expr(comps[0].trim(), consts, line)?,
-            eval_f64_expr(comps[1].trim(), consts, line)?,
-            eval_f64_expr(comps[2].trim(), consts, line)?,
+            eval_f64_expr_depth(comps[0].trim(), consts, line, depth)?,
+            eval_f64_expr_depth(comps[1].trim(), consts, line, depth)?,
+            eval_f64_expr_depth(comps[2].trim(), consts, line, depth)?,
         ));
     }
     Err(DslError::Parse {

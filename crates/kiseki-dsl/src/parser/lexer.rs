@@ -113,7 +113,13 @@ fn push_logical_statement(out: &mut Vec<(usize, String)>, line_no: usize, stmt: 
         || stmt.starts_with("tag ")
         || stmt.starts_with("tag{");
     let is_inline_beh = starts_inline_behavior_brace(&stmt) || stmt.contains('\n');
-    if !is_extern_section && !is_inline_beh && stmt.ends_with('}') {
+    let is_value_expr = stmt.starts_with("let ")
+        || stmt.starts_with("fn ")
+        || (!stmt.starts_with("if ")
+            && !stmt.starts_with("else ")
+            && stmt != "else{"
+            && (stmt.contains("else {") || stmt.contains("else{")));
+    if !is_extern_section && !is_inline_beh && !is_value_expr && stmt.ends_with('}') {
         let mut in_quotes = false;
         let mut open_idx = None;
         for (i, ch) in stmt.char_indices() {

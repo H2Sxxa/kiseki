@@ -606,3 +606,60 @@ fn unified_let_for_if_else_and_vec3_arithmetic() {
     assert_eq!(prog.templates.len(), 4);
     assert!(!prog.burst_ops.is_empty());
 }
+
+#[test]
+fn formula_fn_if_expr_vec3_primitives_and_inclusive_range() {
+    let src = r#"
+        fn ease_out(t) = 1.0 - (1.0 - t) * (1.0 - t)
+        fn polar(r, deg) = (r * cos_deg(deg), 0.0, r * sin_deg(deg))
+        fn mid(a, b) = (a + b) * 0.5
+
+        let UP = (0.0, 1.0, 0.0)
+        let FWD = (0.0, 0.0, 1.0)
+        let RIGHT = cross(UP, FWD)
+        let UNIT_DIAG = norm((3.0, 4.0, 0.0))
+        let DIAG_LEN = len((3.0, 4.0, 0.0))
+        let DOT_CHECK = dot(RIGHT, (1.0, 0.0, 0.0))
+
+        shot formula_orb(vel_vec, hue) {
+            trajectory: linear(vel_vec)
+            sdf: sphere(0.2)
+            lifetime: 3.0 + ease_out(0.5)
+            color: hsv(hue, 0.9, 1.0)
+        }
+
+        main {
+            let cyan = hsv(195.0, 0.9, 1.0)
+            let p = polar(2.0, 90.0)
+            let m = mid((2.0, 0.0, 0.0), (0.0, 4.0, 0.0))
+            for i in -2..=2 {
+                let sign_dir = if i >= 0 { 1.0 } else { -1.0 }
+                let hue = if i < 0 { 200.0 } else if i == 0 { 60.0 } else { 340.0 }
+                let spd = (if i % 2 == 0 { 8.0 } else { 5.0 }) + DIAG_LEN * 0.2 + DOT_CHECK
+                let v = UNIT_DIAG * (spd * sign_dir) + (p.z, m.y * 0.1, (RIGHT + FWD).x)
+                emit(formula_orb(v, hue), at: (i + 2) * 0.2, origin: polar(1.5, i * 30.0))
+            }
+        }
+    "#;
+    let prog = compile_dmk_to_program(src).expect("formula fn / if-expr / vec3 primitives compile");
+    // -2..=2 produces 5 iterations, each with a distinct velocity/hue combination.
+    assert_eq!(prog.emit_ops.len(), 5);
+    assert_eq!(prog.templates.len(), 5);
+    // ease_out(0.5) = 0.75 -> lifetime = 3.75
+    assert!((prog.templates[0].lifetime - 3.75).abs() < 1e-9);
+
+    // Recursion guard must reject infinite fn recursion cleanly.
+    let bad = r#"
+        fn loop_fn(x) = loop_fn(x + 1)
+        shot s {
+            trajectory: linear(loop_fn(1.0))
+            sdf: sphere(0.2)
+            lifetime: 1.0
+        }
+        main {
+            emit(s, at: 0.0)
+        }
+    "#;
+    let err = compile_dmk_to_program(bad).expect_err("recursive fn must fail");
+    assert!(err.to_string().contains("nesting depth"));
+}

@@ -7,7 +7,9 @@ use crate::parser::behavior::{
     parse_inline_behavior,
 };
 use crate::parser::color::parse_color;
-use crate::parser::const_expr::{ConstEnv, ConstVal, eval_f64_expr, eval_vec3_expr};
+use crate::parser::const_expr::{
+    ConstEnv, ConstVal, FnDef, eval_f64_expr, eval_if_expr_branch, eval_vec3_expr,
+};
 use crate::parser::lexer::{split_call_expr, split_top_level, split_top_level_word};
 use crate::parser::timeline::instantiate_emitter_call;
 use crate::parser::shot::instantiate_shot_call;
@@ -184,6 +186,10 @@ pub(crate) fn eval_any_val(
     line_no: usize,
 ) -> Result<ConstVal, DslError> {
     let trimmed = expr.trim();
+
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line_no, 0)? {
+        return eval_any_val(branch, consts, env, line_no);
+    }
 
     if let Some(existing) = consts.get(trimmed) {
         return Ok(existing.clone());
@@ -476,5 +482,64 @@ pub(crate) fn parse_top_let_decl(
     }
     let val = eval_any_val(expr_raw.trim(), consts, env, line_no)?;
     consts.insert(name.to_owned(), val);
+    Ok(())
+}
+
+/// Parses a top-level pure formula function `fn <name>(p1, p2) = <expr>`.
+pub(crate) fn parse_fn_decl(
+    rest: &str,
+    line_no: usize,
+    consts: &mut ConstEnv,
+) -> Result<(), DslError> {
+    let (sig_raw, body_raw) = split_top_level_eq(rest).ok_or_else(|| DslError::Parse {
+        line: line_no,
+        message: format!("expected 'fn <name>(p1, ...) = <expr>', found 'fn {rest}'"),
+    })?;
+    let (name, params_str) = split_call_expr(sig_raw.trim()).ok_or_else(|| DslError::Parse {
+        line: line_no,
+        message: format!("expected 'fn <name>(p1, ...) = <expr>', found 'fn {rest}'"),
+    })?;
+    if consts.contains_key(name) {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!("duplicate constant or function '{name}'"),
+        });
+    }
+    let mut params = Vec::new();
+    for raw in split_top_level(params_str, ',') {
+        let p = raw.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if !p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("invalid parameter name '{p}' in 'fn {name}(...)'"),
+            });
+        }
+        if params.iter().any(|existing: &String| existing == p) {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("duplicate parameter '{p}' in 'fn {name}(...)'"),
+            });
+        }
+        params.push(p.to_owned());
+    }
+    let body = body_raw.trim();
+    if body.is_empty() {
+        return Err(DslError::Parse {
+            line: line_no,
+            message: format!("empty formula body in 'fn {name}(...)'"),
+        });
+    }
+    consts.insert(
+        name.to_owned(),
+        ConstVal::Fn(FnDef {
+            params,
+            body: body.to_owned(),
+        }),
+    );
     Ok(())
 }

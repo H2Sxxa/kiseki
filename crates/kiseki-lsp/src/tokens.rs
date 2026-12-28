@@ -258,6 +258,7 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
         LanguageKind::Dmk => matches!(
             word,
             "let"
+                | "fn"
                 | "extern"
                 | "shot"
                 | "behavior"
@@ -295,7 +296,10 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
 
 fn is_decl_head(word: &str, lang: LanguageKind) -> bool {
     match lang {
-        LanguageKind::Dmk => matches!(word, "let" | "shot" | "behavior" | "emitter" | "phase"),
+        LanguageKind::Dmk => matches!(
+            word,
+            "let" | "fn" | "shot" | "behavior" | "emitter" | "phase"
+        ),
         LanguageKind::World => matches!(word, "world" | "entity" | "solid"),
     }
 }
@@ -367,6 +371,12 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "lerp"
                 | "clamp"
                 | "smoothstep"
+                | "fract"
+                | "sign"
+                | "len"
+                | "norm"
+                | "dot"
+                | "cross"
                 | "rad"
                 | "deg"
                 | "hash"

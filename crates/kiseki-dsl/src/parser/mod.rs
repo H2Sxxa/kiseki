@@ -30,8 +30,8 @@ pub(crate) use lexer::{
     strip_call,
 };
 pub(crate) use values::{
-    ParamDef, bind_template_args, parse_local_let_decl, parse_param_list, parse_top_let_decl,
-    resolve_emit_target, resolve_emitter_ref, resolve_shot_expr,
+    ParamDef, bind_template_args, parse_fn_decl, parse_local_let_decl, parse_param_list,
+    parse_top_let_decl, resolve_emit_target, resolve_emitter_ref, resolve_shot_expr,
 };
 
 /// Mutable compile-time evaluation environment shared across `shot`, `behavior`, `emitter`, and `main`.
@@ -122,6 +122,9 @@ pub fn parse_dmk_with_params(
                 message: "'import <asset|anchor|tag|param>' was removed in v0.2; use 'extern { asset { ... } anchor { ... } tag { ... } }' and 'main(param = default)'"
                     .to_owned(),
             });
+        } else if let Some(rest) = text.strip_prefix("fn ") {
+            parse_fn_decl(rest.trim(), line_no, &mut consts)?;
+            idx += 1;
         } else if let Some(rest) = text.strip_prefix("let ") {
             let mut env = EvalEnv {
                 lines: &lines,

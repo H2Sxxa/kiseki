@@ -124,14 +124,30 @@ pub(crate) fn parse_for_header(
             message: format!("invalid loop variable '{var}'"),
         });
     }
-    let (start_expr, end_expr) = range_raw.split_once("..").ok_or_else(|| DslError::Parse {
-        line: header_line,
-        message: format!("expected '<start>..<end>' range in for loop, found '{range_raw}'"),
-    })?;
+    let (start_expr, end_expr, inclusive) = if let Some((s, e)) = range_raw.split_once("..=") {
+        (s, e, true)
+    } else if let Some((s, e)) = range_raw.split_once("..") {
+        (s, e, false)
+    } else {
+        return Err(DslError::Parse {
+            line: header_line,
+            message: format!(
+                "expected '<start>..<end>' or '<start>..=<end>' range in for loop, found '{range_raw}'"
+            ),
+        });
+    };
     let start_f = parse_f64(start_expr.trim(), header_line, consts)?;
     let end_f = parse_f64(end_expr.trim(), header_line, consts)?;
     let start_i = start_f.round() as i64;
-    let end_i = end_f.round() as i64;
+    let raw_end_i = end_f.round() as i64;
+    let end_i = if inclusive {
+        raw_end_i.checked_add(1).ok_or_else(|| DslError::Parse {
+            line: header_line,
+            message: format!("for loop inclusive end {raw_end_i} overflows"),
+        })?
+    } else {
+        raw_end_i
+    };
     if end_i < start_i {
         return Err(DslError::Parse {
             line: header_line,

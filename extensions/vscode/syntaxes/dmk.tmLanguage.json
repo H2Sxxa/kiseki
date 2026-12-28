@@ -54,7 +54,7 @@
           }
         },
         {
-          "match": "\\b(let|behavior|emitter|phase)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(let|fn|behavior|emitter|phase)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.dmk" },
             "2": { "name": "entity.name.type.dmk" }
@@ -88,7 +88,7 @@
       "patterns": [
         {
           "name": "keyword.control.dmk",
-          "match": "\\b(extern|let|shot|behavior|emitter|main|phase|for|in|if|else|true|false|repeat|alt|emit|with|on)\\b"
+          "match": "\\b(extern|let|fn|shot|behavior|emitter|main|phase|for|in|if|else|true|false|repeat|alt|emit|with|on)\\b"
         }
       ]
     },
@@ -112,7 +112,7 @@
         },
         {
           "name": "support.function.color.dmk",
-          "match": "\\b(rgb|rgba|hsv|hsva|hex|sin|cos|tan|sin_deg|cos_deg|tan_deg|atan2|pow|sqrt|lerp|clamp|smoothstep|rad|deg|hash|hash01)\\b(?=\\s*\\()"
+          "match": "\\b(rgb|rgba|hsv|hsva|hex|sin|cos|tan|sin_deg|cos_deg|tan_deg|atan2|pow|sqrt|lerp|clamp|smoothstep|fract|sign|len|norm|dot|cross|rad|deg|hash|hash01)\\b(?=\\s*\\()"
         }
       ]
     },

@@ -78,10 +78,10 @@ fn parse_linear_expr(
                 .to_owned(),
         });
     }
-    // Single positional shorthand: `linear(7.5)` or `linear((7.5, 0, 0))`
+    // Single positional shorthand: `linear(7.5)`, `linear((7.5, 0, 0))`, or `linear(vel_vec)`
     if args.len() == 1 && !args[0].contains(':') {
-        let velocity = if args[0].starts_with('(') {
-            parse_vec3(args[0], line, consts)?
+        let velocity = if let Ok(v) = parse_vec3(args[0], line, consts) {
+            v
         } else {
             let speed = parse_f64(args[0], line, consts)?;
             Vec3::new(speed, 0.0, 0.0)
