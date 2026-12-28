@@ -11,6 +11,7 @@ import { t } from "nsh/i18n";
 import {
   BottomSheet,
   Button,
+  ButtonGroup,
   Card,
   Icon,
   IconButton,
@@ -18,7 +19,6 @@ import {
   Shape,
   ThemeToggleButton,
   Tooltip,
-  type ColorRole,
   type MaterialShape,
 } from "nsh-m3";
 import {
@@ -50,7 +50,7 @@ type WelcomeBreakpoint = "wide" | "medium" | "compact";
 
 function classifyBreakpoint(width: number): WelcomeBreakpoint {
   if (width >= 760) return "wide";
-  if (width >= 460) return "medium";
+  if (width >= 420) return "medium";
   return "compact";
 }
 
@@ -71,70 +71,6 @@ const HERO_EMBLEM_SHAPES: readonly MaterialShape[] = [
   "sunny",
 ];
 
-interface LaunchActionTileProps {
-  label: () => string;
-  icon: string;
-  shape: MaterialShape;
-  shapeBg: ColorRole;
-  shapeFg: ColorRole;
-  isCompact: () => boolean;
-  onPress: () => void;
-}
-
-/** Tactile M3 Expressive secondary launch tile with a crisp M3E Shape medallion. */
-function LaunchActionTile(props: LaunchActionTileProps) {
-  const hovered = signal(false);
-
-  return (
-    <Card
-      variant="filled"
-      containerColor={hovered() ? "surfaceContainerHigh" : "surfaceContainerLow"}
-      shape="extraLarge"
-      elevation={0}
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      style={{
-        flex: props.isCompact() ? 0 : 1,
-        width: props.isCompact() ? "100%" : undefined,
-        overflow: "hidden",
-      }}
-    >
-      <View
-        onPress={props.onPress}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          paddingHorizontal: 14,
-          paddingVertical: 11,
-          cursor: "pointer",
-        }}
-      >
-        <Shape
-          shape={props.shape}
-          size={38}
-          containerColor={props.shapeBg}
-          contentColor={props.shapeFg}
-        >
-          <Icon source={props.icon} size={18} />
-        </Shape>
-        <Text
-          class="text-m3-on-surface"
-          style={{
-            ...M3.typography("labelLarge"),
-            fontWeight: "600",
-            flex: 1,
-            numberOfLines: 1,
-            textOverflow: "ellipsis",
-          }}
-        >
-          {props.label}
-        </Text>
-      </View>
-    </Card>
-  );
-}
-
 interface RecentWorkspaceRowProps {
   item: RecentWorkspace;
   index: number;
@@ -142,7 +78,7 @@ interface RecentWorkspaceRowProps {
   onOpen?: () => void;
 }
 
-/** M3E segmented recent workspace row with Shape badge and middle-ellipsized path. */
+/** M3E segmented recent workspace row with spring-morphing Shape badge and middle-ellipsized path. */
 function RecentWorkspaceRow(props: RecentWorkspaceRowProps) {
   const hovered = signal(false);
   const { item, index, total, onOpen } = props;
@@ -151,9 +87,10 @@ function RecentWorkspaceRow(props: RecentWorkspaceRowProps) {
   const topRadius = isFirst ? 18 : 6;
   const bottomRadius = isLast ? 18 : 6;
 
-  const badgeShape: MaterialShape = item.exists
+  const restShape: MaterialShape = item.exists
     ? WORKSPACE_SHAPES[index % WORKSPACE_SHAPES.length]
     : "ghostish";
+  const hoverShape: MaterialShape = item.exists ? "softBurst" : "ghostish";
 
   return (
     <Card
@@ -199,7 +136,7 @@ function RecentWorkspaceRow(props: RecentWorkspaceRowProps) {
         }}
       >
         <Shape
-          shape={badgeShape}
+          shape={hovered() && item.exists ? hoverShape : restShape}
           size={36}
           containerColor={item.exists ? "primaryContainer" : "errorContainer"}
           contentColor={item.exists ? "onPrimaryContainer" : "onErrorContainer"}
@@ -323,9 +260,10 @@ export function WelcomePage() {
   const breakpoint = signal<WelcomeBreakpoint>("wide");
   const heroShapeIdx = signal(0);
   const recentSheetOpen = signal(false);
-  const recentTriggerHovered = signal(false);
   const isWide = () => breakpoint() === "wide";
   const isCompact = () => breakpoint() === "compact";
+  const secondaryVariant = () =>
+    colorScheme() === "light" ? "outlined" : "tonal";
 
   const cycleHeroShape = () => {
     heroShapeIdx.set((heroShapeIdx() + 1) % HERO_EMBLEM_SHAPES.length);
@@ -417,7 +355,7 @@ export function WelcomePage() {
             overflow: "hidden",
           }}
         >
-          {/* Left / Main Stage: Expressive Brand Showcase & Launchpad */}
+          {/* Left / Main Stage: Expressive Brand Showcase & Native M3E Launchpad */}
           <View
             style={{
               flex: isWide() ? 1.05 : 1,
@@ -435,7 +373,7 @@ export function WelcomePage() {
                 position: "absolute",
                 top: isWide() ? 24 : 18,
                 left: isWide() ? 14 : 8,
-                opacity: colorScheme() === "dark" ? 0.2 : 0.45,
+                opacity: colorScheme() === "dark" ? 0.2 : 0.88,
                 pointerEvents: "none",
               }}
             >
@@ -451,7 +389,7 @@ export function WelcomePage() {
                 position: "absolute",
                 top: isWide() ? 66 : 44,
                 right: isWide() ? 18 : 10,
-                opacity: colorScheme() === "dark" ? 0.22 : 0.48,
+                opacity: colorScheme() === "dark" ? 0.22 : 0.88,
                 pointerEvents: "none",
               }}
             >
@@ -467,7 +405,7 @@ export function WelcomePage() {
                 position: "absolute",
                 bottom: isWide() ? 24 : 28,
                 left: isWide() ? 36 : 20,
-                opacity: colorScheme() === "dark" ? 0.16 : 0.36,
+                opacity: colorScheme() === "dark" ? 0.16 : 0.82,
                 pointerEvents: "none",
               }}
             >
@@ -482,9 +420,9 @@ export function WelcomePage() {
             <View
               style={{
                 width: "100%",
-                maxWidth: 400,
+                maxWidth: 380,
                 alignItems: "center",
-                gap: isCompact() ? 16 : 22,
+                gap: isCompact() ? 18 : 24,
               }}
             >
               {/* Brand Logo (tap to morph the M3E backdrop shape) */}
@@ -515,7 +453,7 @@ export function WelcomePage() {
                 </Text>
               </View>
 
-              {/* Launch Actions */}
+              {/* Native M3E Launch Actions */}
               <View style={{ width: "100%", gap: 10 }}>
                 {isDesktop ? (
                   <>
@@ -528,32 +466,62 @@ export function WelcomePage() {
                       onPress={pickAndOpenWorkspace}
                       style={{ width: "100%" }}
                     />
-                    <View
-                      style={{
-                        flexDirection: isCompact() ? "column" : "row",
-                        gap: 10,
-                        width: "100%",
-                      }}
-                    >
-                      <LaunchActionTile
-                        label={() => t("welcome.createFolder")}
-                        icon={CREATE_NEW_FOLDER}
-                        shape="cookie6Sided"
-                        shapeBg="primaryContainer"
-                        shapeFg="onPrimaryContainer"
-                        isCompact={isCompact}
-                        onPress={pickAndCreateWorkspace}
-                      />
-                      <LaunchActionTile
-                        label={() => t("welcome.tryDemo")}
-                        icon={AUTO_AWESOME}
-                        shape="softBurst"
-                        shapeBg="tertiaryContainer"
-                        shapeFg="onTertiaryContainer"
-                        isCompact={isCompact}
-                        onPress={openDemoWorkspace}
-                      />
-                    </View>
+                    {() =>
+                      isCompact() ? (
+                        <View style={{ width: "100%", gap: 8 }}>
+                          <Button
+                            variant={secondaryVariant()}
+                            size="small"
+                            shape="round"
+                            leadingIcon={
+                              <Icon source={CREATE_NEW_FOLDER} size={18} />
+                            }
+                            label={t("welcome.createFolder")}
+                            onPress={pickAndCreateWorkspace}
+                            style={{ width: "100%" }}
+                          />
+                          <Button
+                            variant={secondaryVariant()}
+                            size="small"
+                            shape="round"
+                            leadingIcon={
+                              <Icon source={AUTO_AWESOME} size={18} />
+                            }
+                            label={t("welcome.tryDemo")}
+                            onPress={openDemoWorkspace}
+                            style={{ width: "100%" }}
+                          />
+                        </View>
+                      ) : (
+                        <ButtonGroup
+                          variant="standard"
+                          size={44}
+                          spacing={8}
+                          style={{ width: "100%" }}
+                        >
+                          <Button
+                            variant={secondaryVariant()}
+                            shape="round"
+                            label={t("welcome.createFolder")}
+                            leadingIcon={
+                              <Icon source={CREATE_NEW_FOLDER} size={18} />
+                            }
+                            onPress={pickAndCreateWorkspace}
+                            style={{ flex: 1 }}
+                          />
+                          <Button
+                            variant={secondaryVariant()}
+                            shape="round"
+                            label={t("welcome.tryDemo")}
+                            leadingIcon={
+                              <Icon source={AUTO_AWESOME} size={18} />
+                            }
+                            onPress={openDemoWorkspace}
+                            style={{ flex: 1 }}
+                          />
+                        </ButtonGroup>
+                      )
+                    }
                   </>
                 ) : (
                   <Button
@@ -567,110 +535,28 @@ export function WelcomePage() {
                   />
                 )}
 
-                {/* Narrow-screen trigger pill to open Recent Workspaces BottomSheet */}
+                {/* Narrow-screen M3E Outlined Button to open Recent Workspaces BottomSheet */}
                 {() => {
                   if (isWide()) return null;
                   const count = recentWorkspaces().length;
+                  const recentLabel =
+                    count > 0
+                      ? `${t("welcome.recent")} · ${count}`
+                      : t("welcome.recent");
                   return (
-                    <Card
-                      variant="filled"
-                      containerColor={
-                        recentTriggerHovered()
-                          ? "surfaceContainerHigh"
-                          : "surfaceContainerLow"
-                      }
-                      shape="full"
-                      elevation={0}
-                      onMouseEnter={() => recentTriggerHovered.set(true)}
-                      onMouseLeave={() => recentTriggerHovered.set(false)}
-                      style={{
-                        width: "100%",
-                        overflow: "hidden",
-                        marginTop: 4,
-                      }}
-                    >
-                      <View
-                        onPress={() => recentSheetOpen.set(true)}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          paddingHorizontal: 16,
-                          paddingVertical: 11,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 10,
-                          }}
-                        >
-                          <Icon
-                            source={HISTORY}
-                            size={18}
-                            class="text-m3-primary"
-                          />
-                          <Text
-                            class="text-m3-on-surface"
-                            style={{
-                              ...M3.typography("labelLarge"),
-                              fontWeight: "600",
-                            }}
-                          >
-                            {() => t("welcome.recent")}
-                          </Text>
-                          {count > 0 ? (
-                            <Card
-                              variant="filled"
-                              containerColor="surfaceContainerHighest"
-                              shape="full"
-                              elevation={0}
-                              style={{
-                                paddingHorizontal: 8,
-                                paddingVertical: 2,
-                              }}
-                            >
-                              <Text
-                                class="text-m3-on-surface-variant"
-                                style={{
-                                  ...M3.typography("labelSmall"),
-                                  fontWeight: "600",
-                                }}
-                              >
-                                {String(count)}
-                              </Text>
-                            </Card>
-                          ) : null}
-                        </View>
-                        <Icon
-                          source={EXPAND_LESS}
-                          size={18}
-                          class="text-m3-on-surface-variant"
-                        />
-                      </View>
-                    </Card>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      shape="round"
+                      leadingIcon={<Icon source={HISTORY} size={18} />}
+                      trailingIcon={<Icon source={EXPAND_LESS} size={18} />}
+                      label={recentLabel}
+                      onPress={() => recentSheetOpen.set(true)}
+                      style={{ width: "100%", marginTop: 4 }}
+                    />
                   );
                 }}
               </View>
-
-              {/* Quiet workspace layout hint */}
-              {() =>
-                isWide() ? (
-                  <Text
-                    class="text-m3-on-surface-variant"
-                    style={{
-                      ...M3.typography("labelSmall"),
-                      textAlign: "center",
-                      opacity: 0.78,
-                      paddingHorizontal: 8,
-                    }}
-                  >
-                    {() => t("welcome.hint")}
-                  </Text>
-                ) : null
-              }
             </View>
           </View>
 
