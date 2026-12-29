@@ -50,7 +50,7 @@ Declare any of these in `extern { asset { ... } }` (Studio resolves them automat
 
 ---
 
-## 3. Ready-to-Use v0.2 Pattern Recipes
+## 3. Ready-to-Use Pattern Recipes
 
 ### Recipe A: Sakuya Time-Stop & Color-Shift Gyro Rings
 ```dmk

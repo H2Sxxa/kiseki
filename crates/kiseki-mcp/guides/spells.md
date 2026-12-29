@@ -1,8 +1,8 @@
-# Kiseki `.dmk` v0.2 Spell Card Authoring Guide
+# Kiseki `.dmk` Spell Card Authoring Guide
 
 Kiseki is a deterministic, continuous-time 3D danmaku kernel. Every projectile trajectory is an immutable closed-form curve (`f64` world coordinates and time) — no per-tick integration. Parametric `repeat` / `main` waves compile to compact `EmitOp` bytecode (< 1 KB even at **1,000,000** instances).
 
-> **Strict v0.2 Syntax Rules**:
+> **Strict `.dmk` Syntax Rules**:
 > - **Zero paradigm mixing**: `extern { ... }` declares host contracts; `shot(...) { key: value }` is 100% static; `behavior(...) { on <event> { effect(...) } }` is 100% event-driven effect calls; `emitter(...) { repeat ...: ... }` defines spatial formations; `@pose(...) main(...) { ... }` is the single timeline entry point.
 > - **Argument & punctuation convention (Python/Kotlin-style)**:
 >   - `=` is strictly for bindings & parameter defaults (`let SPEED = 8.0`, `fn f(x) = ...`, `shot orb(spd = 8.0)`, `main(seed = 0.0)`).
@@ -215,10 +215,10 @@ main(
 ```
 
 - **Compile-time control flow**: `let` works in top-level, `shot`, `behavior`, `on`, `emitter`, `main`, `phase`, `for`, and `if` blocks; `for i in start..end` (half-open), `for i in start..=end` (inclusive), and `for item in list` work in `main`, `phase`, `emitter`, and `behavior`; block `if <cond> { ... } [else if ...] [else ...]` and value expression `if <cond> { a } else { b }` support `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`.
-- **Lists & spread (`v0.3`)**: First-class compile-time lists `[a, b, ...other]` support spread composition (`[...warm, ...cool, item]`), indexing (`palette[i % len(palette)]`), `len(list)`, `for item in list`, namespaced helpers (`list.rev(xs)`, `list.slice(xs, start [, end])`, `list.range(start, end [, step])`, `list.fill(val, n)`, `list.len(xs)`), and passing list variables directly into `cycle(palette, ...)` and `spline(waypoints, ...)`.
-- **First-class `sdf` / `trajectory` & inline `shot` overrides (`v0.3`)**: `let rice_sdf = sphere(0.14)` and `let slow_drop = accel(...)` can be stored, passed as parameters, and reused across shots; `base_shot { color: c, scale: 1.4 }` overrides fields inline at any shot expression site with compile-time deduplication.
-- **Relative module imports (`v0.3`)**: Share constants, hitboxes, trajectories, shots, behaviors, and emitters across files with `use sym from "./common"`, `use { a, b } from "./common"`, or `use * from "../shared/bullets"` (`.dmk` extension optional, zero runtime overhead).
-- **Compile-time lifecycle events (`v0.3`)**: `on expire { burst(...) }` fires at the attached shot's exact `lifetime`; `on every(dt [, start: t0, count: n]) { ... }` expands periodic timed triggers automatically before `lifetime`.
+- **Lists & spread**: First-class compile-time lists `[a, b, ...other]` support spread composition (`[...warm, ...cool, item]`), indexing (`palette[i % len(palette)]`), `len(list)`, `for item in list`, namespaced helpers (`list.rev(xs)`, `list.slice(xs, start [, end])`, `list.range(start, end [, step])`, `list.fill(val, n)`, `list.len(xs)`), and passing list variables directly into `cycle(palette, ...)` and `spline(waypoints, ...)`.
+- **First-class `sdf` / `trajectory` & inline `shot` overrides**: `let rice_sdf = sphere(0.14)` and `let slow_drop = accel(...)` can be stored, passed as parameters, and reused across shots; `base_shot { color: c, scale: 1.4 }` overrides fields inline at any shot expression site with compile-time deduplication.
+- **Relative module imports**: Share constants, hitboxes, trajectories, shots, behaviors, and emitters across files with `use sym from "./common"`, `use { a, b } from "./common"`, or `use * from "../shared/bullets"` (`.dmk` extension optional, zero runtime overhead).
+- **Compile-time lifecycle events**: `on expire { burst(...) }` fires at the attached shot's exact `lifetime`; `on every(dt [, start: t0, count: n]) { ... }` expands periodic timed triggers automatically before `lifetime`.
 - `emit(target, [at: t, repeat: n, every: dt, phase: deg, phase_step: deg, origin: (x, y, z), yaw: deg, pitch: deg])` schedules either an `emitter` or a direct `shot` (including `s with b` and `s { field: val }`).
 
 ---
