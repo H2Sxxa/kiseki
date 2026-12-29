@@ -18,14 +18,13 @@ Uniform buffer `@group(0) @binding(0)`:
 - `u_camera.cam_right : vec4<f32>` (`xyz` = camera right, `w` = `sim_time` in seconds)
 - `u_camera.cam_up    : vec4<f32>` (`xyz` = camera up)
 
-## 2. Two Built-in Studio Render Styles
-Kiseki Studio supports switching live between two styles (`studio_control(renderStyle: "3d" | "2d")`):
+## 2. Studio 3D Instanced Rendering Architecture
+Kiseki Studio renders all projectiles in **3D instanced dual-shell meshes (`mesh3d`)** with `Depth32Float` occlusion:
 
-1. **`3d` (`mesh3d`, default)**: DanmakuCore-style dual-shell 3D instanced meshes with `Depth32Float` occlusion:
-   - Pass 1 (Opaque, depth-writing): crisp white-hot inner core.
-   - Pass 2 (Additive, depth-tested): Fresnel-rimmed colored outer aura shell.
-   - Covers 15 procedural 3D meshes (`Sphere`, `Star5`, `Diamond`, `Rice`, `Amulet`, `Butterfly`, `Heart`, `Crescent`, `Torus`, `Capsule`, `Knife`, `Arrow`, `Scale`, `Kunai`, `Oval` across built-in atlas IDs `0..=18`).
-2. **`2d` (`billboard`)**: Classic STG camera-facing procedural SDF billboards with optional 3D sphere impostor shading.
+- **Pass 1 (Opaque, depth-writing)**: crisp white-hot inner core.
+- **Pass 2 (Additive, depth-tested)**: Fresnel-rimmed colored outer aura shell.
+- **Procedural 3D Meshes**: covers 15 built-in 3D geometries (`Sphere`, `Star5`, `Diamond`, `Rice`, `Amulet`, `Butterfly` with 3D sphere core, `Heart`, `Crescent`, `Torus`, `Capsule`, `Knife`, `Arrow`, `Scale`, `Kunai`, `Oval`) across built-in atlas IDs `0..=18`.
+- **Billboard Pipeline**: used automatically under the hood for far LOD tiers, volumetric beams, custom `.wgsl` shaders, and `// @texture ... billboard` proxies.
 
 ## 3. Custom PNG Texture Proxies (`// @texture`)
 Kiseki Studio lets you preview custom `extern { asset { ... } }` symbols with local PNG textures — zero JSON or 3D model format lock-in, working identically on Desktop and Web/WASM:

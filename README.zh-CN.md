@@ -14,7 +14,7 @@ Kiseki 用不可变的闭式分段 `f64` 轨迹取代传统的逐帧积分（`po
 
 ---
 
-## 示例（`.dmk` v0.2）
+## 示例（`.dmk`）
 
 ```dmk
 extern {
@@ -72,15 +72,15 @@ main {
 | 路径 | 职责 |
 | :--- | :--- |
 | `crates/kiseki-ir` | `.kir` 二进制格式、轨迹/SDF 原语、`BindingManifest`、`TriggerRule`。 |
-| `crates/kiseki-dsl` | `.dmk` v0.2 解析器、编译期求值、样条烘焙与 `.kir` 编译器。 |
+| `crates/kiseki-dsl` | `.dmk` 解析器、编译期求值（列表、模块导入、内联覆写）、样条烘焙与 `.kir` 编译器。 |
 | `crates/kiseki-core` | 解析仿真内核、列存分桶、3D SDF 碰撞与 `ReplayLog`。 |
 | `crates/kiseki-render` | 相机相对 `f32` 提取、视锥剔除、LOD 与 `#[repr(C)]` 导出批。 |
 | `crates/kiseki-world` | 面向离线测试与 Studio 预览的 `.world` 场景运行器。 |
-| `crates/kiseki-lsp` | `.dmk`/`.world` 诊断、语义高亮、补全、悬浮文档与跳转定义。 |
+| `crates/kiseki-lsp` | `.dmk`/`.world` 诊断、语义高亮、补全、签名提示、悬浮文档与跨文件跳转定义。 |
 | `crates/kiseki-mcp` | 无头 `.dmk`/`.world` 校验与仿真检视 MCP 服务。 |
 | `crates/kiseki-cli` | 离线编译、校验与检视 `.dmk`/`.kir` 的命令行工具。 |
 | `studio/` | 桌面工作台（NSH + `wgpu`），用于实时编辑、3D 预览与时间轴拖拽。 |
-| `extensions/vscode/` | VS Code `.dmk` 语法高亮与代码片段扩展。 |
+| `extensions/vscode/` | VS Code `.dmk` / `.world` 语法高亮、代码片段与 LSP 扩展。 |
 
 ---
 
@@ -111,7 +111,7 @@ cd studio && nsh dev
 | :--- | :--- |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 架构公理、精度/ABI 边界与验证不变量。 |
 | [`docs/dsl/02-dsl-v02.md`](docs/dsl/02-dsl-v02.md) | `.dmk` v0.2 语言规范。 |
-| [`crates/kiseki-mcp/guides/spells.md`](crates/kiseki-mcp/guides/spells.md) | `.dmk` v0.2 编写参考（原语、触发器、阵型）。 |
+| [`crates/kiseki-mcp/guides/spells.md`](crates/kiseki-mcp/guides/spells.md) | `.dmk` 编写参考（原语、列表、模块导入、触发器、阵型）。 |
 | [`GOAL.md`](GOAL.md) | 里程碑索引（`goals/` 进行中，`docs/archived/` 已归档）。 |
 
 ---

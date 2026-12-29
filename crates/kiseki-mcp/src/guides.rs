@@ -54,7 +54,7 @@ const GUIDES: &[GuideDoc] = &[
         slug: "spells",
         uri: "kiseki://guides/spells",
         title: "Kiseki .dmk Spell Card Authoring Guide",
-        description: "Complete guide to .dmk v0.2 syntax, extern contracts, pure formulas/fn, control flow, 3D spawn patterns, behavior composition, triggers, and lasers.",
+        description: "Complete guide to .dmk syntax, lists & spread, relative module imports, extern contracts, pure formulas/fn, control flow, 3D spawn patterns, behavior composition, triggers, and lasers.",
         content: include_str!("../guides/spells.md"),
     },
     GuideDoc {

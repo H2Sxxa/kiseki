@@ -1,8 +1,8 @@
-# Kiseki `.world` v1 Scenario & Entity Guide
+# Kiseki `.world` Scenario & Entity Guide
 
 A `.world` file describes the arena, moving entities, tag assignments, analytical/voxel terrain barriers, and chronological `ReplayLog` events independently from `.dmk` spell cards.
 
-> **Strict v1 Syntax Rule**: No semicolons (`;`) anywhere. Vectors are `(x, y, z)` and arguments are comma-separated.
+> **Strict `.world` Syntax Rule**: No semicolons (`;`) anywhere. Vectors are `(x, y, z)` and arguments are comma-separated.
 
 ---
 
@@ -53,11 +53,11 @@ world arena_demo {
 ## 2. Entities, Trajectories & Anchors
 - `spawn_origin: (x, y, z)` or `spawn_origin: <entity>`: sets birth-sampled emission origin for `.dmk` shots using default/`attach: spawn`.
 - `anchor: <entity>`: attaches all default shots continuously to `<entity>`'s live transform.
-- Every `entity <name>` is **automatically registered as a named anchor** (`BindingKind::Anchor`) for `.dmk` files declaring `import anchor { <name> }`.
+- Every `entity <name>` is **automatically registered as a named anchor** (`BindingKind::Anchor`) for `.dmk` files declaring `extern { anchor { <name> } }`.
 - Supported entity motion fields:
   - `pos: (x, y, z)` — stationary entity
   - `arc: (center: (cx, cy, cz), radius: r, angle: deg, omega: deg)` — closed-form orbiting entity (`center`, `angle`, `omega` default to `0.0`)
-  - `tag: tag1, tag2` — comma-separated logical tags queried by `.dmk` `import tag { ... }`
+  - `tag: tag1, tag2` — comma-separated logical tags queried by `.dmk` `extern { tag { ... } }`
 
 ---
 
@@ -81,5 +81,5 @@ All `solid` declarations work both at `world` root and inside `at <t> { ... }`:
 ---
 
 ## 5. Pairing `.dmk` and `.world`
-- Put `// @world <world_name>` near the top of your `.dmk` file so Kiseki Studio automatically pairs `assets/worlds/<world_name>.world`.
+- Put `// @world <world_name>` near the top of your `.dmk` file so Kiseki Studio automatically pairs `<world_name>.world` from your workspace.
 - Validate with `validate_world` and simulate with `inspect_spell(dmk_source, world_source)`.

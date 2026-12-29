@@ -14,7 +14,7 @@ Kiseki evaluates projectiles, beams, and anchors directly from immutable closed-
 
 ---
 
-## Example (`.dmk` v0.2)
+## Example (`.dmk`)
 
 ```dmk
 extern {
@@ -72,15 +72,15 @@ main {
 | Path | Responsibility |
 | :--- | :--- |
 | `crates/kiseki-ir` | `.kir` binary format, trajectory/SDF primitives, `BindingManifest`, `TriggerRule`. |
-| `crates/kiseki-dsl` | `.dmk` v0.2 parser, compile-time evaluator, spline baker, and `.kir` compiler. |
+| `crates/kiseki-dsl` | `.dmk` parser, compile-time evaluator (lists, modules, inline overrides), spline baker, and `.kir` compiler. |
 | `crates/kiseki-core` | Analytical simulation world, columnar SoA storage, 3D SDF collision, and `ReplayLog`. |
 | `crates/kiseki-render` | Camera-relative `f32` extraction, culling, LOD, and `#[repr(C)]` export batches. |
 | `crates/kiseki-world` | `.world` scenario runner for offline testing and Studio previews. |
-| `crates/kiseki-lsp` | Diagnostics, semantic tokens, completion, hover, and go-to-definition for `.dmk`/`.world`. |
+| `crates/kiseki-lsp` | Diagnostics, semantic tokens, completion, signature help, hover, and cross-file go-to-definition for `.dmk`/`.world`. |
 | `crates/kiseki-mcp` | MCP server for headless `.dmk`/`.world` validation and simulation inspection. |
 | `crates/kiseki-cli` | CLI to `compile`, `check`, and `inspect` `.dmk` and `.kir` files. |
 | `studio/` | Desktop workbench (NSH + `wgpu`) for live editing, 3D preview, and timeline scrubbing. |
-| `extensions/vscode/` | VS Code syntax highlighting and snippets for `.dmk`. |
+| `extensions/vscode/` | VS Code syntax highlighting, snippets, and LSP integration for `.dmk` and `.world`. |
 
 ---
 
@@ -111,7 +111,7 @@ cd studio && nsh dev
 | :--- | :--- |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Core axioms, precision/ABI boundaries, and verification invariants. |
 | [`docs/dsl/02-dsl-v02.md`](docs/dsl/02-dsl-v02.md) | `.dmk` v0.2 language specification. |
-| [`crates/kiseki-mcp/guides/spells.md`](crates/kiseki-mcp/guides/spells.md) | `.dmk` v0.2 authoring reference (primitives, triggers, shapes). |
+| [`crates/kiseki-mcp/guides/spells.md`](crates/kiseki-mcp/guides/spells.md) | `.dmk` authoring reference (primitives, lists, modules, triggers, shapes). |
 | [`GOAL.md`](GOAL.md) | Milestone index (`goals/` active, `docs/archived/` completed). |
 
 ---

@@ -16,5 +16,5 @@ Follow this loop whenever creating or editing Kiseki spells, worlds, or shaders:
      - `replay_events` / `transitioned_units` confirm triggers (`on enter`, `on exit`, `on time`) actually fired.
 5. **Live preview in Kiseki Studio** (if Studio is running):
    - Call `studio_open_scene(dmk: "...", world: "...", refresh: true)` to load your edits immediately.
-   - Call `studio_control(simTime: ..., renderStyle: "3d" | "2d", cameraPreset: "persp" | "top" | "side")` to inspect specific moments.
+   - Call `studio_control(simTime: ..., cameraPreset: "persp" | "top" | "side")` to inspect specific moments.
    - Call `studio_status` to confirm live telemetry and zero Studio diagnostics.
