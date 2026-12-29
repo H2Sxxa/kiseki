@@ -76,6 +76,8 @@ export interface StudioSnapshot {
   mcpAddr: string;
   mcpError: string;
   files: FileSummary[];
+  assets: string[];
+  dirs: string[];
   activeFile: number;
   activeDmk: number;
   activeWorld: number;
@@ -206,6 +208,8 @@ export const DEFAULT_SNAPSHOT: StudioSnapshot = {
   mcpAddr: "127.0.0.1:47321",
   mcpError: "",
   files: [],
+  assets: [],
+  dirs: [],
   activeFile: 0,
   activeDmk: 0,
   activeWorld: -1,

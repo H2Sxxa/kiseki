@@ -1,4 +1,4 @@
-import { colorScheme, View } from "nsh";
+import { colorScheme, effect, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Card, Icon, IconButton, ThemeToggleButton, Tooltip } from "nsh-m3";
 import {
@@ -15,7 +15,7 @@ import {
   isFileTreeOpen,
   isPlayerOpen,
   navigateTo,
-  setThemePreference,
+  persistThemePreference,
   toggleEditorPanel,
   toggleFileTreePanel,
   togglePlayerPanel,
@@ -23,6 +23,20 @@ import {
 
 /** Persistent left navigation rail: primary workspace panes, theme toggle, and settings. */
 export function NavRail() {
+  let themePersistTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastObservedScheme = colorScheme();
+
+  // Persist theme changes AFTER ThemeReveal's transition finishes without re-calling setColorScheme.
+  effect(() => {
+    const scheme = colorScheme();
+    if (scheme === lastObservedScheme) return;
+    lastObservedScheme = scheme;
+    clearTimeout(themePersistTimer);
+    themePersistTimer = setTimeout(() => {
+      persistThemePreference(scheme === "dark" ? "dark" : "light");
+    }, 400);
+  });
+
   return (
     <Card
       variant="filled"
@@ -119,17 +133,9 @@ export function NavRail() {
         </IconButton>
       </Tooltip>
 
-      <View
-        onPressUp={() => {
-          queueMicrotask(() => {
-            setThemePreference(colorScheme() === "dark" ? "dark" : "light");
-          });
-        }}
-      >
-        <Tooltip text={t("nav.theme")} placement="right">
-          <ThemeToggleButton accessibilityLabel={t("nav.theme")} size={34} />
-        </Tooltip>
-      </View>
+      <Tooltip text={t("nav.theme")} placement="right">
+        <ThemeToggleButton accessibilityLabel={t("nav.theme")} size={34} />
+      </Tooltip>
 
       <Tooltip text={t("nav.settings")} placement="right">
         <IconButton

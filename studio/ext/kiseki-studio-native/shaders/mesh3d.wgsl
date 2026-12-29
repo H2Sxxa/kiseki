@@ -249,16 +249,14 @@ fn fs_core(in: VsOut) -> @location(0) vec4<f32> {
         let vivid = in.color.rgb * clamp(in.emissive, 1.0, 1.45);
         core_rgb = mix(core_rgb, vivid, max(border, inner_seal * 0.45));
     } else if (atlas == 11u) {
-        // Touhou butterfly (`butterfly`): snow-white center orb + vivid colored inner ring + luminous wings.
-        let r = length(in.local_pos.xz);
-        if (r < 0.28) {
-            core_rgb = vec3<f32>(1.0);
-        } else if (r < 0.48) {
-            let ring_t = smoothstep(0.28, 0.36, r);
-            core_rgb = mix(vec3<f32>(1.0), in.color.rgb * 1.15, ring_t);
+        // Touhou butterfly (`butterfly`): luminous 3D central sphere core + vivid angled wings.
+        let d3 = length(in.local_pos);
+        if (d3 <= 0.36) {
+            let core_rim = pow(1.0 - ndotv, 1.8) * 0.48;
+            core_rgb = mix(vec3<f32>(1.0), in.color.rgb, core_rim) * subtle_form;
         } else {
-            let wing_edge = smoothstep(0.48, 0.92, r);
-            core_rgb = mix(in.color.rgb * 0.78, vec3<f32>(0.92, 0.94, 1.0), wing_edge * 0.55 + 0.18 * ndotv);
+            let wing_tip = smoothstep(0.38, 1.12, d3);
+            core_rgb = mix(in.color.rgb * 0.90, vec3<f32>(0.95, 0.97, 1.0), wing_tip * 0.42 + 0.16 * ndotv);
         }
     } else if (atlas == 14u) {
         // Touhou Sakuya throwing knife (`knife`): vivid colored crossguard & ring handle + gleaming silver blade.

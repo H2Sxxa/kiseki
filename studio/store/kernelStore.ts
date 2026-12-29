@@ -61,6 +61,8 @@ const _workspacePath = signal<string>(_initial.workspacePath);
 const _recentWorkspaces = signal(_initial.recentWorkspaces);
 const _worldName = signal<string>(_initial.worldName);
 const _files = signal<FileSummary[]>(_initial.files);
+const _assets = signal<string[]>(_initial.assets);
+const _dirs = signal<string[]>(_initial.dirs);
 const _activeFile = signal<number>(_initial.activeFile);
 const _activeDmk = signal<number>(_initial.activeDmk);
 const _activeWorld = signal<number>(_initial.activeWorld);
@@ -206,6 +208,18 @@ export function refreshStudioState() {
       );
     if (filesChanged) _files.set(next.files);
 
+    const prevAssets = _assets();
+    const assetsChanged =
+      prevAssets.length !== next.assets.length ||
+      prevAssets.some((a, i) => a !== next.assets[i]);
+    if (assetsChanged) _assets.set(next.assets);
+
+    const prevDirs = _dirs();
+    const dirsChanged =
+      prevDirs.length !== next.dirs.length ||
+      prevDirs.some((d, i) => d !== next.dirs[i]);
+    if (dirsChanged) _dirs.set(next.dirs);
+
     if (_activeFile() !== next.activeFile) _activeFile.set(next.activeFile);
     if (_activeDmk() !== next.activeDmk) _activeDmk.set(next.activeDmk);
     if (_activeWorld() !== next.activeWorld) _activeWorld.set(next.activeWorld);
@@ -306,6 +320,8 @@ export const workspacePath = () => _workspacePath();
 export const recentWorkspaces = () => _recentWorkspaces();
 export const activeWorldName = () => _worldName();
 export const workspaceFiles = () => _files();
+export const workspaceAssets = () => _assets();
+export const workspaceDirs = () => _dirs();
 export const activeFileIndex = () => _activeFile();
 export const activeDmkIndex = () => _activeDmk();
 export const activeWorldIndex = () => _activeWorld();
@@ -562,15 +578,129 @@ export function duplicateWorkspaceFile(index: number) {
 
 export function deleteWorkspaceFile(index: number) {
   compileDraft();
+  const target = _files()[index];
   const err = KisekiStudio.deleteFile(index);
-  if (!err) {
-    const path = _files()[index].relPath;
+  if (!err && target) {
+    const path = target.relPath;
     cancelAutoSave(path);
     dismissToast("save:" + path);
     dismissToast("saved:" + path);
+    showToast({
+      key: `deleted:${path}`,
+      kind: "success",
+      message: t("fileTree.toast.deleted", { name: target.name }),
+    });
   }
   if (err) reportStorageError(err);
   refreshStudioState();
+}
+
+export function createWorkspaceFileInDir(dirRel: string, name: string): string {
+  compileDraft();
+  const err = KisekiStudio.createFileInDir(dirRel, name);
+  if (err) reportStorageError(err);
+  refreshStudioState();
+  return err;
+}
+
+export function moveWorkspaceFile(index: number, targetDir: string): string {
+  if (index === _activeFile()) compileDraft();
+  const err = KisekiStudio.moveFile(index, targetDir);
+  if (err) reportStorageError(err);
+  refreshStudioState();
+  return err;
+}
+
+export function createWorkspaceDir(relPath: string): string {
+  const err = KisekiStudio.createDir(relPath);
+  if (err) reportStorageError(err);
+  refreshStudioState();
+  return err;
+}
+
+export function renameWorkspaceDir(oldRel: string, newRel: string): string {
+  compileDraft();
+  const err = KisekiStudio.renameDir(oldRel, newRel);
+  if (err) reportStorageError(err);
+  refreshStudioState();
+  return err;
+}
+
+export function moveWorkspaceDir(srcDir: string, targetParentDir: string): string {
+  compileDraft();
+  const err = KisekiStudio.moveDir(srcDir, targetParentDir);
+  if (err) reportStorageError(err);
+  refreshStudioState();
+  return err;
+}
+
+export function deleteWorkspaceDir(relPath: string): string {
+  compileDraft();
+  const err = KisekiStudio.deleteDir(relPath);
+  if (err) {
+    reportStorageError(err);
+  } else {
+    const name = relPath.split("/").pop() ?? relPath;
+    showToast({
+      key: `deleted:${relPath}`,
+      kind: "success",
+      message: t("fileTree.toast.deleted", { name }),
+    });
+  }
+  refreshStudioState();
+  return err;
+}
+
+export function renameWorkspaceAsset(oldRel: string, newName: string): string {
+  const err = KisekiStudio.renameAsset(oldRel, newName);
+  if (err) reportStorageError(err);
+  refreshStudioState();
+  return err;
+}
+
+export function moveWorkspaceAsset(oldRel: string, targetDir: string): string {
+  const err = KisekiStudio.moveAsset(oldRel, targetDir);
+  if (err) reportStorageError(err);
+  refreshStudioState();
+  return err;
+}
+
+export function deleteWorkspaceAsset(relPath: string): string {
+  const err = KisekiStudio.deleteAsset(relPath);
+  if (err) {
+    reportStorageError(err);
+  } else {
+    const name = relPath.split("/").pop() ?? relPath;
+    showToast({
+      key: `deleted:${relPath}`,
+      kind: "success",
+      message: t("fileTree.toast.deleted", { name }),
+    });
+  }
+  refreshStudioState();
+  return err;
+}
+
+export function undoWorkspaceDelete(): boolean {
+  const res = KisekiStudio.undoDelete();
+  if (!res) return false;
+  if (res.startsWith("err:")) {
+    reportStorageError(res.slice(4));
+    return false;
+  }
+  const label = res.startsWith("ok:") ? res.slice(3) : res;
+  refreshStudioState();
+  showToast({
+    key: `restored:${label}`,
+    kind: "success",
+    message: t("fileTree.toast.restored", { name: label }),
+  });
+  return true;
+}
+
+export function revealInExplorer(relPath = "") {
+  const err = KisekiStudio.revealInExplorer(relPath);
+  if (err) reportStorageError(err);
 }
 
 export function refreshWorkspaceFiles() {

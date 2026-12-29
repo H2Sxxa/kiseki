@@ -253,6 +253,8 @@ struct StudioSnapshotDto {
     mcp_addr: String,
     mcp_error: String,
     files: Vec<FileSummaryDto>,
+    assets: Vec<String>,
+    dirs: Vec<String>,
     active_file: usize,
     active_dmk: usize,
     active_world: i32,
@@ -379,6 +381,8 @@ impl KisekiStudio {
             mcp_addr: mcp.addr,
             mcp_error: mcp.error.unwrap_or_default(),
             files,
+            assets: guard.assets.clone(),
+            dirs: guard.dirs.clone(),
             active_file: guard.active_file,
             active_dmk: guard.active_dmk,
             active_world: guard.active_world.map_or(-1, |idx| idx as i32),
@@ -594,6 +598,130 @@ impl KisekiStudio {
         }
     }
 
+    /// Creates a new `.dmk`, `.world`, or `.wgsl` file inside `dir_rel`.
+    pub fn create_file_in_dir(dir_rel: String, name: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.create_file_in_dir(&dir_rel, &name) {
+                Ok(_) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Moves a workspace file by index into `target_dir`.
+    pub fn move_file(index: u32, target_dir: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.move_file(index as usize, &target_dir) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Creates a new directory inside the workspace.
+    pub fn create_dir(rel_path: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.create_dir(&rel_path) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Renames or moves a workspace directory.
+    pub fn rename_dir(old_rel: String, new_rel: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.rename_dir(&old_rel, &new_rel) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Moves a workspace directory into `target_parent_dir`.
+    pub fn move_dir(src_dir: String, target_parent_dir: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.move_dir(&src_dir, &target_parent_dir) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Recursively deletes a workspace directory.
+    pub fn delete_dir(rel_path: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.delete_dir(&rel_path) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Renames a `.png` asset in place.
+    pub fn rename_asset(old_rel: String, new_name: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.rename_asset(&old_rel, &new_name) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Moves a `.png` asset into `target_dir`.
+    pub fn move_asset(old_rel: String, target_dir: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.move_asset(&old_rel, &target_dir) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Deletes a `.png` asset from the workspace.
+    pub fn delete_asset(rel_path: String) -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.delete_asset(&rel_path) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Undoes the most recent file/asset/folder deletion (`Ctrl+Z`).
+    ///
+    /// Returns `"ok:<label>"` on restore, `""` if nothing to undo, or `"err:<message>"`.
+    pub fn undo_delete() -> String {
+        match shared_session().lock() {
+            Ok(mut guard) => match guard.undo_delete() {
+                Ok(Some(label)) => format!("ok:{label}"),
+                Ok(None) => String::new(),
+                Err(err) => format!("err:{err}"),
+            },
+            Err(_) => "err:studio session lock poisoned".to_owned(),
+        }
+    }
+
+    /// Reveals a workspace file, asset, or directory in the OS file manager (desktop only).
+    pub fn reveal_in_explorer(rel_path: String) -> String {
+        match shared_session().lock() {
+            Ok(guard) => match guard.reveal_in_explorer(&rel_path) {
+                Ok(()) => String::new(),
+                Err(err) => err,
+            },
+            Err(_) => "studio session lock poisoned".to_owned(),
+        }
+    }
+
     /// Rescans `{workspace}` from disk while preserving unsaved dirty buffers.
     pub fn refresh_workspace() -> String {
         let shared = shared_session();
@@ -781,6 +909,7 @@ impl KisekiStudio {
     pub fn tick(_dt_secs: f64) {
         if let Ok(mut guard) = shared_session().lock() {
             guard.advance_clock();
+            guard.poll_external_fs_changes();
         }
     }
 

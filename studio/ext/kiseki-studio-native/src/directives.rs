@@ -37,6 +37,8 @@ pub struct TextureDirective {
     pub path: String,
     /// Visual carrier shape in the Studio viewport.
     pub carrier: TextureCarrier,
+    /// 0-based source line index where this directive appeared.
+    pub line: u32,
 }
 
 /// Studio-only preview bindings extracted from leading/inline `// @...` comment directives.
@@ -56,7 +58,7 @@ pub struct PreviewDirectives {
 /// from `.dmk` source text.
 pub fn parse_preview_directives(source: &str) -> PreviewDirectives {
     let mut out = PreviewDirectives::default();
-    for raw_line in source.lines() {
+    for (line_idx, raw_line) in source.lines().enumerate() {
         let trimmed = raw_line.trim();
         let Some(comment) = trimmed.strip_prefix("//") else {
             continue;
@@ -100,6 +102,7 @@ pub fn parse_preview_directives(source: &str) -> PreviewDirectives {
                         TextureDirective {
                             path: strip_quotes(path).to_owned(),
                             carrier,
+                            line: line_idx as u32,
                         },
                     );
                 }
@@ -186,6 +189,7 @@ mod tests {
             Some(&TextureDirective {
                 path: "assets/gensokyo_ontology/kiseki/assets/fake_lunar.png".to_owned(),
                 carrier: TextureCarrier::Sphere,
+                line: 6,
             })
         );
         assert_eq!(
@@ -193,6 +197,7 @@ mod tests {
             Some(&TextureDirective {
                 path: "./circle.png".to_owned(),
                 carrier: TextureCarrier::Quad,
+                line: 7,
             })
         );
         assert_eq!(
@@ -200,6 +205,7 @@ mod tests {
             Some(&TextureDirective {
                 path: "./orb.png".to_owned(),
                 carrier: TextureCarrier::Billboard,
+                line: 8,
             })
         );
     }

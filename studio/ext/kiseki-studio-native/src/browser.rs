@@ -12,6 +12,7 @@ use crate::session::{SharedSession, WorkspaceFileEntry};
 
 const WORKSPACE: &str = "dev.kiseki.studio.workspace.v1";
 const ASSETS: &str = "dev.kiseki.studio.assets.v1";
+const DIRS: &str = "dev.kiseki.studio.dirs.v1";
 const CONFIG: &str = "dev.kiseki.studio.config.v1";
 type Files = BTreeMap<String, String>;
 
@@ -122,10 +123,9 @@ pub fn discover_workspace_files(root: &Path) -> Result<Vec<WorkspaceFileEntry>, 
         .into_iter()
         .map(|(path, content)| {
             let name = path.rsplit('/').next().ok_or("missing filename")?;
-            let entry = WorkspaceFileEntry::from_text(root, name.to_owned(), content)?;
-            if entry.rel_path != path {
-                return Err(format!("invalid workspace path: {path}"));
-            }
+            let mut entry = WorkspaceFileEntry::from_text(root, name.to_owned(), content)?;
+            entry.rel_path = path.clone();
+            entry.path = Some(root.join(&path));
             Ok(entry)
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -173,6 +173,7 @@ pub fn reset() -> Result<(), String> {
         .remove_item(WORKSPACE)
         .map_err(|err| format!("cannot reset {WORKSPACE}: {err:?}"))?;
     let _ = storage()?.remove_item(ASSETS);
+    let _ = storage()?.remove_item(DIRS);
     LAST_READ.set(None);
     Ok(())
 }
@@ -186,6 +187,148 @@ pub fn save_binary_asset(rel_path: &str, base64: &str) -> Result<(), String> {
     assets.insert(rel_path.to_owned(), base64.to_owned());
     let text = serde_json::to_string(&assets).map_err(|err| err.to_string())?;
     write(ASSETS, &text)
+}
+
+/// Lists all virtual directory relative paths stored in browser virtual storage.
+pub fn discover_workspace_dirs(_root: &Path) -> Vec<String> {
+    let Ok(Some(raw)) = read(DIRS) else {
+        return Vec::new();
+    };
+    let Ok(mut dirs) = serde_json::from_str::<Vec<String>>(&raw) else {
+        return Vec::new();
+    };
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+pub fn create_dir(rel_path: &str) -> Result<(), String> {
+    let mut dirs = discover_workspace_dirs(Path::new(""));
+    if !dirs.iter().any(|d| d.eq_ignore_ascii_case(rel_path)) {
+        dirs.push(rel_path.to_owned());
+        dirs.sort();
+        dirs.dedup();
+    }
+    let text = serde_json::to_string(&dirs).map_err(|e| e.to_string())?;
+    write(DIRS, &text)
+}
+
+pub fn rename_dir(old_rel: &str, new_rel: &str) -> Result<(), String> {
+    let remap = |path: &str| -> Option<String> {
+        if path.eq_ignore_ascii_case(old_rel) {
+            return Some(new_rel.to_owned());
+        }
+        let prefix = format!("{old_rel}/");
+        if path.len() > prefix.len() && path[..prefix.len()].eq_ignore_ascii_case(&prefix) {
+            return Some(format!("{new_rel}/{}", &path[prefix.len()..]));
+        }
+        None
+    };
+
+    update(|files| {
+        let moved: Vec<(String, String)> = files
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|nk| (k.clone(), nk, v.clone())))
+            .map(|(old_k, new_k, v)| (old_k, format!("{new_k}\0{v}")))
+            .collect();
+        for (old_k, packed) in moved {
+            files.remove(&old_k);
+            if let Some((new_k, val)) = packed.split_once('\0') {
+                files.insert(new_k.to_owned(), val.to_owned());
+            }
+        }
+    })?;
+
+    if let Ok(Some(raw)) = read(ASSETS)
+        && let Ok(mut assets) = serde_json::from_str::<Files>(&raw)
+    {
+        let moved: Vec<(String, String, String)> = assets
+            .iter()
+            .filter_map(|(k, v)| remap(k).map(|nk| (k.clone(), nk, v.clone())))
+            .collect();
+        for (old_k, new_k, val) in moved {
+            assets.remove(&old_k);
+            assets.insert(new_k, val);
+        }
+        let text = serde_json::to_string(&assets).map_err(|e| e.to_string())?;
+        write(ASSETS, &text)?;
+    }
+
+    let mut dirs: Vec<String> = discover_workspace_dirs(Path::new(""))
+        .into_iter()
+        .map(|d| remap(&d).unwrap_or(d))
+        .collect();
+    if !dirs.iter().any(|d| d.eq_ignore_ascii_case(new_rel)) {
+        dirs.push(new_rel.to_owned());
+    }
+    dirs.sort();
+    dirs.dedup();
+    let text = serde_json::to_string(&dirs).map_err(|e| e.to_string())?;
+    write(DIRS, &text)
+}
+
+pub fn delete_dir(rel_path: &str) -> Result<(), String> {
+    let matches_dir = |path: &str| -> bool {
+        if path.eq_ignore_ascii_case(rel_path) {
+            return true;
+        }
+        let prefix = format!("{rel_path}/");
+        path.len() > prefix.len() && path[..prefix.len()].eq_ignore_ascii_case(&prefix)
+    };
+
+    update(|files| {
+        files.retain(|k, _| !matches_dir(k));
+    })?;
+
+    if let Ok(Some(raw)) = read(ASSETS)
+        && let Ok(mut assets) = serde_json::from_str::<Files>(&raw)
+    {
+        assets.retain(|k, _| !matches_dir(k));
+        let text = serde_json::to_string(&assets).map_err(|e| e.to_string())?;
+        write(ASSETS, &text)?;
+    }
+
+    let dirs: Vec<String> = discover_workspace_dirs(Path::new(""))
+        .into_iter()
+        .filter(|d| !matches_dir(d))
+        .collect();
+    let text = serde_json::to_string(&dirs).map_err(|e| e.to_string())?;
+    write(DIRS, &text)
+}
+
+pub fn rename_binary_asset(old_rel: &str, new_rel: &str) -> Result<(), String> {
+    let mut assets: Files = match read(ASSETS)? {
+        Some(text) => serde_json::from_str(&text).unwrap_or_default(),
+        None => Files::new(),
+    };
+    if let Some(val) = assets.remove(old_rel) {
+        assets.insert(new_rel.to_owned(), val);
+    }
+    let text = serde_json::to_string(&assets).map_err(|e| e.to_string())?;
+    write(ASSETS, &text)
+}
+
+pub fn delete_binary_asset(rel_path: &str) -> Result<(), String> {
+    let mut assets: Files = match read(ASSETS)? {
+        Some(text) => serde_json::from_str(&text).unwrap_or_default(),
+        None => Files::new(),
+    };
+    assets.remove(rel_path);
+    let text = serde_json::to_string(&assets).map_err(|e| e.to_string())?;
+    write(ASSETS, &text)
+}
+
+/// Lists all binary asset relative paths (e.g. `textures/icon.png`) stored in browser virtual storage.
+pub fn discover_workspace_assets(_root: &Path) -> Vec<String> {
+    let Ok(Some(raw)) = read(ASSETS) else {
+        return Vec::new();
+    };
+    let Ok(assets) = serde_json::from_str::<Files>(&raw) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = assets.into_keys().collect();
+    keys.sort();
+    keys
 }
 
 /// Loads a binary asset (e.g. PNG texture) from browser virtual storage.

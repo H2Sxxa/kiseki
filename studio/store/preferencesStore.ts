@@ -150,6 +150,12 @@ export function navigateTo(route: StudioRoute) {
   _route.set(route);
 }
 
+export function persistThemePreference(pref: ThemePreference) {
+  if (_themePref() === pref) return;
+  _themePref.set(pref);
+  persistUiConfig();
+}
+
 export function setThemePreference(pref: ThemePreference) {
   _themePref.set(pref);
   setColorScheme(pref);

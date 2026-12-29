@@ -3,6 +3,7 @@
 
 mod camera;
 mod workspace;
+mod workspace_ops;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
@@ -32,7 +33,8 @@ use crate::textures::{
     CUSTOM_TEXTURE_ATLAS_BASE, CustomTextureAsset, MAX_CUSTOM_TEXTURES, decode_png_rgba,
 };
 use crate::wgsl::parse_wgsl_asset_bindings;
-use workspace::discover_workspace_files;
+use workspace::{discover_workspace_assets, discover_workspace_files};
+use workspace_ops::discover_workspace_dirs;
 
 pub use workspace::{WorkspaceFileEntry, WorkspaceFileKind};
 
@@ -192,6 +194,10 @@ struct TerrainSnapshot {
 pub struct StudioSession {
     /// Workspace `.dmk`, `.world`, and `.wgsl` files.
     pub files: Vec<WorkspaceFileEntry>,
+    /// Workspace-relative POSIX paths of discovered `.png` texture assets.
+    pub assets: Vec<String>,
+    /// Workspace-relative POSIX paths of all discovered directories (including empty ones).
+    pub dirs: Vec<String>,
     /// Active workspace root directory (`{workspace}/spells`, `worlds`, `shaders`).
     workspace_dir: PathBuf,
     /// Whether an explicit workspace (or demo sandbox) is currently open.
@@ -258,6 +264,11 @@ pub struct StudioSession {
     pub custom_textures: Arc<[CustomTextureAsset]>,
     /// Monotonic revision counter bumped whenever `custom_textures` changes.
     pub texture_revision: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) last_fs_poll: Instant,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) last_fs_fingerprint: u64,
+    delete_undo_stack: Vec<workspace_ops::DeletedSnapshot>,
 
     // The draft is immediately available to completions and saves. Only the current
     // document can have a pending compile or a pending multi-error recovery.
@@ -318,16 +329,12 @@ impl StudioSession {
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !files.iter().any(|f| f.kind == WorkspaceFileKind::World) {
+        if is_demo_workspace && !files.iter().any(|f| f.kind == WorkspaceFileKind::World) {
             files.push(WorkspaceFileEntry {
                 name: "arena_demo.world".to_owned(),
                 rel_path: "worlds/arena_demo.world".to_owned(),
                 kind: WorkspaceFileKind::World,
-                path: if has_workspace && !is_demo_workspace {
-                    Some(workspace_dir.join("worlds").join("arena_demo.world"))
-                } else {
-                    None
-                },
+                path: None,
                 content: DEFAULT_WORLD_SOURCE.to_owned(),
                 dirty: false,
             });
@@ -338,8 +345,20 @@ impl StudioSession {
             .position(|f| f.kind == WorkspaceFileKind::Dmk)
             .unwrap_or(0);
 
+        let assets = if has_workspace && !is_demo_workspace {
+            discover_workspace_assets(&workspace_dir)
+        } else {
+            Vec::new()
+        };
+        let dirs = if has_workspace && !is_demo_workspace {
+            discover_workspace_dirs(&workspace_dir)
+        } else {
+            Vec::new()
+        };
         let mut session = Self {
             files,
+            assets,
+            dirs,
             workspace_dir,
             has_workspace,
             is_demo_workspace,
@@ -383,6 +402,11 @@ impl StudioSession {
             world_revision: 1,
             custom_textures: Arc::from([]),
             texture_revision: 1,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_fs_poll: Instant::now(),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_fs_fingerprint: 0,
+            delete_undo_stack: Vec::new(),
             draft_pending: false,
             recovery_error: None,
             kir_bytes: None,
@@ -410,6 +434,7 @@ impl StudioSession {
         let dmk_src = session.files[active_dmk].content.clone();
         session.compile_dmk_source(&dmk_src, true);
         session.recover_diagnostics();
+        session.sync_fs_fingerprint();
         session
     }
 
@@ -565,6 +590,16 @@ impl StudioSession {
             .unwrap_or(0);
         self.workspace_dir = dir;
         self.files = files;
+        self.assets = if is_demo {
+            Vec::new()
+        } else {
+            discover_workspace_assets(&self.workspace_dir)
+        };
+        self.dirs = if is_demo {
+            Vec::new()
+        } else {
+            discover_workspace_dirs(&self.workspace_dir)
+        };
         self.has_workspace = true;
         self.is_demo_workspace = is_demo;
         self.active_file = active_dmk;
@@ -580,9 +615,11 @@ impl StudioSession {
         self.playing = true;
         self.draft_pending = false;
         self.recovery_error = None;
+        self.delete_undo_stack.clear();
         let dmk_src = self.files[active_dmk].content.clone();
         self.compile_dmk_source(&dmk_src, true);
         self.recover_diagnostics();
+        self.sync_fs_fingerprint();
         self.revision = self.revision.saturating_add(1);
     }
 
@@ -719,9 +756,15 @@ impl StudioSession {
     /// Resolves and applies the `.world` (or clean empty world) for the currently active `.dmk`.
     fn resolve_active_world(&mut self) {
         if let Some(forced) = self.world_override {
-            self.active_world = forced;
-            self.world_binding = WorldBindingSource::ManualOverride;
-        } else {
+            if forced.is_some_and(|idx| idx >= self.files.len()) {
+                self.world_override = None;
+            } else {
+                self.active_world = forced;
+                self.world_binding = WorldBindingSource::ManualOverride;
+                return;
+            }
+        }
+        {
             let dmk = &self.files[self.active_dmk];
             let mut world_indices = Vec::new();
             let mut candidates = Vec::new();
@@ -923,28 +966,78 @@ impl StudioSession {
             .map(|f| f.rel_path.as_str())
             .unwrap_or("");
         let mut loaded_textures: Vec<CustomTextureAsset> = Vec::new();
+        let mut texture_warnings: Vec<CompileDiagnostic> = Vec::new();
         for (sym, tex_dir) in &self.active_directives.textures {
             let mut bound_custom = false;
-            if loaded_textures.len() < MAX_CUSTOM_TEXTURES
-                && let Some(resolved_rel) = resolve_directive_path(dmk_rel, &tex_dir.path)
-                && let Some(raw_bytes) = self.read_workspace_bytes(&resolved_rel)
-                && let Ok((width, height, rgba)) = decode_png_rgba(&raw_bytes)
-            {
-                let atlas_id = CUSTOM_TEXTURE_ATLAS_BASE + loaded_textures.len() as u32;
-                loaded_textures.push(CustomTextureAsset {
-                    atlas_id,
-                    carrier: tex_dir.carrier,
-                    width,
-                    height,
-                    rgba: Arc::from(rgba),
+            if loaded_textures.len() >= MAX_CUSTOM_TEXTURES {
+                texture_warnings.push(CompileDiagnostic {
+                    line: tex_dir.line,
+                    column: 0,
+                    message: format!(
+                        "Warning: @texture '{sym}' skipped (max {MAX_CUSTOM_TEXTURES} custom textures per file)"
+                    ),
                 });
-                host_bindings =
-                    host_bindings.bind(BindingKind::Asset, sym.as_str(), f64::from(atlas_id));
-                bound_custom = true;
+            } else {
+                match resolve_directive_path(dmk_rel, &tex_dir.path) {
+                    None => {
+                        texture_warnings.push(CompileDiagnostic {
+                            line: tex_dir.line,
+                            column: 0,
+                            message: format!(
+                                "Warning: @texture '{sym}' path '{}' escapes the opened workspace root (open a parent folder or adjust the path)",
+                                tex_dir.path
+                            ),
+                        });
+                    }
+                    Some(resolved_rel) => match self.read_workspace_bytes(&resolved_rel) {
+                        None => {
+                            texture_warnings.push(CompileDiagnostic {
+                                line: tex_dir.line,
+                                column: 0,
+                                message: format!(
+                                    "Warning: @texture '{sym}' file not found at '{resolved_rel}' relative to workspace root"
+                                ),
+                            });
+                        }
+                        Some(raw_bytes) => match decode_png_rgba(&raw_bytes) {
+                            Ok((width, height, rgba)) => {
+                                let atlas_id =
+                                    CUSTOM_TEXTURE_ATLAS_BASE + loaded_textures.len() as u32;
+                                loaded_textures.push(CustomTextureAsset {
+                                    atlas_id,
+                                    carrier: tex_dir.carrier,
+                                    width,
+                                    height,
+                                    rgba: Arc::from(rgba),
+                                });
+                                host_bindings = host_bindings.bind(
+                                    BindingKind::Asset,
+                                    sym.as_str(),
+                                    f64::from(atlas_id),
+                                );
+                                bound_custom = true;
+                            }
+                            Err(err) => {
+                                texture_warnings.push(CompileDiagnostic {
+                                    line: tex_dir.line,
+                                    column: 0,
+                                    message: format!(
+                                        "Warning: @texture '{sym}' failed to decode PNG '{resolved_rel}': {err}"
+                                    ),
+                                });
+                            }
+                        },
+                    },
+                }
             }
             if !bound_custom && host_bindings.resolve(BindingKind::Asset, sym).is_none() {
                 host_bindings = host_bindings.bind(BindingKind::Asset, sym.as_str(), 0.0);
             }
+        }
+        if self.active_file == self.active_dmk {
+            self.diagnostics
+                .retain(|d| !d.message.starts_with("Warning: @texture "));
+            self.diagnostics.extend(texture_warnings);
         }
         self.custom_textures = Arc::from(loaded_textures);
         self.texture_revision = self.texture_revision.wrapping_add(1);

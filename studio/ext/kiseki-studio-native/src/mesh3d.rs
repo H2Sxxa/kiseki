@@ -330,15 +330,21 @@ fn push_box(verts: &mut Vec<MeshVertex>, indices: &mut Vec<u32>, hx: f32, hy: f3
     push_flat_quad(verts, indices, v000, v010, v011, v001); // -X left
 }
 
-/// 3D angled twin-wing butterfly pointing along `+Z`.
+/// 3D angled twin-wing butterfly pointing along `+Z` with a luminous central orb core.
 fn push_butterfly_3d(verts: &mut Vec<MeshVertex>, indices: &mut Vec<u32>) {
-    // Central sleek body
-    push_bipyramid(verts, indices, 6, 0.16, 0.85, 0.75);
+    // Central 3D sphere core (radius 0.34)
+    let core_start = verts.len();
+    push_uv_sphere(verts, indices, 16, 10);
+    for v in &mut verts[core_start..] {
+        v.pos[0] *= 0.34;
+        v.pos[1] *= 0.34;
+        v.pos[2] *= 0.34;
+    }
     // Symmetric angled 3D wings (slight dihedral lift +Y for unmistakable 3D silhouette)
     for &sign in &[-1.0_f32, 1.0_f32] {
-        let root_f = [sign * 0.10, 0.0, 0.45];
-        let root_m = [sign * 0.10, 0.0, -0.05];
-        let root_b = [sign * 0.08, 0.0, -0.58];
+        let root_f = [sign * 0.18, 0.02, 0.30];
+        let root_m = [sign * 0.20, 0.0, -0.04];
+        let root_b = [sign * 0.16, -0.02, -0.36];
         let tip_up = [sign * 1.15, 0.34, 0.58];
         let tip_mid = [sign * 0.92, 0.24, -0.08];
         let tip_lo = [sign * 0.72, 0.18, -0.68];

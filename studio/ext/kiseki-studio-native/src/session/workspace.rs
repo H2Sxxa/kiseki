@@ -3,7 +3,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 #[cfg(target_arch = "wasm32")]
-pub(super) use crate::browser::discover_workspace_files;
+pub(super) use crate::browser::{discover_workspace_assets, discover_workspace_files};
 use std::path::{Path, PathBuf};
 
 use kiseki_lsp::LanguageKind;
@@ -137,6 +137,7 @@ impl StudioSession {
             }
             fs::write(&full, &bytes).map_err(|err| err.to_string())?;
         }
+        self.assets = discover_workspace_assets(&self.workspace_dir);
         self.rebuild_world_and_replay();
         self.revision = self.revision.wrapping_add(1);
         Ok(())
@@ -178,21 +179,29 @@ impl StudioSession {
             "// New Kiseki spell ({name})\n\nextern {{\n    asset {{ orb_glow }}\n}}\n\nshot azure_orb {{\n    trajectory: arc(radius: 2.0, omega: 95.0, vy: 0.30)\n    sdf: sphere(0.22)\n    lifetime: 5.5\n    color: hex(\"#73C7FF\")\n    emissive: 1.8\n    asset: orb_glow\n}}\n\nemitter azure_ring {{\n    repeat 20 ring(radius: 1.0, phase: 0.0, group: 1, mask: 2): azure_orb\n}}\n\nmain {{\n    phase opening {{\n        emit(azure_ring, at: 0.0, repeat: 3, every: 1.2, phase_step: 12.0)\n    }}\n}}\n"
         );
         let subdir = WorkspaceFileKind::Dmk.subdir();
+        let rel_path = format!("{subdir}/{name}");
         let path = self.workspace_dir.join(subdir).join(&name);
+        let persisted = !self.is_demo_workspace
+            && self.has_workspace
+            && self.write_file(&rel_path, &content).is_ok();
         self.files.push(WorkspaceFileEntry {
-            rel_path: format!("{subdir}/{name}"),
+            rel_path,
             name,
             kind: WorkspaceFileKind::Dmk,
             path: Some(path),
             content: content.clone(),
-            dirty: true,
+            dirty: !persisted,
         });
         let idx = self.files.len() - 1;
+        if !self.is_demo_workspace {
+            self.dirs = super::workspace_ops::discover_workspace_dirs(&self.workspace_dir);
+        }
         self.active_file = idx;
         self.active_dmk = idx;
         self.reset_sim_clock();
         self.world_override = None;
         self.compile_dmk_source(&content, true);
+        self.sync_fs_fingerprint();
     }
 
     /// Creates a new starter `.world` scenario file in `{workspace}/worlds/` and activates it.
@@ -204,21 +213,29 @@ impl StudioSession {
             "// Programmable Kiseki World ({name})\n\nworld {stem} {{\n    voxel_box (2, 0, -2) .. (2, 1, 2)\n\n    entity player_0 {{\n        arc: (center: (0.0, 0.9, 0.0), radius: 3.6, angle: 0.0, omega: 42.0)\n    }}\n\n    at 2.00 {{\n        split nearest(player_0) -> aim(player_0, 6.0)\n    }}\n\n    at 3.50 {{\n        kill radius(player_0, 2.2)\n    }}\n}}\n"
         );
         let subdir = WorkspaceFileKind::World.subdir();
+        let rel_path = format!("{subdir}/{name}");
         let path = self.workspace_dir.join(subdir).join(&name);
+        let persisted = !self.is_demo_workspace
+            && self.has_workspace
+            && self.write_file(&rel_path, &content).is_ok();
         self.files.push(WorkspaceFileEntry {
-            rel_path: format!("{subdir}/{name}"),
+            rel_path,
             name,
             kind: WorkspaceFileKind::World,
             path: Some(path),
             content: content.clone(),
-            dirty: true,
+            dirty: !persisted,
         });
         let idx = self.files.len() - 1;
+        if !self.is_demo_workspace {
+            self.dirs = super::workspace_ops::discover_workspace_dirs(&self.workspace_dir);
+        }
         self.active_file = idx;
         self.world_override = Some(Some(idx));
         self.active_world = Some(idx);
         self.world_binding = WorldBindingSource::ManualOverride;
         self.compile_world_source(&content, true);
+        self.sync_fs_fingerprint();
     }
 
     /// Creates a new starter `.wgsl` billboard shader file in `{workspace}/shaders/`.
@@ -227,19 +244,27 @@ impl StudioSession {
         let name = self.next_unique_name(WorkspaceFileKind::Wgsl, "shader_custom");
         let content = DEFAULT_BILLBOARD_WGSL.to_owned();
         let subdir = WorkspaceFileKind::Wgsl.subdir();
+        let rel_path = format!("{subdir}/{name}");
         let path = self.workspace_dir.join(subdir).join(&name);
+        let persisted = !self.is_demo_workspace
+            && self.has_workspace
+            && self.write_file(&rel_path, &content).is_ok();
         self.files.push(WorkspaceFileEntry {
-            rel_path: format!("{subdir}/{name}"),
+            rel_path,
             name,
             kind: WorkspaceFileKind::Wgsl,
             path: Some(path),
             content: content.clone(),
-            dirty: true,
+            dirty: !persisted,
         });
         let idx = self.files.len() - 1;
+        if !self.is_demo_workspace {
+            self.dirs = super::workspace_ops::discover_workspace_dirs(&self.workspace_dir);
+        }
         self.active_file = idx;
         self.active_shader = Some(idx);
         self.compile_wgsl_source(&content, true);
+        self.sync_fs_fingerprint();
     }
 
     /// Generates a unique `<prefix>_NN.<ext>` filename across existing workspace entries.
@@ -403,6 +428,7 @@ impl StudioSession {
         });
         let new_idx = self.files.len() - 1;
         self.select_file(new_idx);
+        self.sync_fs_fingerprint();
         Ok(new_idx)
     }
 
@@ -423,6 +449,13 @@ impl StudioSession {
             return Err("cannot delete the last .dmk spell card".to_owned());
         }
 
+        let undo_snap = super::workspace_ops::DeletedSnapshot {
+            label: target.name.clone(),
+            dirs: Vec::new(),
+            text_files: vec![(target.rel_path.clone(), target.kind, target.content.clone())],
+            binary_assets: Vec::new(),
+        };
+
         #[cfg(target_arch = "wasm32")]
         crate::browser::delete(&target.rel_path)?;
         #[cfg(not(target_arch = "wasm32"))]
@@ -438,6 +471,8 @@ impl StudioSession {
         let was_active_shader = self.active_shader == Some(index);
 
         self.files.remove(index);
+        self.push_delete_undo(undo_snap);
+        self.sync_fs_fingerprint();
 
         self.active_file = adjust_index_after_remove(self.active_file, index, self.files.len());
         self.active_dmk = if was_active_dmk {
@@ -531,6 +566,16 @@ impl StudioSession {
         }
         scanned.sort_by(|a, b| (a.kind as u8, &a.rel_path).cmp(&(b.kind as u8, &b.rel_path)));
         self.files = scanned;
+        self.assets = if self.is_demo_workspace {
+            Vec::new()
+        } else {
+            discover_workspace_assets(&self.workspace_dir)
+        };
+        self.dirs = if self.is_demo_workspace {
+            Vec::new()
+        } else {
+            super::workspace_ops::discover_workspace_dirs(&self.workspace_dir)
+        };
 
         self.active_dmk = dmk_rel
             .as_deref()
@@ -614,7 +659,7 @@ impl StudioSession {
         true
     }
 
-    fn apply_shader_for_active_dmk(&mut self) {
+    pub(super) fn apply_shader_for_active_dmk(&mut self) {
         if self.resolve_active_shader() && self.shader_valid {
             self.rebuild_world_and_replay();
         }
@@ -685,6 +730,56 @@ pub(super) fn discover_workspace_files(root: &Path) -> Vec<WorkspaceFileEntry> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) fn is_ignored_dir(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        n.starts_with('.')
+            || matches!(n, "target" | "node_modules" | "build" | "dist" | "out")
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn discover_workspace_assets(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_workspace_assets(root, root, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_workspace_assets(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if !is_ignored_dir(&path) {
+                collect_workspace_assets(root, &path, out);
+            }
+            continue;
+        }
+        let is_png = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
+        if !is_png {
+            continue;
+        }
+        if let Ok(rel) = path.strip_prefix(root) {
+            let posix = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if !posix.is_empty() {
+                out.push(posix);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<WorkspaceFileEntry>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -692,11 +787,7 @@ fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<WorkspaceFileE
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            let is_hidden = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with('.'));
-            if !is_hidden {
+            if !is_ignored_dir(&path) {
                 collect_workspace_files(root, &path, out);
             }
             continue;

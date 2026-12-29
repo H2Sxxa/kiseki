@@ -51,6 +51,17 @@ fn push_line(
     b: [f64; 3],
     color: [f32; 4],
 ) {
+    push_line_gradient(out, cam, a, b, color, color);
+}
+
+fn push_line_gradient(
+    out: &mut Vec<LineVertex>,
+    cam: &CameraSnapshot,
+    a: [f64; 3],
+    b: [f64; 3],
+    color_a: [f32; 4],
+    color_b: [f32; 4],
+) {
     if out.len() + 2 > MAX_LINE_VERTICES {
         return;
     }
@@ -64,30 +75,132 @@ fn push_line(
         (b[1] - cam.position.y) as f32,
         (b[2] - cam.position.z) as f32,
     ];
-    out.push(LineVertex { pos: pa, color });
-    out.push(LineVertex { pos: pb, color });
+    out.push(LineVertex { pos: pa, color: color_a });
+    out.push(LineVertex { pos: pb, color: color_b });
+}
+
+fn radial_fade(x: f64, z: f64, max_r: f64) -> f32 {
+    let r2 = x * x + z * z;
+    let norm = (r2 / (max_r * max_r)).min(1.0);
+    (1.0 - norm).powf(1.6) as f32
 }
 
 fn push_ground_grid(out: &mut Vec<LineVertex>, cam: &CameraSnapshot) {
-    for i in -8..=8 {
+    const EXTENT: i32 = 25;
+    const STEP: i32 = 5;
+    const MAX_R: f64 = 26.0;
+
+    // 1. Major (every 5u) & minor (1u) grid lines with smooth radial edge fade.
+    for i in -EXTENT..=EXTENT {
+        if i == 0 {
+            continue;
+        }
         let f = i as f64;
-        let col = if i == 0 {
-            [0.65, 0.72, 0.84, 0.22]
+        let is_major = i % STEP == 0;
+        let (rgb, base_a) = if is_major {
+            ([0.60, 0.68, 0.82], 0.15_f32)
         } else {
-            [0.55, 0.62, 0.74, 0.08]
+            ([0.52, 0.58, 0.70], 0.055_f32)
         };
-        push_line(out, cam, [f, 0.0, -8.0], [f, 0.0, 8.0], col);
-        push_line(out, cam, [-8.0, 0.0, f], [8.0, 0.0, f], col);
+
+        let mut s = -EXTENT;
+        while s < EXTENT {
+            let s0 = s as f64;
+            let s1 = (s + STEP) as f64;
+
+            // Parallel to Z axis (x = f)
+            let az0 = base_a * radial_fade(f, s0, MAX_R);
+            let az1 = base_a * radial_fade(f, s1, MAX_R);
+            if az0 > 0.002 || az1 > 0.002 {
+                push_line_gradient(
+                    out,
+                    cam,
+                    [f, 0.0, s0],
+                    [f, 0.0, s1],
+                    [rgb[0], rgb[1], rgb[2], az0],
+                    [rgb[0], rgb[1], rgb[2], az1],
+                );
+            }
+
+            // Parallel to X axis (z = f)
+            let ax0 = base_a * radial_fade(s0, f, MAX_R);
+            let ax1 = base_a * radial_fade(s1, f, MAX_R);
+            if ax0 > 0.002 || ax1 > 0.002 {
+                push_line_gradient(
+                    out,
+                    cam,
+                    [s0, 0.0, f],
+                    [s1, 0.0, f],
+                    [rgb[0], rgb[1], rgb[2], ax0],
+                    [rgb[0], rgb[1], rgb[2], ax1],
+                );
+            }
+            s += STEP;
+        }
+    }
+
+    // 2. Semantic RGB ground axes: +X (spell forward, soft red) and +Z (right, soft blue).
+    let x_rgb = [0.92_f32, 0.36, 0.38];
+    let z_rgb = [0.36_f32, 0.64, 0.96];
+    let mut s = -EXTENT;
+    while s < EXTENT {
+        let s0 = s as f64;
+        let s1 = (s + STEP) as f64;
+        let x_base = if s >= 0 { 0.44_f32 } else { 0.14_f32 };
+        let z_base = if s >= 0 { 0.40_f32 } else { 0.13_f32 };
+        push_line_gradient(
+            out,
+            cam,
+            [s0, 0.0, 0.0],
+            [s1, 0.0, 0.0],
+            [x_rgb[0], x_rgb[1], x_rgb[2], x_base * radial_fade(s0, 0.0, MAX_R)],
+            [x_rgb[0], x_rgb[1], x_rgb[2], x_base * radial_fade(s1, 0.0, MAX_R)],
+        );
+        push_line_gradient(
+            out,
+            cam,
+            [0.0, 0.0, s0],
+            [0.0, 0.0, s1],
+            [z_rgb[0], z_rgb[1], z_rgb[2], z_base * radial_fade(0.0, s0, MAX_R)],
+            [z_rgb[0], z_rgb[1], z_rgb[2], z_base * radial_fade(0.0, s1, MAX_R)],
+        );
+        s += STEP;
+    }
+
+    // Subtle +X forward chevron at x = 5.0 to show spell firing direction at a glance.
+    let arrow_col = [x_rgb[0], x_rgb[1], x_rgb[2], 0.55];
+    push_line(out, cam, [5.0, 0.0, 0.0], [4.55, 0.0, 0.28], arrow_col);
+    push_line(out, cam, [5.0, 0.0, 0.0], [4.55, 0.0, -0.28], arrow_col);
+
+    // 3. Concentric danmaku distance rings at r = 5, 10, 15, 20 units.
+    const RING_SEGS: usize = 64;
+    for &(radius, alpha) in &[(5.0_f64, 0.16_f32), (10.0, 0.12), (15.0, 0.08), (20.0, 0.045)] {
+        let col = [0.64, 0.74, 0.90, alpha];
+        for seg in 0..RING_SEGS {
+            let a0 = (seg as f64 / RING_SEGS as f64) * std::f64::consts::TAU;
+            let a1 = ((seg + 1) as f64 / RING_SEGS as f64) * std::f64::consts::TAU;
+            push_line(
+                out,
+                cam,
+                [radius * a0.cos(), 0.0, radius * a0.sin()],
+                [radius * a1.cos(), 0.0, radius * a1.sin()],
+                col,
+            );
+        }
     }
 }
 
 fn push_emitter_gizmo(out: &mut Vec<LineVertex>, cam: &CameraSnapshot, origin: [f64; 3]) {
     let [ox, oy, oz] = origin;
-    let col = [0.76, 0.88, 1.0, 0.72];
-    let s = 0.28;
-    push_line(out, cam, [ox - s, oy, oz], [ox + s, oy, oz], col);
-    push_line(out, cam, [ox, oy - s, oz], [ox, oy + s, oz], col);
-    push_line(out, cam, [ox, oy, oz - s], [ox, oy, oz + s], col);
+    let s = 0.38;
+    // Positive RGB triad (+X red, +Y green, +Z blue) with subtle negative stubs.
+    push_line(out, cam, [ox, oy, oz], [ox + s, oy, oz], [0.95, 0.40, 0.42, 0.85]);
+    push_line(out, cam, [ox, oy, oz], [ox, oy + s, oz], [0.38, 0.88, 0.52, 0.85]);
+    push_line(out, cam, [ox, oy, oz], [ox, oy, oz + s], [0.40, 0.68, 0.98, 0.85]);
+    let neg = [0.76, 0.84, 0.96, 0.25];
+    push_line(out, cam, [ox, oy, oz], [ox - s * 0.45, oy, oz], neg);
+    push_line(out, cam, [ox, oy, oz], [ox, oy - s * 0.45, oz], neg);
+    push_line(out, cam, [ox, oy, oz], [ox, oy, oz - s * 0.45], neg);
 }
 
 fn push_terrain_wireframes(
