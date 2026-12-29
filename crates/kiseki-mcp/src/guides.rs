@@ -48,6 +48,24 @@ pub fn find_guide(key: &str) -> Option<&'static GuideDoc> {
         .find(|g| g.slug.eq_ignore_ascii_case(normalized))
 }
 
+/// Returns the full Markdown body for `guide`, appending the live auto-generated LSP API
+/// reference tables for `spells` and `worlds` so MCP agents always see up-to-date primitives.
+pub fn render_guide_content(guide: &GuideDoc) -> String {
+    match guide.topic {
+        GuideTopic::Spells => format!(
+            "{}{}",
+            guide.content,
+            kiseki_lsp::render_reference_markdown(kiseki_lsp::LanguageKind::Dmk)
+        ),
+        GuideTopic::Worlds => format!(
+            "{}{}",
+            guide.content,
+            kiseki_lsp::render_reference_markdown(kiseki_lsp::LanguageKind::World)
+        ),
+        _ => guide.content.to_owned(),
+    }
+}
+
 const GUIDES: &[GuideDoc] = &[
     GuideDoc {
         topic: GuideTopic::Spells,
@@ -62,7 +80,7 @@ const GUIDES: &[GuideDoc] = &[
         slug: "danmaku",
         uri: "kiseki://guides/danmaku",
         title: "Kiseki Danmaku Shapes, Colors & Classic Patterns",
-        description: "Catalog of all 14 built-in @atlas shapes (0..=13), 3D dual-shell meshes vs 2D SDF billboards, color: cycle(...), and Touhou pattern recipes.",
+        description: "Catalog of all 19 built-in 3D @atlas shapes (0..=18), visual craft principles, and modern Touhou pattern recipes.",
         content: include_str!("../guides/danmaku.md"),
     },
     GuideDoc {
@@ -78,7 +96,7 @@ const GUIDES: &[GuideDoc] = &[
         slug: "rendering",
         uri: "kiseki://guides/rendering",
         title: "Kiseki Rendering Pipeline & Custom WGSL Shader Guide",
-        description: "Guide to the 80-byte ExportInstanceAbi contract, 3D mesh vs 2D billboard styles, custom WGSL shaders, and // @atlas declarations.",
+        description: "Guide to the 80-byte ExportInstanceAbi contract, 3D dual-shell instanced rendering, // @texture PNG proxies, and custom WGSL shaders.",
         content: include_str!("../guides/rendering.md"),
     },
     GuideDoc {

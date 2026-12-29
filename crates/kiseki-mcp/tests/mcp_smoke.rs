@@ -371,9 +371,20 @@ fn mcp_guides_dmk_recipes_and_world_examples_compile_cleanly() {
     let danmaku_md = include_str!("../guides/danmaku.md");
     let dmk_blocks = extract_fenced_blocks(danmaku_md, "dmk");
     assert!(dmk_blocks.len() >= 4, "expected >= 4 complete .dmk recipes in danmaku.md");
+    let mut resolver = kiseki_dsl::MemoryModuleResolver::new();
     for (idx, block) in dmk_blocks.iter().enumerate() {
-        kiseki_dsl::compile_dmk_to_program(block)
-            .unwrap_or_else(|e| panic!("danmaku.md recipe #{idx} failed to compile: {e}\n{block}"));
+        if block.trim_start().starts_with("// ../lib/common.dmk") {
+            resolver.insert("lib/common.dmk", *block);
+            continue;
+        }
+        kiseki_dsl::compile_dmk_to_program_with_resolver(
+            block,
+            "patterns/recipe.dmk",
+            kiseki_dsl::CompileBudget::default(),
+            &std::collections::HashMap::new(),
+            &resolver,
+        )
+        .unwrap_or_else(|e| panic!("danmaku.md recipe #{idx} failed to compile: {e}\n{block}"));
     }
 
     let worlds_md = include_str!("../guides/worlds.md");

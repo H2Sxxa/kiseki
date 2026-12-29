@@ -24,6 +24,10 @@
           "source": {
             "type": "string",
             "description": "Full .dmk source text."
+          },
+          "dmk_path": {
+            "type": "string",
+            "description": "Optional filesystem path to the .dmk file (enables resolving relative `use ... from \"./...\"` module imports)."
           }
         },
         "required": ["source"]
@@ -53,6 +57,10 @@
             "type": "string",
             "description": "Full .dmk source text."
           },
+          "dmk_path": {
+            "type": "string",
+            "description": "Optional filesystem path to the .dmk file (enables resolving relative `use ... from \"./...\"` module imports)."
+          },
           "world_source": {
             "type": "string",
             "description": "Optional paired .world source text."
@@ -81,7 +89,7 @@
     },
     {
       "name": "studio_status",
-      "description": "Query the live running Kiseki Studio instance for active files, simulation clock, render style, telemetry, and diagnostics.",
+      "description": "Query the live running Kiseki Studio instance for active files, simulation clock, telemetry, and diagnostics.",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -114,7 +122,7 @@
     },
     {
       "name": "studio_control",
-      "description": "Control playback, simulation time, 3D/2D render style, camera preset, and viewport overlays in the live running Kiseki Studio.",
+      "description": "Control playback, simulation time, camera preset, and viewport overlays in the live running Kiseki Studio.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -129,11 +137,6 @@
           "playbackSpeed": {
             "type": "number",
             "description": "Playback multiplier (0.1..=4.0)."
-          },
-          "renderStyle": {
-            "type": "string",
-            "enum": ["3d", "2d"],
-            "description": "Switch between 3D instanced meshes and 2D SDF billboards."
           },
           "cameraPreset": {
             "type": "string",

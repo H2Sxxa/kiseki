@@ -5,9 +5,10 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::guides::{all_guides, find_guide};
+use crate::guides::{all_guides, find_guide, render_guide_content};
 use crate::inspect::{
-    inspect_spell_simulation, list_workspace_assets, validate_dmk_source, validate_world_source,
+    inspect_spell_simulation_with_path, list_workspace_assets, validate_dmk_source_with_path,
+    validate_world_source,
 };
 use crate::studio_client::{get_json, post_json, studio_bridge_addr};
 
@@ -365,7 +366,7 @@ fn handle_resources_read(params: &Value) -> Result<Value, (i32, String)> {
         "contents": [{
             "uri": guide.uri,
             "mimeType": "text/markdown",
-            "text": guide.content
+            "text": render_guide_content(guide)
         }]
     }))
 }
@@ -448,7 +449,7 @@ fn tool_get_guide(args: &Value) -> Result<String, String> {
             "unknown guide topic '{topic}'. Available topics: spells, danmaku, worlds, rendering, workflow"
         )
     })?;
-    Ok(guide.content.to_owned())
+    Ok(render_guide_content(guide))
 }
 
 fn tool_validate_dmk(args: &Value) -> Result<String, String> {
@@ -456,7 +457,8 @@ fn tool_validate_dmk(args: &Value) -> Result<String, String> {
         .get("source")
         .and_then(Value::as_str)
         .ok_or_else(|| "missing required argument 'source'".to_owned())?;
-    let report = validate_dmk_source(source);
+    let dmk_path = args.get("dmk_path").and_then(Value::as_str);
+    let report = validate_dmk_source_with_path(source, dmk_path);
     pretty_json(&report)
 }
 
@@ -474,12 +476,18 @@ fn tool_inspect_spell(args: &Value) -> Result<String, String> {
         .get("dmk_source")
         .and_then(Value::as_str)
         .ok_or_else(|| "missing required argument 'dmk_source'".to_owned())?;
+    let dmk_path = args.get("dmk_path").and_then(Value::as_str);
     let world_source = args.get("world_source").and_then(Value::as_str);
     let sample_times: Option<Vec<f64>> = args
         .get("sample_times")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(Value::as_f64).collect());
-    let report = inspect_spell_simulation(dmk_source, world_source, sample_times.as_deref())?;
+    let report = inspect_spell_simulation_with_path(
+        dmk_source,
+        dmk_path,
+        world_source,
+        sample_times.as_deref(),
+    )?;
     pretty_json(&report)
 }
 

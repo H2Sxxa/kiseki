@@ -4,9 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kiseki_core::{AdvancementConfig, BindingKind, HostBindings, SimulationWorld, WallBarrier};
-use kiseki_dsl::compile_dmk_to_program;
+use kiseki_dsl::{
+    CompileBudget, FsModuleResolver, compile_dmk_to_program, compile_dmk_to_program_with_resolver,
+};
 use kiseki_ir::{BindingKind as IrBindingKind, KirProgram};
-use kiseki_lsp::{diagnose_dmk, diagnose_world};
+use kiseki_lsp::{diagnose_dmk_with_path, diagnose_world};
 use kiseki_world::{CompiledWorld, extract_world_directive, parse_world_script};
 use serde::Serialize;
 
@@ -118,7 +120,13 @@ pub struct WorkspaceAssetsReport {
 
 /// Validates `.dmk` source code using `kiseki-lsp`.
 pub fn validate_dmk_source(source: &str) -> ValidationReport {
-    let diagnostics = convert_lsp_diagnostics(diagnose_dmk(source));
+    validate_dmk_source_with_path(source, None)
+}
+
+/// Validates `.dmk` source code using `kiseki-lsp`, resolving relative `use ... from "./..."`
+/// imports against `dmk_path` on disk when provided.
+pub fn validate_dmk_source_with_path(source: &str, dmk_path: Option<&str>) -> ValidationReport {
+    let diagnostics = convert_lsp_diagnostics(diagnose_dmk_with_path(source, dmk_path));
     ValidationReport {
         valid: diagnostics.is_empty(),
         language: "dmk",
@@ -145,7 +153,28 @@ pub fn inspect_spell_simulation(
     world_source: Option<&str>,
     sample_times: Option<&[f64]>,
 ) -> Result<SpellInspectionReport, String> {
-    let program = compile_dmk_to_program(dmk_source).map_err(|err| match err.hint() {
+    inspect_spell_simulation_with_path(dmk_source, None, world_source, sample_times)
+}
+
+/// Same as [`inspect_spell_simulation`], resolving relative `use ... from "./..."` imports
+/// against `dmk_path` on disk when provided.
+pub fn inspect_spell_simulation_with_path(
+    dmk_source: &str,
+    dmk_path: Option<&str>,
+    world_source: Option<&str>,
+    sample_times: Option<&[f64]>,
+) -> Result<SpellInspectionReport, String> {
+    let compile_res = match dmk_path {
+        Some(path) => compile_dmk_to_program_with_resolver(
+            dmk_source,
+            path,
+            CompileBudget::default(),
+            &std::collections::HashMap::new(),
+            &FsModuleResolver,
+        ),
+        None => compile_dmk_to_program(dmk_source),
+    };
+    let program = compile_res.map_err(|err| match err.hint() {
         Some(hint) => format!("{err}\n{hint}"),
         None => err.to_string(),
     })?;
