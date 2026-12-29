@@ -226,6 +226,12 @@ fn push_terrain_wireframes(
                 push_ring_wireframe(out, cam, c, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], radius, solid_col);
                 push_ring_wireframe(out, cam, c, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], radius, solid_col);
                 push_ring_wireframe(out, cam, c, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], radius, solid_col);
+                // Subtle +/- 45 deg latitude rings for unmistakable 3D sphere volume.
+                let lat_col = [solid_col[0], solid_col[1], solid_col[2], solid_col[3] * 0.45];
+                let lat_r = radius * std::f64::consts::FRAC_1_SQRT_2;
+                let lat_y = radius * std::f64::consts::FRAC_1_SQRT_2;
+                push_ring_wireframe(out, cam, [c[0], c[1] + lat_y, c[2]], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], lat_r, lat_col);
+                push_ring_wireframe(out, cam, [c[0], c[1] - lat_y, c[2]], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], lat_r, lat_col);
             }
             AnalyticSolid::Capsule { a, b, radius } => {
                 push_capsule_wireframe(
@@ -237,7 +243,15 @@ fn push_terrain_wireframes(
                     solid_col,
                 );
             }
-            AnalyticSolid::Plane { .. } => {}
+            AnalyticSolid::Plane { normal, offset } => {
+                push_plane_wireframe(
+                    out,
+                    cam,
+                    [normal.x, normal.y, normal.z],
+                    offset,
+                    solid_col,
+                );
+            }
         }
     }
 
@@ -290,6 +304,13 @@ fn push_capsule_wireframe(
     ];
     push_ring_wireframe(out, cam, pa, u, v, radius, col);
     push_ring_wireframe(out, cam, pb, u, v, radius, col);
+    // Hemispherical end-cap arcs along u and v so capsule endpoints read as rounded domes.
+    let cap_col = [col[0], col[1], col[2], col[3] * 0.65];
+    let neg_axis = [-axis[0], -axis[1], -axis[2]];
+    push_semicircle_wireframe(out, cam, pa, u, neg_axis, radius, cap_col);
+    push_semicircle_wireframe(out, cam, pa, v, neg_axis, radius, cap_col);
+    push_semicircle_wireframe(out, cam, pb, u, axis, radius, cap_col);
+    push_semicircle_wireframe(out, cam, pb, v, axis, radius, cap_col);
     for dir in [u, [-u[0], -u[1], -u[2]], v, [-v[0], -v[1], -v[2]]] {
         let p0 = [
             pa[0] + radius * dir[0],
@@ -305,20 +326,136 @@ fn push_capsule_wireframe(
     }
 }
 
+fn push_plane_wireframe(
+    out: &mut Vec<LineVertex>,
+    cam: &CameraSnapshot,
+    normal: [f64; 3],
+    offset: f64,
+    col: [f32; 4],
+) {
+    let n_len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    if n_len <= 1e-6 {
+        return;
+    }
+    let n = [normal[0] / n_len, normal[1] / n_len, normal[2] / n_len];
+    let up = if n[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let ux = n[1] * up[2] - n[2] * up[1];
+    let uy = n[2] * up[0] - n[0] * up[2];
+    let uz = n[0] * up[1] - n[1] * up[0];
+    let u_len = (ux * ux + uy * uy + uz * uz).sqrt().max(1e-6);
+    let u = [ux / u_len, uy / u_len, uz / u_len];
+    let v = [
+        n[1] * u[2] - n[2] * u[1],
+        n[2] * u[0] - n[0] * u[2],
+        n[0] * u[1] - n[1] * u[0],
+    ];
+    let origin = [n[0] * offset, n[1] * offset, n[2] * offset];
+    let half = 6.0_f64;
+    let grid_col = [col[0], col[1], col[2], col[3] * 0.45];
+
+    for step in -3_i32..=3 {
+        let d = (step as f64) * 2.0;
+        let a = [
+            origin[0] + u[0] * d - v[0] * half,
+            origin[1] + u[1] * d - v[1] * half,
+            origin[2] + u[2] * d - v[2] * half,
+        ];
+        let b = [
+            origin[0] + u[0] * d + v[0] * half,
+            origin[1] + u[1] * d + v[1] * half,
+            origin[2] + u[2] * d + v[2] * half,
+        ];
+        push_line(out, cam, a, b, if step.abs() == 3 { col } else { grid_col });
+
+        let c = [
+            origin[0] + v[0] * d - u[0] * half,
+            origin[1] + v[1] * d - u[1] * half,
+            origin[2] + v[2] * d - u[2] * half,
+        ];
+        let e = [
+            origin[0] + v[0] * d + u[0] * half,
+            origin[1] + v[1] * d + u[1] * half,
+            origin[2] + v[2] * d + u[2] * half,
+        ];
+        push_line(out, cam, c, e, if step.abs() == 3 { col } else { grid_col });
+    }
+
+    // Outward normal indicator arrow at plane center.
+    let tip = [
+        origin[0] + n[0] * 1.4,
+        origin[1] + n[1] * 1.4,
+        origin[2] + n[2] * 1.4,
+    ];
+    push_line(out, cam, origin, tip, [col[0], col[1], col[2], 0.90]);
+    for side in [-1.0_f64, 1.0_f64] {
+        let barb = [
+            origin[0] + n[0] * 1.05 + u[0] * (0.22 * side),
+            origin[1] + n[1] * 1.05 + u[1] * (0.22 * side),
+            origin[2] + n[2] * 1.05 + u[2] * (0.22 * side),
+        ];
+        push_line(out, cam, tip, barb, [col[0], col[1], col[2], 0.90]);
+    }
+}
+
+fn push_semicircle_wireframe(
+    out: &mut Vec<LineVertex>,
+    cam: &CameraSnapshot,
+    center: [f64; 3],
+    u: [f64; 3],
+    pole: [f64; 3],
+    radius: f64,
+    col: [f32; 4],
+) {
+    const SEGS: usize = 12;
+    for i in 0..SEGS {
+        let a0 = (i as f64 / SEGS as f64) * std::f64::consts::PI;
+        let a1 = ((i + 1) as f64 / SEGS as f64) * std::f64::consts::PI;
+        let p0 = [
+            center[0] + radius * (a0.cos() * u[0] + a0.sin() * pole[0]),
+            center[1] + radius * (a0.cos() * u[1] + a0.sin() * pole[1]),
+            center[2] + radius * (a0.cos() * u[2] + a0.sin() * pole[2]),
+        ];
+        let p1 = [
+            center[0] + radius * (a1.cos() * u[0] + a1.sin() * pole[0]),
+            center[1] + radius * (a1.cos() * u[1] + a1.sin() * pole[1]),
+            center[2] + radius * (a1.cos() * u[2] + a1.sin() * pole[2]),
+        ];
+        push_line(out, cam, p0, p1, col);
+    }
+}
+
 fn push_entity_crosshairs(
     out: &mut Vec<LineVertex>,
     cam: &CameraSnapshot,
     entities: &[(String, [f64; 3])],
 ) {
-    let col = [0.66, 0.78, 0.98, 0.92];
-    let drop_col = [0.66, 0.78, 0.98, 0.28];
-    let s = 0.55;
+    let col = [0.46, 0.92, 0.72, 0.92];
+    let body_col = [0.46, 0.92, 0.72, 0.42];
+    let drop_col = [0.46, 0.92, 0.72, 0.24];
+    let s = 0.35;
+    let body_r = 0.32;
+    let half_h = 0.55;
     for (_, target_pose) in entities {
         let [tx, ty, tz] = *target_pose;
+        // Center crosshair
         push_line(out, cam, [tx - s, ty, tz], [tx + s, ty, tz], col);
         push_line(out, cam, [tx, ty - s, tz], [tx, ty + s, tz], col);
         push_line(out, cam, [tx, ty, tz - s], [tx, ty, tz + s], col);
+        // 3D entity body silhouette (vertical cylinder rings + 4 ribs)
+        let top_c = [tx, ty + half_h, tz];
+        let bot_c = [tx, (ty - half_h).max(0.02), tz];
+        push_ring_wireframe(out, cam, top_c, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], body_r, body_col);
+        push_ring_wireframe(out, cam, bot_c, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], body_r, body_col);
+        for &(dx, dz) in &[(body_r, 0.0), (-body_r, 0.0), (0.0, body_r), (0.0, -body_r)] {
+            push_line(out, cam, [tx + dx, bot_c[1], tz + dz], [tx + dx, top_c[1], tz + dz], body_col);
+        }
+        // Ground drop line + footprint ring at y = 0
         push_line(out, cam, [tx, 0.0, tz], [tx, ty, tz], drop_col);
+        push_ring_wireframe(out, cam, [tx, 0.0, tz], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], body_r * 1.15, drop_col);
     }
 }
 

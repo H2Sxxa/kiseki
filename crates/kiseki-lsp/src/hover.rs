@@ -17,7 +17,7 @@ use crate::tokens::LanguageKind;
 /// Structured rich hover documentation card shared between VS Code Markdown and Kiseki Studio.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RichHoverDoc {
-    /// Category badge (e.g. `"Trajectory"`, `"SDF · L = 1.0"`, `"Shot"`, `"World Collider"`).
+    /// Category badge (e.g. `"Trajectory"`, `"SDF"`, `"Shot"`, `"Collider"`).
     pub badge: String,
     /// Monospace signature header (e.g. `"accel(origin: (ox, oy, oz), vel: (vx, vy, vz), acc: (ax, ay, az))"`).
     pub signature: String,
@@ -220,7 +220,7 @@ pub fn rich_hover_world(source: &str, position: Position) -> Option<RichHoverDoc
 
     if extract_solid_names(source).iter().any(|n| n == &word) {
         return Some(RichHoverDoc {
-            badge: "Solid · L = 1.0".to_owned(),
+            badge: "Solid".to_owned(),
             signature: format!("solid {word}"),
             summary: "Named analytical 3D SDF collider active in the composite environment."
                 .to_owned(),

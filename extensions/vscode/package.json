@@ -1,7 +1,7 @@
 {
   "name": "kiseki-dmk",
-  "displayName": "Kiseki DMK Language Support",
-  "description": "Syntax highlighting, snippets, and kiseki-lsp integration for .dmk danmaku spell card files.",
+  "displayName": "Kiseki DMK & World Language Support",
+  "description": "Syntax highlighting, snippets, and kiseki-lsp integration for .dmk spell card and .world scenario files.",
   "version": "0.2.0",
   "publisher": "kiseki",
   "engines": {
@@ -12,7 +12,8 @@
     "Snippets"
   ],
   "activationEvents": [
-    "onLanguage:dmk"
+    "onLanguage:dmk",
+    "onLanguage:kiseki-world"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -27,6 +28,17 @@
           ".dmk"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "kiseki-world",
+        "aliases": [
+          "Kiseki World",
+          "world"
+        ],
+        "extensions": [
+          ".world"
+        ],
+        "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
@@ -34,12 +46,21 @@
         "language": "dmk",
         "scopeName": "source.dmk",
         "path": "./syntaxes/dmk.tmLanguage.json"
+      },
+      {
+        "language": "kiseki-world",
+        "scopeName": "source.kiseki-world",
+        "path": "./syntaxes/world.tmLanguage.json"
       }
     ],
     "snippets": [
       {
         "language": "dmk",
         "path": "./snippets/dmk.json"
+      },
+      {
+        "language": "kiseki-world",
+        "path": "./snippets/world.json"
       }
     ],
     "configuration": {

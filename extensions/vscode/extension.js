@@ -41,12 +41,15 @@ function activate(context) {
   };
 
   const clientOptions = {
-    documentSelector: [{ scheme: "file", language: "dmk" }],
+    documentSelector: [
+      { scheme: "file", language: "dmk" },
+      { scheme: "file", language: "kiseki-world" },
+    ],
   };
 
   client = new LanguageClient(
     "kiseki-lsp",
-    "Kiseki DMK Language Server",
+    "Kiseki Language Server",
     serverOptions,
     clientOptions
   );

@@ -147,13 +147,18 @@ impl CallSpec {
 
     /// Derives a [`RichHoverDoc`] directly from this call specification.
     pub fn to_rich_hover(&self) -> RichHoverDoc {
-        let params = self
-            .named
+        let mut params: Vec<(String, String)> = Vec::new();
+        for p in self
+            .positional
             .iter()
-            .chain(self.positional.iter().flat_map(|seg| seg.iter()))
-            .filter(|p| !p.desc.is_empty())
-            .map(|p| (p.name.to_owned(), p.desc.to_owned()))
-            .collect();
+            .flat_map(|seg| seg.iter())
+            .chain(self.named.iter())
+        {
+            if p.desc.is_empty() || params.iter().any(|(name, _)| name == p.name) {
+                continue;
+            }
+            params.push((p.name.to_owned(), p.desc.to_owned()));
+        }
         RichHoverDoc {
             badge: self.badge.to_owned(),
             signature: self.display_signature(),
@@ -218,7 +223,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "static",
         category: "trajectory",
         badge: "Trajectory",
-        summary: "Stationary projectile anchored at fixed local coordinates.",
+        summary: "Stays fixed at a local position without moving.",
         signature: Some("static() | static((x, y, z)) | static(origin: (x, y, z))"),
         snippet: Some("static()"),
         allow_colon: false,
@@ -235,7 +240,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "linear",
         category: "trajectory",
         badge: "Trajectory",
-        summary: "Constant-velocity analytical trajectory: p(τ) = o + v·τ.",
+        summary: "Moves in a straight line at constant speed.\npos(t) = origin + vel * t",
         signature: Some("linear(vel | speed [, origin: (ox, oy, oz)])"),
         snippet: Some("linear(${1:6.0})"),
         allow_colon: false,
@@ -279,7 +284,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "accel",
         category: "trajectory",
         badge: "Trajectory",
-        summary: "Constant-acceleration parabolic trajectory: p(τ) = o + v·τ + ½a·τ².",
+        summary: "Moves with constant acceleration (gravity, curving, or braking).\npos(t) = origin + vel * t + 0.5 * acc * t²",
         signature: Some("accel(vel, acc [, origin: (ox, oy, oz)])"),
         snippet: Some("accel((${1:4.0}, ${2:2.0}, ${3:0.0}), (${4:0.0}, ${5:-2.0}, ${6:0.0}))"),
         allow_colon: false,
@@ -329,7 +334,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "arc",
         category: "trajectory",
         badge: "Trajectory",
-        summary: "Closed-form circular or helical orbital trajectory (exact f64, zero integration drift).",
+        summary: "Orbits in a circle or helix around a center point.\npos(t) = center + (radius·cos θ, vy·t, radius·sin θ),  θ = angle + omega·t",
         signature: Some("arc(radius, omega [, center:, angle:, vy:])"),
         snippet: Some("arc(radius: ${1:2.8}, omega: ${2:135.0})"),
         allow_colon: false,
@@ -378,7 +383,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "spline",
         category: "trajectory",
         badge: "Trajectory",
-        summary: "Controlled short-horizon C1 cubic Hermite spline path.",
+        summary: "Follows a smooth 3D curve through a list of waypoints.",
         signature: Some("spline([(x0, y0, z0), (x1, y1, z1), ...], duration: d)"),
         snippet: Some("spline([(${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:2.0}, ${5:1.5}, ${6:0.0}), (${7:4.0}, ${8:0.0}, ${9:0.0})], duration: ${10:2.0})"),
         allow_colon: false,
@@ -403,8 +408,8 @@ pub const DMK_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "sphere",
         category: "sdf",
-        badge: "SDF · L = 1.0",
-        summary: "Exact 3D sphere SDF hitbox (also a 3D Fibonacci sphere pattern in `repeat N sphere(...)`).",
+        badge: "SDF",
+        summary: "Spherical hitbox (also arranges shots on a 3D sphere in `repeat`).",
         signature: Some("sphere(r)  |  repeat N sphere(radius: r, phase: deg)"),
         snippet: Some("sphere(${1:0.25})"),
         allow_colon: false,
@@ -426,8 +431,8 @@ pub const DMK_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "capsule",
         category: "sdf",
-        badge: "SDF · L = 1.0",
-        summary: "Exact 3D capsule segment SDF hitbox — also renders as a continuous 3D beam or loose laser.",
+        badge: "SDF",
+        summary: "Rounded cylinder hitbox, also rendered as a 3D laser or beam.",
         signature: Some("capsule((ax, ay, az), (bx, by, bz), radius: r)"),
         snippet: Some("capsule((${1:0.0}, ${2:0.0}, ${3:0.0}), (${4:12.0}, ${5:0.0}, ${6:0.0}), radius: ${7:0.20})"),
         allow_colon: false,
@@ -442,8 +447,8 @@ pub const DMK_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "union",
         category: "sdf",
-        badge: "CSG · L = max",
-        summary: "Exact CSG union min(a, b) of two SDF expressions.",
+        badge: "CSG",
+        summary: "Combines two hitboxes into one shape.",
         signature: None,
         snippet: None,
         allow_colon: false,
@@ -457,8 +462,8 @@ pub const DMK_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "smooth_union",
         category: "sdf",
-        badge: "CSG · L = max",
-        summary: "Polynomial smooth-minimum blend of two SDF shapes.",
+        badge: "CSG",
+        summary: "Smoothly blends two hitboxes together.",
         signature: None,
         snippet: None,
         allow_colon: false,
@@ -474,7 +479,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "domain_scale",
         category: "sdf",
         badge: "SDF Modifier",
-        summary: "Uncompensated domain scale; Lipschitz bound automatically becomes L / factor.",
+        summary: "Scales a hitbox's coordinate space by `factor`.\nL_out = L / factor",
         signature: None,
         snippet: None,
         allow_colon: false,
@@ -489,7 +494,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "output_scale",
         category: "sdf",
         badge: "SDF Modifier",
-        summary: "Multiplies signed distance output by factor; Lipschitz bound automatically becomes L * factor.",
+        summary: "Scales a hitbox's signed distance output by `factor`.\nL_out = L * factor",
         signature: None,
         snippet: None,
         allow_colon: false,
@@ -504,7 +509,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "warp",
         category: "sdf",
         badge: "SDF Modifier",
-        summary: "Opaque domain warp requiring an explicit conservative Lipschitz upper bound L.",
+        summary: "Applies a custom domain warp with an explicit slope bound `bound`.",
         signature: Some("warp(sdf, bound: L)"),
         snippet: Some("warp(${1:sphere(0.25)}, bound: ${2:2.0})"),
         allow_colon: false,
@@ -550,7 +555,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "time",
         category: "trigger",
         badge: "Trigger",
-        summary: "Fires at exact local elapsed time t (seconds after birth) for dynamic property patches or 1-to-N burst.",
+        summary: "Fires at `t` seconds after the projectile spawns.",
         signature: None,
         snippet: None,
         allow_colon: false,
@@ -567,7 +572,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "homing",
         category: "trigger",
         badge: "Trigger",
-        summary: "Re-aims the unit toward a recorded EntitySnapshot target when the enclosing trigger fires.",
+        summary: "Re-aims the projectile toward the nearest entity matching `target`.",
         signature: Some("homing(target, speed)"),
         snippet: Some("homing(${1:player}, ${2:8.0})"),
         allow_colon: false,
@@ -582,7 +587,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "reflect",
         category: "trigger",
         badge: "Trigger",
-        summary: "Reflects projectile velocity off SDF terrain surfaces via deterministic Copy-on-Time-Split recorded in ReplayLog.",
+        summary: "Bounces the projectile off terrain walls (`on wall_hit` only).",
         signature: Some("reflect(restitution: 0.9, max_bounces: 3)"),
         snippet: Some("reflect(restitution: ${1:0.9}, max_bounces: ${2:3})"),
         allow_colon: false,
@@ -597,7 +602,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "burst",
         category: "trigger",
         badge: "Trigger",
-        summary: "Compile-time 1->N burst split: terminates the parent shell at local time <tau> and expands <emitter_name> from its exact 3D position.",
+        summary: "Removes this projectile and spawns `emitter` at its current position.",
         signature: Some("burst(<emitter_name>)"),
         snippet: Some("burst(${1:rice_bloom})"),
         allow_colon: false,
@@ -787,7 +792,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "wave",
         category: "trajectory",
         badge: "Trajectory",
-        summary: "Sinusoidal serpentine trajectory sugar, baked at compile time into a C1 Hermite spline.",
+        summary: "Weaves along a sine wave while moving forward.\ndisp(t) = amp * sin(2π * freq * t + phase)",
         signature: Some("wave(speed: s, amp: a, freq: f, duration: d, phase: deg, axis: z|y, steps: n)"),
         snippet: Some("wave(speed: ${1:10.0}, amp: ${2:1.2}, freq: ${3:1.5}, duration: ${4:3.0})"),
         allow_colon: false,
@@ -807,8 +812,8 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "emit",
         category: "emission",
         badge: "Emission",
-        summary: "Inside `repeat { ... }`, emits a single `shot`. Inside `phase { ... }`, schedules an `emitter` or `shot` across timed waves.",
-        signature: Some("emit(<shot>)  |  emit <emitter|shot>(at:, repeat:, every:, phase:, phase_step:, origin:, yaw:, pitch:)"),
+        summary: "Schedules an `emitter` or direct `shot` across timed waves inside `main` or `phase`.",
+        signature: Some("emit(target [, at:, repeat:, every:, phase:, phase_step:, origin:, yaw:, pitch:])"),
         snippet: None,
         allow_colon: false,
         positional: &[],
@@ -822,13 +827,13 @@ pub const DMK_CALLS: &[CallSpec] = &[
             ParamSpec { name: "yaw", hint: "", desc: "Additional yaw rotation in degrees", default: "0.0" },
             ParamSpec { name: "pitch", hint: "", desc: "Elevation pitch angle in degrees", default: "0.0" },
         ],
-        example: Some("emit burst_8way(at: w * 0.05, origin: (5.0 * cos_deg(a), 1.0, 5.0 * sin_deg(a)), phase: w * 1.8)"),
+        example: Some("emit(burst_8way, at: w * 0.05, origin: (5.0 * cos_deg(a), 1.0, 5.0 * sin_deg(a)), phase: w * 1.8)"),
     },
     CallSpec {
         name: "hash",
         category: "math",
         badge: "Math Builtin",
-        summary: "Deterministic stateless SplitMix64 hash mapping `(a, b)` into `[-1.0, 1.0]`.",
+        summary: "Deterministic pseudo-random number in `[-1.0, 1.0]` from `(a, b)`.",
         signature: Some("hash(a, b) -> [-1.0, 1.0]"),
         snippet: None,
         allow_colon: false,
@@ -843,7 +848,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "hash01",
         category: "math",
         badge: "Math Builtin",
-        summary: "Deterministic stateless SplitMix64 hash mapping `(a, b)` into `[0.0, 1.0)`.",
+        summary: "Deterministic pseudo-random number in `[0.0, 1.0)` from `(a, b)`.",
         signature: Some("hash01(a, b) -> [0.0, 1.0)"),
         snippet: None,
         allow_colon: false,
@@ -875,7 +880,7 @@ pub const DMK_CALLS: &[CallSpec] = &[
         name: "envelope",
         category: "field",
         badge: "Lifecycle",
-        summary: "Closed-form 4-stage lifecycle envelope: non-colliding telegraph -> smooth expand -> hold -> collapse.",
+        summary: "4-stage laser lifecycle: warning telegraph -> expand -> hold -> fade out.",
         signature: Some("lifetime: envelope(total, telegraph: s, expand: s, collapse: s)"),
         snippet: Some("lifetime: envelope(${1:4.0}, telegraph: ${2:0.8}, expand: ${3:0.15}, collapse: ${4:0.22})"),
         allow_colon: true,
@@ -1377,7 +1382,7 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
     },
     KeywordSpec {
         name: "beam",
-        badge: "SDF · L = 1.0",
+        badge: "SDF",
         signature: "beam(length: <f64>, radius: <f64>)",
         summary: "Exact 3D capsule beam SDF extending along +X from origin `(0, 0, 0)` to `(length, 0, 0)`.",
         params: &[
@@ -1644,7 +1649,7 @@ pub const WORLD_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "box",
         category: "collider",
-        badge: "Collider · L = 1.0",
+        badge: "Collider",
         summary: "Axis-aligned 3D box SDF collider.",
         signature: Some("box((x0, y0, z0), (x1, y1, z1))"),
         snippet: Some("box((${1:3.0}, ${2:0.0}, ${3:-1.2}), (${4:3.8}, ${5:2.4}, ${6:1.2}))"),
@@ -1659,7 +1664,7 @@ pub const WORLD_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "sphere",
         category: "collider",
-        badge: "Collider · L = 1.0",
+        badge: "Collider",
         summary: "Exact 3D sphere SDF collider.",
         signature: Some("sphere((cx, cy, cz), radius: r)"),
         snippet: Some("sphere((${1:-2.5}, ${2:1.2}, ${3:0.0}), radius: ${4:1.0})"),
@@ -1674,7 +1679,7 @@ pub const WORLD_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "capsule",
         category: "collider",
-        badge: "Collider · L = 1.0",
+        badge: "Collider",
         summary: "Exact 3D capsule segment SDF collider.",
         signature: Some("capsule((ax, ay, az), (bx, by, bz), radius: r)"),
         snippet: Some("capsule((${1:-1.5}, ${2:1.4}, ${3:-3.0}), (${4:1.5}, ${5:1.4}, ${6:-3.0}), radius: ${7:0.45})"),
@@ -1690,7 +1695,7 @@ pub const WORLD_CALLS: &[CallSpec] = &[
     CallSpec {
         name: "plane",
         category: "collider",
-        badge: "Collider · L = 1.0",
+        badge: "Collider",
         summary: "Infinite half-space floor or wall SDF (dot(p, n) - offset <= 0 is solid).",
         signature: Some("plane((nx, ny, nz), offset: d)"),
         snippet: Some("plane((${1:0.0}, ${2:1.0}, ${3:0.0}), offset: ${4:0.0})"),
@@ -1848,6 +1853,19 @@ mod tests {
         ];
         let full = named_checks.concat();
         parse_dmk(&full).unwrap_or_else(|err| panic!("named-arg parity check failed: {err}"));
+
+        // 3. Ensure no hover doc ever renders duplicate parameter rows.
+        for spec in DMK_CALLS.iter().chain(WORLD_CALLS.iter()) {
+            let doc = spec.to_rich_hover();
+            let mut seen = std::collections::HashSet::new();
+            for (name, _) in &doc.params {
+                assert!(
+                    seen.insert(name.as_str()),
+                    "duplicate hover param `{name}` in `{}`",
+                    spec.name
+                );
+            }
+        }
     }
 
     /// Verifies that every documented `.world` collider, entity path, and action example parses

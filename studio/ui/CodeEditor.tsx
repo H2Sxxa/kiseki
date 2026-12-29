@@ -10,7 +10,7 @@ import type {
   EditorRef,
   EditorSearchResult,
 } from "nsh/base";
-import { Icon } from "nsh-m3";
+import { Card, Divider, Icon } from "nsh-m3";
 import { ERROR } from "nsh-m3/icons/outlined";
 import type { RichHoverDoc } from "../store/studioStore";
 import { FindReplaceBar } from "./FindReplaceBar";
@@ -326,7 +326,7 @@ export function CodeEditor(props: CodeEditorProps) {
         const eh = editorHeight();
         const rowY = card.line * lh - sy;
         const gutterW = (props.lineNumbers ?? true) ? 50 : 14;
-        const cardWidth = Math.min(400, Math.max(220, ew - 24));
+        const cardWidth = Math.min(360, Math.max(220, ew - 24));
         const rawLeft = Math.round(gutterW + card.col * fontSize() * 0.6 - sx);
         const left = Math.max(
           10,
@@ -361,36 +361,37 @@ export function CodeEditor(props: CodeEditorProps) {
           : { top: Math.max(8, Math.min(rowY + lh + 6, Math.max(8, eh - estHeight - 8))) };
 
         return (
-          <View
+          <Card
+            variant="elevated"
+            containerColor="surfaceContainerHigh"
+            shape="medium"
+            elevation={3}
             style={{
               position: "absolute",
               ...verticalPos,
               left,
               width: cardWidth,
-              padding: 10,
-              gap: 8,
-              borderRadius: 9,
-              borderWidth: 1,
-              borderColor: studioTokens().surface.highest,
-              backgroundColor: studioTokens().surface.high,
+              overflow: "hidden",
               pointerEvents: "none",
             }}
           >
             {card.errors.length > 0 ? (
               <View
+                class="bg-m3-error-container"
                 style={{
-                  padding: 7,
-                  borderRadius: 6,
-                  backgroundColor: studioTokens().status.dangerContainer,
+                  paddingLeft: 10,
+                  paddingRight: 10,
+                  paddingTop: 7,
+                  paddingBottom: 7,
                   gap: 3,
                 }}
               >
                 {card.errors.map((err) => (
                   <Text
+                    class="text-m3-on-error-container"
                     style={{
                       fontSize: 11,
-                      lineHeight: 16,
-                      color: studioTokens().status.danger,
+                      lineHeight: 15,
                     }}
                   >
                     {err}
@@ -400,50 +401,48 @@ export function CodeEditor(props: CodeEditorProps) {
             ) : null}
 
             {card.doc ? (
-              <View style={{ gap: 7 }}>
-                {/* Signature Header + Category Badge */}
+              <View>
+                {/* Header: Signature + Pill Badge */}
                 <View
                   style={{
                     flexDirection: "row",
                     alignItems: "flex-start",
                     justifyContent: "space-between",
                     gap: 8,
-                    paddingTop: 5,
-                    paddingBottom: 5,
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    borderRadius: 6,
-                    backgroundColor: studioTokens().surface.dim,
+                    paddingLeft: 12,
+                    paddingRight: 10,
+                    paddingTop: 9,
+                    paddingBottom: 8,
                   }}
                 >
                   <Text
+                    class="text-m3-primary"
                     style={{
                       flex: 1,
                       fontSize: 11.5,
-                      lineHeight: 17,
+                      lineHeight: 16,
                       fontFamily: "monospace",
                       fontWeight: "600",
-                      color: studioTokens().accent.primary,
                     }}
                   >
                     {card.doc.signature}
                   </Text>
                   <View
+                    class="bg-m3-secondary-container"
                     style={{
-                      paddingLeft: 6,
-                      paddingRight: 6,
-                      paddingTop: 2,
-                      paddingBottom: 2,
-                      borderRadius: 4,
-                      backgroundColor: studioTokens().accent.primaryContainer,
+                      paddingLeft: 7,
+                      paddingRight: 7,
+                      paddingTop: 1.5,
+                      paddingBottom: 1.5,
+                      borderRadius: 999,
                       flexShrink: 0,
                     }}
                   >
                     <Text
+                      class="text-m3-on-secondary-container"
                       style={{
                         fontSize: 9.5,
                         fontWeight: "600",
-                        color: studioTokens().accent.onPrimaryContainer,
                       }}
                     >
                       {card.doc.badge}
@@ -451,83 +450,131 @@ export function CodeEditor(props: CodeEditorProps) {
                   </View>
                 </View>
 
-                {/* Summary */}
-                <Text
+                <Divider />
+
+                {/* Body: Summary + Compact Parameter Table */}
+                <View
                   style={{
-                    fontSize: 11.5,
-                    lineHeight: 17,
-                    color: studioTokens().text.primary,
+                    paddingLeft: 12,
+                    paddingRight: 12,
+                    paddingTop: 8,
+                    paddingBottom: card.doc.example ? 8 : 10,
+                    gap: 7,
                   }}
                 >
-                  {card.doc.summary}
-                </Text>
-
-                {/* Parameter Breakdown */}
-                {card.doc.params.length > 0 ? (
-                  <View style={{ gap: 4 }}>
-                    {card.doc.params.map((p) => (
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "flex-start",
-                          gap: 8,
-                        }}
-                      >
+                  {(() => {
+                    const [desc, ...formulaLines] = card.doc.summary.split("\n");
+                    const formula = formulaLines.join("\n").trim();
+                    return (
+                      <View style={{ gap: 5 }}>
                         <Text
+                          class="text-m3-on-surface"
                           style={{
-                            minWidth: 72,
-                            maxWidth: 112,
-                            fontSize: 10.5,
-                            lineHeight: 16,
-                            fontFamily: "monospace",
-                            fontWeight: "600",
-                            color: studioTokens().accent.primary,
+                            fontSize: 11.5,
+                            lineHeight: 16.5,
                           }}
                         >
-                          {p.name}
+                          {desc}
                         </Text>
-                        <Text
-                          style={{
-                            flex: 1,
-                            fontSize: 10.5,
-                            lineHeight: 16,
-                            color: studioTokens().text.secondary,
-                          }}
-                        >
-                          {p.desc}
-                        </Text>
+                        {formula ? (
+                          <View
+                            class="bg-m3-surface-container-highest"
+                            style={{
+                              paddingLeft: 8,
+                              paddingRight: 8,
+                              paddingTop: 4,
+                              paddingBottom: 4,
+                              borderRadius: 6,
+                              alignSelf: "flex-start",
+                            }}
+                          >
+                            <Text
+                              class="text-m3-tertiary"
+                              style={{
+                                fontSize: 11,
+                                lineHeight: 16,
+                                fontFamily: "monospace",
+                                fontWeight: "600",
+                              }}
+                            >
+                              {formula}
+                            </Text>
+                          </View>
+                        ) : null}
                       </View>
-                    ))}
-                  </View>
-                ) : null}
+                    );
+                  })()}
 
-                {/* Example Snippet */}
+                  {card.doc.params.length > 0 ? (
+                    <View style={{ gap: 3 }}>
+                      {card.doc.params.map((p) => (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "flex-start",
+                            gap: 8,
+                          }}
+                        >
+                          <Text
+                            class="text-m3-primary"
+                            style={{
+                              minWidth: 58,
+                              maxWidth: 96,
+                              fontSize: 10.5,
+                              lineHeight: 15.5,
+                              fontFamily: "monospace",
+                              fontWeight: "600",
+                            }}
+                          >
+                            {p.name}
+                          </Text>
+                          <Text
+                            class="text-m3-on-surface-variant"
+                            style={{
+                              flex: 1,
+                              fontSize: 10.5,
+                              lineHeight: 15.5,
+                            }}
+                          >
+                            {p.desc}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* Footer Example Snippet (subtle tinted strip with left accent bar) */}
                 {card.doc.example ? (
-                  <View
-                    style={{
-                      paddingTop: 6,
-                      paddingBottom: 6,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 6,
-                      backgroundColor: studioTokens().surface.dim,
-                    }}
-                  >
-                    <Text
+                  <>
+                    <Divider />
+                    <View
+                      class="bg-m3-surface-container"
                       style={{
-                        fontSize: 10.5,
-                        lineHeight: 16,
-                        fontFamily: "monospace",
-                        color: studioTokens().text.secondary,
+                        paddingLeft: 10,
+                        paddingRight: 12,
+                        paddingTop: 6,
+                        paddingBottom: 7,
+                        borderLeftWidth: 2,
+                        borderLeftColor: studioTokens().accent.primary,
                       }}
                     >
-                      {card.doc.example}
-                    </Text>
-                  </View>
+                      <Text
+                        class="text-m3-on-surface-variant"
+                        style={{
+                          fontSize: 10.5,
+                          lineHeight: 15,
+                          fontFamily: "monospace",
+                        }}
+                      >
+                        {card.doc.example}
+                      </Text>
+                    </View>
+                  </>
                 ) : null}
               </View>
             ) : null}
-          </View>
+          </Card>
         );
       }}
     </View>
