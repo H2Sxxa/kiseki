@@ -404,3 +404,53 @@ fn push_csv_items(slice: &str, line_no: usize, out: &mut Vec<(usize, String)>) {
         }
     }
 }
+
+/// Binds positional and named (`key: value`) arguments according to a primitive's canonical
+/// parameter order (Python / Kotlin style: positional arguments first, then optional named
+/// arguments in any order).
+pub(crate) fn bind_call_args<'a>(
+    args: &[&'a str],
+    param_order: &[&'static str],
+    callee: &str,
+    line: usize,
+) -> Result<Vec<(&'a str, &'a str)>, DslError> {
+    let mut out: Vec<(&'a str, &'a str)> = Vec::with_capacity(args.len());
+    let mut seen_named = false;
+    for (idx, raw) in args.iter().enumerate() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = split_top_level_once(trimmed, ':') {
+            seen_named = true;
+            let key = k.trim();
+            if key.is_empty() {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("empty parameter name in {callee}(...)"),
+                });
+            }
+            out.push((key, v.trim()));
+        } else {
+            if seen_named {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!(
+                        "positional argument '{trimmed}' cannot follow a named argument in {callee}(...)"
+                    ),
+                });
+            }
+            let Some(&param_name) = param_order.get(idx) else {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!(
+                        "too many positional arguments in {callee}(...) (expected at most {})",
+                        param_order.len()
+                    ),
+                });
+            };
+            out.push((param_name, trimmed));
+        }
+    }
+    Ok(out)
+}

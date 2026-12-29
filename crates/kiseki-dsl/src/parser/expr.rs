@@ -5,7 +5,7 @@ use kiseki_ir::Vec3;
 use crate::ast::{SdfExpr, TrajectoryExpr};
 use crate::error::DslError;
 use crate::parser::const_expr::ConstEnv;
-use crate::parser::{parse_f64, parse_vec3, split_top_level};
+use crate::parser::{bind_call_args, parse_f64, parse_vec3, split_top_level};
 
 pub(crate) fn parse_trajectory_expr(
     text: &str,
@@ -93,16 +93,18 @@ fn parse_linear_expr(
     }
     let mut origin = Vec3::ZERO;
     let mut velocity: Option<Vec3> = None;
-    for arg in args {
-        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-            line,
-            message: format!("expected 'key: value' in linear(...), found '{arg}'"),
-        })?;
-        match k.trim() {
-            "origin" => origin = parse_vec3(v.trim(), line, consts)?,
-            "vel" => velocity = Some(parse_vec3(v.trim(), line, consts)?),
+    for (k, v) in bind_call_args(&args, &["vel", "origin"], "linear", line)? {
+        match k {
+            "origin" => origin = parse_vec3(v, line, consts)?,
+            "vel" => {
+                velocity = Some(if let Ok(vec) = parse_vec3(v, line, consts) {
+                    vec
+                } else {
+                    Vec3::new(parse_f64(v, line, consts)?, 0.0, 0.0)
+                });
+            }
             "speed" => {
-                let s = parse_f64(v.trim(), line, consts)?;
+                let s = parse_f64(v, line, consts)?;
                 velocity = Some(Vec3::new(s, 0.0, 0.0));
             }
             other => {
@@ -133,21 +135,18 @@ fn parse_accel_expr(
     if args.is_empty() {
         return Err(DslError::Parse {
             line,
-            message: "accel(...) requires named arguments 'vel: (...), acc: (...)'".to_owned(),
+            message: "accel(...) requires '(vel, acc)' or named arguments 'vel: (...), acc: (...)'"
+                .to_owned(),
         });
     }
     let mut origin = Vec3::ZERO;
     let mut velocity = Vec3::ZERO;
     let mut acceleration: Option<Vec3> = None;
-    for arg in args {
-        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-            line,
-            message: format!("expected 'key: value' in accel(...), found '{arg}'"),
-        })?;
-        match k.trim() {
-            "origin" => origin = parse_vec3(v.trim(), line, consts)?,
-            "vel" => velocity = parse_vec3(v.trim(), line, consts)?,
-            "acc" => acceleration = Some(parse_vec3(v.trim(), line, consts)?),
+    for (k, v) in bind_call_args(&args, &["vel", "acc", "origin"], "accel", line)? {
+        match k {
+            "origin" => origin = parse_vec3(v, line, consts)?,
+            "vel" => velocity = parse_vec3(v, line, consts)?,
+            "acc" => acceleration = Some(parse_vec3(v, line, consts)?),
             other => {
                 return Err(DslError::Parse {
                     line,
@@ -180,7 +179,7 @@ fn parse_arc_expr(
     if args.is_empty() {
         return Err(DslError::Parse {
             line,
-            message: "arc(...) requires named arguments (e.g. 'radius: 2.5, omega: 120.0')"
+            message: "arc(...) requires '(radius, omega, ...)' or named arguments 'radius: ..., omega: ...'"
                 .to_owned(),
         });
     }
@@ -190,17 +189,18 @@ fn parse_arc_expr(
     let mut angular_velocity_deg = 0.0;
     let mut axial_velocity = 0.0;
 
-    for arg in args {
-        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-            line,
-            message: format!("expected 'key: value' in arc(...), found '{arg}'"),
-        })?;
-        match k.trim() {
-            "center" => center = parse_vec3(v.trim(), line, consts)?,
-            "radius" => radius = Some(parse_f64(v.trim(), line, consts)?),
-            "angle" => initial_angle_deg = parse_f64(v.trim(), line, consts)?,
-            "omega" => angular_velocity_deg = parse_f64(v.trim(), line, consts)?,
-            "vy" => axial_velocity = parse_f64(v.trim(), line, consts)?,
+    for (k, v) in bind_call_args(
+        &args,
+        &["radius", "omega", "center", "angle", "vy"],
+        "arc",
+        line,
+    )? {
+        match k {
+            "center" => center = parse_vec3(v, line, consts)?,
+            "radius" => radius = Some(parse_f64(v, line, consts)?),
+            "angle" => initial_angle_deg = parse_f64(v, line, consts)?,
+            "omega" => angular_velocity_deg = parse_f64(v, line, consts)?,
+            "vy" => axial_velocity = parse_f64(v, line, consts)?,
             other => {
                 return Err(DslError::Parse {
                     line,
@@ -295,19 +295,21 @@ fn parse_wave_expr(
     let mut axis_y = false;
     let mut steps = 16usize;
 
-    for raw in split_top_level(inner, ',') {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let (k, v) = trimmed.split_once(':').ok_or_else(|| DslError::Parse {
-            line,
-            message: format!("expected 'key: value' inside wave(...), found '{trimmed}'"),
-        })?;
-        match k.trim() {
-            "speed" => speed = parse_f64(v.trim(), line, consts)?,
-            "amp" => amp = parse_f64(v.trim(), line, consts)?,
-            "freq" => freq = parse_f64(v.trim(), line, consts)?,
+    let raw_args: Vec<&str> = split_top_level(inner, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    for (k, v) in bind_call_args(
+        &raw_args,
+        &["speed", "amp", "freq", "duration", "phase", "axis", "steps"],
+        "wave",
+        line,
+    )? {
+        match k {
+            "speed" => speed = parse_f64(v, line, consts)?,
+            "amp" => amp = parse_f64(v, line, consts)?,
+            "freq" => freq = parse_f64(v, line, consts)?,
             "duration" => duration = parse_f64(v.trim(), line, consts)?,
             "phase" => phase_deg = parse_f64(v.trim(), line, consts)?,
             "axis" => match v.trim() {
@@ -645,16 +647,21 @@ fn parse_warp_expr(
         });
     }
     if args.len() == 2 {
-        let bound_str = args[1]
-            .trim()
-            .strip_prefix("bound:")
-            .ok_or_else(|| DslError::Parse {
-                line,
-                message: "warp second argument must be 'bound: <L>'".to_string(),
-            })?;
+        let arg1 = args[1].trim();
+        let bound_str = if let Some((k, v)) = arg1.split_once(':') {
+            if k.trim() != "bound" {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown warp(...) argument '{}' (expected 'bound: <L>')", k.trim()),
+                });
+            }
+            v.trim()
+        } else {
+            arg1
+        };
         return Ok(SdfExpr::Warp {
             child: Box::new(parse_sdf_expr(args[0], line, consts)?),
-            explicit_bound: Some(parse_f64(bound_str.trim(), line, consts)?),
+            explicit_bound: Some(parse_f64(bound_str, line, consts)?),
         });
     }
     Err(DslError::Parse {

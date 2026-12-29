@@ -5,7 +5,7 @@ use kiseki_ir::Vec3;
 use crate::ast::SpawnPattern;
 use crate::error::DslError;
 use crate::parser::const_expr::ConstEnv;
-use crate::parser::{parse_f64, parse_u32, parse_vec3, split_top_level};
+use crate::parser::{bind_call_args, parse_f64, parse_u32, parse_vec3, split_top_level};
 
 /// Parses `<shape>(...)`, returning `(SpawnPattern, t_birth, collision_group, collision_mask)`.
 pub(crate) fn parse_pattern_call(
@@ -24,22 +24,48 @@ pub(crate) fn parse_pattern_call(
         message: format!("missing closing ')' in shape '{text}'"),
     })?;
 
+    let shape_kind = kind.trim();
+    let param_order: &[&str] = match shape_kind {
+        "point" => &["x", "y", "z", "yaw", "pitch", "at", "group", "mask"],
+        "ring" => &["radius", "phase", "tilt", "at", "group", "mask"],
+        "fan" => &["spread", "radius", "phase", "pitch", "at", "group", "mask"],
+        "sphere" => &["radius", "phase", "at", "group", "mask"],
+        "spiral" => &[
+            "turns",
+            "radius_start",
+            "radius_end",
+            "dt",
+            "phase",
+            "at",
+            "group",
+            "mask",
+        ],
+        "line" => &["start", "end", "yaw", "pitch", "at", "group", "mask"],
+        "polygon" => &["sides", "radius", "inner", "phase", "tilt", "at", "group", "mask"],
+        "star" => &["points", "outer", "inner", "phase", "tilt", "at", "group", "mask"],
+        "helix" => &["radius", "height", "turns", "dt", "phase", "at", "group", "mask"],
+        "grid" => &["cols", "rows", "spacing", "yaw", "pitch", "at", "group", "mask"],
+        other => {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "unknown spawn shape '{other}' (expected point, ring, fan, spiral, sphere, line, polygon, star, helix, or grid)"
+                ),
+            });
+        }
+    };
+
     let mut t_birth = 0.0;
     let mut collision_group = 1u32;
     let mut collision_mask = 0u32;
     let mut pairs: Vec<(&str, &str)> = Vec::new();
     if !args_str.trim().is_empty() {
-        for arg in split_top_level(args_str, ',') {
-            let arg = arg.trim();
-            if arg.is_empty() {
-                continue;
-            }
-            let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-                line,
-                message: format!("expected 'key: value' in shape args, found '{arg}'"),
-            })?;
-            let key = k.trim();
-            let val = v.trim();
+        let raw_args: Vec<&str> = split_top_level(args_str, ',')
+            .into_iter()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        for (key, val) in bind_call_args(&raw_args, param_order, shape_kind, line)? {
             match key {
                 "at" => t_birth = parse_f64(val, line, consts)?,
                 "group" => collision_group = parse_u32(val, line, consts)?,
@@ -49,7 +75,7 @@ pub(crate) fn parse_pattern_call(
         }
     }
 
-    let pattern = match kind.trim() {
+    let pattern = match shape_kind {
         "point" => parse_point_pattern(&pairs, line, consts)?,
         "ring" => parse_ring_pattern(&pairs, line, consts)?,
         "fan" => parse_fan_pattern(&pairs, line, consts)?,
@@ -60,14 +86,7 @@ pub(crate) fn parse_pattern_call(
         "star" => parse_star_pattern(&pairs, line, consts)?,
         "helix" => parse_helix_pattern(&pairs, line, consts)?,
         "grid" => parse_grid_pattern(&pairs, line, consts)?,
-        other => {
-            return Err(DslError::Parse {
-                line,
-                message: format!(
-                    "unknown spawn shape '{other}' (expected point, ring, fan, spiral, sphere, line, polygon, star, helix, or grid)"
-                ),
-            });
-        }
+        _ => unreachable!(),
     };
     Ok((pattern, t_birth, collision_group, collision_mask))
 }

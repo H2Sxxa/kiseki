@@ -155,25 +155,30 @@ fn push_call_hints(
 ) {
     let bytes = code.as_bytes();
     let len = bytes.len();
-    if let Some(hint) = spec.positional_hint(0) {
-        push_inlay_after(line0, code, open_pos + 1, hint, out);
-    }
+    // Collect top-level argument start positions inside `(...)`.
+    let mut arg_starts = vec![open_pos + 1];
     let mut depth = 1usize;
-    let mut comp_idx = 1usize;
     let mut j = open_pos + 1;
     while j < len && depth > 0 {
         match bytes[j] {
             b'(' | b'[' => depth += 1,
             b')' | b']' => depth -= 1,
             b',' if depth == 1 => {
-                if let Some(hint) = spec.positional_hint(comp_idx) {
-                    push_inlay_after(line0, code, j + 1, hint, out);
-                }
-                comp_idx += 1;
+                arg_starts.push(j + 1);
             }
             _ => {}
         }
         j += 1;
+    }
+    // Skip redundant inlay hints for single-argument calls (e.g. `sphere(0.15)`, `linear(30.0)`,
+    // `on time(0.25)`) so positional single-arg calls are visually distinct from named `key: val`.
+    if arg_starts.len() < 2 {
+        return;
+    }
+    for (comp_idx, start) in arg_starts.into_iter().enumerate() {
+        if let Some(hint) = spec.positional_hint(comp_idx) {
+            push_inlay_after(line0, code, start, hint, out);
+        }
     }
 }
 
@@ -185,18 +190,26 @@ mod tests {
     fn hints_derived_from_primitives_json_cover_combinators_and_triggers() {
         let src = "\
 shot s {
+    trajectory: linear(30.0)
     sdf: smooth_union(sphere(0.20), capsule((0, 0, 0), (0, 0.42, 0), 0.12), 0.10)
-    aim: player, 8.5
-    on enter(living & !caster, 2.8) { speed_scale: 0.25 }
+    color: hsv(215.0, 0.85, 1.0)
+    on time(0.25) { stop() }
+    on enter(living & !caster, 2.8) { speed_scale(0.25) }
 }
 ";
         let hints = param_hints(src, LanguageKind::Dmk);
         assert!(hints.iter().all(|h| h.start_col == h.end_col));
         let labels: Vec<&str> = hints.iter().map(|h| h.label.as_str()).collect();
+        // Multi-arg positional calls get inlay hints:
         for expected in [
-            "r: ", "start: ", "end: ", "k: ", "target: ", "speed: ", "filter: ", "radius: ",
+            "start: ", "end: ", "r: ", "k: ", "h: ", "s: ", "v: ", "filter: ", "radius: ",
         ] {
             assert!(labels.contains(&expected), "missing {expected} in {labels:?}");
         }
+        // Single-arg calls (`linear(30.0)`, `sphere(0.20)`, `time(0.25)`) stay clean without hints:
+        assert!(!labels.contains(&"vel: "), "unexpected single-arg hint in {labels:?}");
+        assert!(!labels.contains(&"t: "), "unexpected single-arg hint in {labels:?}");
+        // Only capsule's 3rd arg gets `r: `, not single-arg `sphere(0.20)`.
+        assert_eq!(labels.iter().filter(|&&l| l == "r: ").count(), 1);
     }
 }

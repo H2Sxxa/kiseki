@@ -4,19 +4,6 @@ use kiseki_dsl::ast::{DmkModule, EmitterDecl, ShotDecl};
 use kiseki_dsl::parse_dmk;
 use lsp_types::{Location, Position, Range, Url};
 
-/// Enclosing `.dmk` block kind at a given line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BlockKind {
-    TopLevel,
-    Extern,
-    Shot,
-    Behavior,
-    OnBlock,
-    Emitter,
-    Main,
-    Phase,
-}
-
 /// Enclosing `.world` block kind at a given line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorldBlockKind {
@@ -171,42 +158,6 @@ fn csv_contains_symbol(csv: &str, symbol: &str) -> bool {
     })
 }
 
-pub(crate) fn enclosing_block_kind(source: &str, target_line: usize) -> BlockKind {
-    let mut stack: Vec<BlockKind> = Vec::new();
-    for (idx, raw) in source.lines().enumerate() {
-        if idx > target_line {
-            break;
-        }
-        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
-        if idx == target_line {
-            break;
-        }
-        if trimmed.ends_with('{') {
-            let kind = if trimmed == "extern {" {
-                BlockKind::Extern
-            } else if trimmed.starts_with("shot ") {
-                BlockKind::Shot
-            } else if trimmed.starts_with("behavior ") {
-                BlockKind::Behavior
-            } else if trimmed.starts_with("on ") {
-                BlockKind::OnBlock
-            } else if trimmed.starts_with("emitter ") {
-                BlockKind::Emitter
-            } else if trimmed == "main {" || trimmed.starts_with("main(") {
-                BlockKind::Main
-            } else if trimmed.starts_with("phase ") {
-                BlockKind::Phase
-            } else {
-                stack.last().copied().unwrap_or(BlockKind::TopLevel)
-            };
-            stack.push(kind);
-        } else if trimmed == "}" {
-            stack.pop();
-        }
-    }
-    stack.last().copied().unwrap_or(BlockKind::TopLevel)
-}
-
 pub(crate) fn enclosing_world_block_kind(source: &str, target_line: usize) -> WorldBlockKind {
     let mut stack: Vec<WorldBlockKind> = Vec::new();
     for (idx, raw) in source.lines().enumerate() {
@@ -230,72 +181,6 @@ pub(crate) fn enclosing_world_block_kind(source: &str, target_line: usize) -> Wo
         }
     }
     stack.last().copied().unwrap_or(WorldBlockKind::TopLevel)
-}
-
-pub(crate) fn extract_imported_assets(source: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut in_extern = false;
-    let mut in_asset_brace = false;
-
-    for raw in source.lines() {
-        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed == "extern {" {
-            in_extern = true;
-            continue;
-        }
-        if in_asset_brace {
-            let body = if let Some(before) = trimmed.strip_suffix('}') {
-                in_asset_brace = false;
-                before
-            } else {
-                trimmed
-            };
-            push_asset_csv(body, &mut out);
-            continue;
-        }
-        if in_extern {
-            if trimmed == "}" {
-                in_extern = false;
-                continue;
-            }
-            if let Some(after_asset) = trimmed.strip_prefix("asset")
-                && (after_asset.starts_with(char::is_whitespace) || after_asset.starts_with('{'))
-            {
-                let after = after_asset.trim();
-                if let Some(after_brace) = after.strip_prefix('{') {
-                    if let Some(inner) = after_brace.strip_suffix('}') {
-                        push_asset_csv(inner, &mut out);
-                    } else {
-                        push_asset_csv(after_brace, &mut out);
-                        in_asset_brace = true;
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-fn push_asset_csv(csv: &str, out: &mut Vec<String>) {
-    for item in csv.split(',') {
-        let sym = item.split('=').next().unwrap_or(item).trim();
-        if !sym.is_empty() && !sym.contains(char::is_whitespace) {
-            push_unique(out, sym);
-        }
-    }
-}
-
-fn push_unique(out: &mut Vec<String>, value: &str) {
-    if !out.iter().any(|existing| existing == value) {
-        out.push(value.to_owned());
-    }
-}
-
-pub(crate) fn extract_shot_names(source: &str) -> Vec<String> {
-    extract_block_names(source, "shot")
 }
 
 pub(crate) fn extract_block_names(source: &str, keyword: &str) -> Vec<String> {

@@ -485,15 +485,11 @@ pub(crate) fn parse_cycle_ctor(
 
     let mut freq_hz: Option<f32> = None;
     let mut mode = ColorCycleMode::Smooth;
-    for arg in &args[1..] {
-        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-            line: line_no,
-            message: format!("expected 'freq: <hz>' or 'mode: smooth|step', found '{arg}'"),
-        })?;
-        match k.trim() {
-            "freq" => freq_hz = Some(parse_f32(v.trim(), line_no, consts)?),
+    for (k, v) in crate::parser::bind_call_args(&args[1..], &["freq", "mode"], "cycle", line_no)? {
+        match k {
+            "freq" => freq_hz = Some(parse_f32(v, line_no, consts)?),
             "mode" => {
-                mode = match v.trim() {
+                mode = match v {
                     "smooth" => ColorCycleMode::Smooth,
                     "step" => ColorCycleMode::Step,
                     other => {
@@ -559,36 +555,32 @@ fn parse_lifetime_or_envelope(
 
     let mut total_lifetime: Option<f64> = None;
     let mut env = LifecycleEnvelope::NONE;
-    for (idx, part) in parts.iter().enumerate() {
-        if let Some((k, v)) = part.split_once(':') {
-            let secs = parse_f64(v.trim(), line_no, consts)?;
-            if !secs.is_finite() || secs < 0.0 {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: format!("envelope '{}' duration must be finite and >= 0", k.trim()),
-                });
-            }
-            match k.trim() {
-                "duration" | "lifetime" => total_lifetime = Some(secs),
-                "telegraph" => env.telegraph = secs as f32,
-                "expand" => env.expand = secs as f32,
-                "collapse" => env.collapse = secs as f32,
-                other => {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: format!(
-                            "unknown envelope(...) argument '{other}' (expected 'telegraph', 'expand', or 'collapse')"
-                        ),
-                    });
-                }
-            }
-        } else if idx == 0 {
-            total_lifetime = Some(parse_f64(part, line_no, consts)?);
-        } else {
+    for (k, v) in crate::parser::bind_call_args(
+        &parts,
+        &["duration", "telegraph", "expand", "collapse"],
+        "envelope",
+        line_no,
+    )? {
+        let secs = parse_f64(v, line_no, consts)?;
+        if !secs.is_finite() || secs < 0.0 {
             return Err(DslError::Parse {
                 line: line_no,
-                message: format!("expected 'key: value' inside envelope(...), found '{part}'"),
+                message: format!("envelope '{k}' duration must be finite and >= 0"),
             });
+        }
+        match k {
+            "duration" | "lifetime" => total_lifetime = Some(secs),
+            "telegraph" => env.telegraph = secs as f32,
+            "expand" => env.expand = secs as f32,
+            "collapse" => env.collapse = secs as f32,
+            other => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!(
+                        "unknown envelope(...) argument '{other}' (expected 'telegraph', 'expand', or 'collapse')"
+                    ),
+                });
+            }
         }
     }
 

@@ -10,7 +10,7 @@ use crate::parser::const_expr::{ConstEnv, ConstVal};
 use crate::parser::control::{parse_for_header, resolve_if_chain};
 use crate::parser::shapes::parse_pattern_call;
 use crate::parser::{
-    EvalEnv, ParamDef, bind_template_args, parse_f64, parse_local_let_decl,
+    EvalEnv, ParamDef, bind_call_args, bind_template_args, parse_f64, parse_local_let_decl,
     parse_named_block_header, parse_param_list, parse_u32, parse_vec3, resolve_emit_target,
     resolve_shot_expr, split_top_level, split_top_level_once, strip_call,
 };
@@ -550,20 +550,30 @@ fn parse_emit_call(
     let mut yaw_deg = 0.0;
     let mut pitch_deg = 0.0;
 
-    for arg in &args[1..] {
-        let (k, v) = arg.split_once(':').ok_or_else(|| DslError::Parse {
-            line,
-            message: format!("expected 'key: value' scheduling argument in emit(...), found '{arg}'"),
-        })?;
-        match k.trim() {
-            "at" => t_start = parse_f64(v.trim(), line, consts)?,
-            "repeat" => repeat_count = parse_u32(v.trim(), line, consts)?,
-            "every" => every = parse_f64(v.trim(), line, consts)?,
-            "phase" => phase_deg = parse_f64(v.trim(), line, consts)?,
-            "phase_step" => phase_step_deg = parse_f64(v.trim(), line, consts)?,
-            "origin" => origin = parse_vec3(v.trim(), line, consts)?,
-            "yaw" => yaw_deg = parse_f64(v.trim(), line, consts)?,
-            "pitch" => pitch_deg = parse_f64(v.trim(), line, consts)?,
+    for (k, v) in bind_call_args(
+        &args[1..],
+        &[
+            "at",
+            "repeat",
+            "every",
+            "phase",
+            "phase_step",
+            "origin",
+            "yaw",
+            "pitch",
+        ],
+        "emit",
+        line,
+    )? {
+        match k {
+            "at" => t_start = parse_f64(v, line, consts)?,
+            "repeat" => repeat_count = parse_u32(v, line, consts)?,
+            "every" => every = parse_f64(v, line, consts)?,
+            "phase" => phase_deg = parse_f64(v, line, consts)?,
+            "phase_step" => phase_step_deg = parse_f64(v, line, consts)?,
+            "origin" => origin = parse_vec3(v, line, consts)?,
+            "yaw" => yaw_deg = parse_f64(v, line, consts)?,
+            "pitch" => pitch_deg = parse_f64(v, line, consts)?,
             other => {
                 return Err(DslError::Parse {
                     line,

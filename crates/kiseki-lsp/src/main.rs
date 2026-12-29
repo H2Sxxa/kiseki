@@ -5,15 +5,16 @@ use std::sync::RwLock;
 
 use kiseki_lsp::{
     complete_dmk, complete_world, diagnose_dmk, diagnose_world, goto_definition_dmk, hover_dmk,
-    hover_world,
+    hover_world, signature_help_dmk,
 };
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability, InitializeParams,
-    InitializeResult, InitializedParams, OneOf, ServerCapabilities, ServerInfo,
-    TextDocumentSyncCapability, TextDocumentSyncKind, Url,
+    InitializeResult, InitializedParams, OneOf, ServerCapabilities, ServerInfo, SignatureHelp,
+    SignatureHelpOptions, SignatureHelpParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    Url,
 };
 use tower_lsp::{Client, LanguageServer, LspService, Server};
 
@@ -60,8 +61,15 @@ impl LanguageServer for KisekiLspBackend {
                         ":".to_string(),
                         "(".to_string(),
                         ",".to_string(),
+                        ".".to_string(),
+                        "@".to_string(),
                     ]),
                     ..CompletionOptions::default()
+                }),
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+                    retrigger_characters: Some(vec![":".to_string()]),
+                    ..SignatureHelpOptions::default()
                 }),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
@@ -123,6 +131,21 @@ impl LanguageServer for KisekiLspBackend {
             complete_dmk(&text, pos)
         };
         Ok(Some(CompletionResponse::Array(items)))
+    }
+
+    async fn signature_help(
+        &self,
+        params: SignatureHelpParams,
+    ) -> Result<Option<SignatureHelp>> {
+        let uri = &params.text_document_position_params.text_document.uri;
+        let pos = params.text_document_position_params.position;
+        if uri.path().ends_with(".world") {
+            return Ok(None);
+        }
+        let Some(text) = self.get_doc(uri) else {
+            return Ok(None);
+        };
+        Ok(signature_help_dmk(&text, pos))
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {

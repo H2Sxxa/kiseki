@@ -4,6 +4,10 @@ Kiseki is a deterministic, continuous-time 3D danmaku kernel. Every projectile t
 
 > **Strict v0.2 Syntax Rules**:
 > - **Zero paradigm mixing**: `extern { ... }` declares host contracts; `shot(...) { key: value }` is 100% static; `behavior(...) { on <event> { effect(...) } }` is 100% event-driven effect calls; `emitter(...) { repeat ...: ... }` defines spatial formations; `@pose(...) main(...) { ... }` is the single timeline entry point.
+> - **Argument & punctuation convention (Python/Kotlin-style)**:
+>   - `=` is strictly for bindings & parameter defaults (`let SPEED = 8.0`, `fn f(x) = ...`, `shot orb(spd = 8.0)`, `main(seed = 0.0)`).
+>   - `:` is strictly for property fields & named call arguments (`trajectory: ...`, `emit(orb, at: 0.0)`, `arc(radius: 2.0, omega: 90.0)`).
+>   - **Unified positional + named binding**: every primitive and user template accepts positional arguments first (in canonical required-before-optional order) followed by optional `key: value` named arguments — e.g. `accel((12, 0, 0), (-4, 0, 0))`, `arc(2.5, 120.0, vy: 0.2)`, `ring(1.2, 15.0)`, `emit(orb, 0.0, yaw: 30.0)`, `envelope(4.0, 0.8, 0.15, 0.22)`, `cycle([c1, c2], 1.5, step)`.
 > - **No semicolons (`;`)** anywhere in `.dmk`. Arguments are comma-separated; vectors are `(x, y, z)`; lists are `[...]`.
 > - **Explicit color constructors only**: `rgb(0..255, 0..255, 0..255)`, `rgba(0..255, 0..255, 0..255, 0.0..1.0)`, `hsv(h_deg, 0.0..1.0, 0.0..1.0)`, `hsva(h_deg, 0.0..1.0, 0.0..1.0, 0.0..1.0)`, `hex("#RRGGBB[AA]")`, or `cycle([c1, c2, ...], freq: <hz> [, mode: smooth|step])`.
 > - **No raw `atlas:` IDs**: Always declare symbols in `extern { asset { ... } }` and reference them via `asset: <symbol>`.

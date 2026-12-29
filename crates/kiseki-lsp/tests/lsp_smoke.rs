@@ -175,3 +175,134 @@ main(seed = 0.0) {
     assert_eq!(find(20, "with"), SemanticTokenKind::Keyword);
     assert_eq!(find(20, "repeat"), SemanticTokenKind::Attr);
 }
+
+#[test]
+fn context_aware_completions_and_signature_help_cover_v02_slots() {
+    use kiseki_lsp::{signature_help_dmk, strip_lsp_snippet};
+
+    let src = r#"extern {
+    asset {
+        knife
+    }
+    tag { living, caster }
+}
+let KNIFE_SPEED = 30.0
+fn polar(r, deg) = (r * cos_deg(deg), 0.0, r * sin_deg(deg))
+shot base_knife {
+    trajectory: linear(vel: )
+    color: 
+    hit: 
+    asset: 
+}
+shot child_knife : 
+behavior split_beh(t_split) {
+    on time(t_split) {
+        homing()
+    }
+}
+emitter dragon_ring {
+    repeat 16 
+    repeat 16 ring(radius: 1.5): 
+}
+@pose(
+main(seed = 0.0) {
+    phase sweep {
+        let familiar = base_knife with 
+        for w in 0..18 {
+            let at_t = w * 0.25
+            let pos = polar(2.0, w * 10.0)
+            let px = pos.
+            emit(, at: at_t)
+            emit(familiar, at: )
+            emit(familiar, )
+        }
+    }
+}
+"#;
+
+    let labels = |line: u32, col: u32| -> Vec<String> {
+        complete_dmk(src, Position::new(line, col))
+            .into_iter()
+            .map(|c| c.label)
+            .collect()
+    };
+
+    // Multi-line `extern { asset { ... } }` suggests studio assets not yet imported.
+    let ext_assets = labels(2, 8);
+    assert!(ext_assets.contains(&"orb".to_owned()));
+    assert!(!ext_assets.contains(&"knife".to_owned()));
+
+    // Inside `trajectory: linear(vel: )` -> value expression (KNIFE_SPEED, polar, sin_deg), NOT `linear`/`arc`.
+    let linear_val = labels(9, 28);
+    assert!(linear_val.contains(&"KNIFE_SPEED".to_owned()));
+    assert!(linear_val.contains(&"polar".to_owned()));
+    assert!(!linear_val.contains(&"arc".to_owned()));
+
+    // `color: ` suggests color constructors & `cycle`.
+    let color_vals = labels(10, 11);
+    assert!(color_vals.contains(&"hsv".to_owned()));
+    assert!(color_vals.contains(&"cycle".to_owned()));
+
+    // `hit: ` suggests enum values.
+    let hit_vals = labels(11, 9);
+    assert!(hit_vals.contains(&"despawn".to_owned()));
+    assert!(hit_vals.contains(&"pierce".to_owned()));
+
+    // `shot child_knife : ` suggests declared shots.
+    let inherit_vals = labels(14, 19);
+    assert!(inherit_vals.contains(&"base_knife".to_owned()));
+
+    // `homing()` first arg suggests extern tags (`living`, `caster`).
+    let homing_vals = labels(17, 15);
+    assert!(homing_vals.contains(&"living".to_owned()));
+
+    // `repeat 16 ` suggests shapes including v0.2 `star`, `helix`, `grid`, `sphere`.
+    let shape_vals = labels(21, 14);
+    assert!(shape_vals.contains(&"ring".to_owned()));
+    assert!(shape_vals.contains(&"star".to_owned()));
+    assert!(shape_vals.contains(&"helix".to_owned()));
+
+    // `repeat 16 ring(radius: 1.5): ` suggests shots and `alt`, NOT ring params.
+    let target_vals = labels(22, 33);
+    assert!(target_vals.contains(&"base_knife".to_owned()));
+    assert!(target_vals.contains(&"alt".to_owned()));
+    assert!(!target_vals.contains(&"radius".to_owned()));
+
+    // `@pose(` suggests pose modes.
+    let pose_vals = labels(24, 6);
+    assert!(pose_vals.contains(&"horizontal".to_owned()));
+
+    // `with ` suggests declared behaviors & inline behavior.
+    let with_vals = labels(27, 39);
+    assert!(with_vals.contains(&"split_beh".to_owned()));
+
+    // `pos.` suggests Vec3 components x, y, z.
+    let member_vals = labels(31, 25);
+    assert_eq!(member_vals, vec!["x", "y", "z"]);
+
+    // `emit(` first arg suggests emitters, shots, and local `let familiar`.
+    let emit_target = labels(32, 17);
+    assert!(emit_target.contains(&"dragon_ring".to_owned()));
+    assert!(emit_target.contains(&"familiar".to_owned()));
+
+    // `emit(familiar, at: )` is in value position -> suggests scoped vars `at_t`, `w`, `seed`, `KNIFE_SPEED`.
+    let emit_at_val = labels(33, 31);
+    assert!(emit_at_val.contains(&"at_t".to_owned()));
+    assert!(emit_at_val.contains(&"w".to_owned()));
+    assert!(emit_at_val.contains(&"seed".to_owned()));
+    assert!(!emit_at_val.contains(&"every".to_owned()));
+
+    // `emit(familiar, )` is in named-arg key position -> suggests `at`, `repeat`, `every`, etc.
+    let emit_keys = labels(34, 27);
+    assert!(emit_keys.contains(&"at".to_owned()));
+    assert!(emit_keys.contains(&"repeat".to_owned()));
+    assert!(emit_keys.contains(&"every".to_owned()));
+
+    // Signature help inside `emit(familiar, at: )` identifies `emit` and highlights `at`.
+    let sig = signature_help_dmk(src, Position::new(33, 31)).expect("signature help for emit");
+    assert!(sig.signatures[0].label.contains("emit"));
+    assert_eq!(sig.active_parameter, Some(0));
+
+    // `strip_lsp_snippet` handles choice placeholders `${1|look,horizontal,world|}`.
+    assert_eq!(strip_lsp_snippet("@pose(${1|look,horizontal,world|})"), "@pose(look)");
+}

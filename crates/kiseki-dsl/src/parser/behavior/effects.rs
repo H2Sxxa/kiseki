@@ -81,12 +81,22 @@ fn parse_proximity_args(
     line: usize,
     consts: &ConstEnv,
 ) -> Result<(TagFilter, f64), DslError> {
-    let (filter_raw, radius_raw) = args.rsplit_once(',').ok_or_else(|| DslError::Parse {
+    let (filter_part, radius_part) = args.rsplit_once(',').ok_or_else(|| DslError::Parse {
         line,
         message: "proximity sensor expects '(<tag_filter>, <radius>)'".to_owned(),
     })?;
-    let filter = parse_tag_filter(filter_raw.trim(), line, consts)?;
-    let radius = parse_f64(radius_raw.trim(), line, consts)?;
+    let filter_raw = filter_part
+        .trim()
+        .strip_prefix("filter:")
+        .unwrap_or(filter_part)
+        .trim();
+    let radius_raw = radius_part
+        .trim()
+        .strip_prefix("radius:")
+        .unwrap_or(radius_part)
+        .trim();
+    let filter = parse_tag_filter(filter_raw, line, consts)?;
+    let radius = parse_f64(radius_raw, line, consts)?;
     if !radius.is_finite() || radius <= 0.0 {
         return Err(DslError::Parse {
             line,

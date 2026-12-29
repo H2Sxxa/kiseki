@@ -236,33 +236,41 @@ pub const DMK_CALLS: &[CallSpec] = &[
         category: "trajectory",
         badge: "Trajectory",
         summary: "Constant-velocity analytical trajectory: p(τ) = o + v·τ.",
-        signature: Some("linear(speed) | linear(origin: (ox, oy, oz), vel: (vx, vy, vz) | speed: f64)"),
+        signature: Some("linear(vel | speed [, origin: (ox, oy, oz)])"),
         snippet: Some("linear(${1:6.0})"),
         allow_colon: false,
-        positional: &[&[ParamSpec {
-            name: "vel",
-            hint: "vel",
-            desc: "",
-            default: "6.0",
-        }]],
-        named: &[
+        positional: &[&[
+            ParamSpec {
+                name: "vel",
+                hint: "vel",
+                desc: "Velocity vector (vx, vy, vz) or scalar speed along +X",
+                default: "6.0",
+            },
             ParamSpec {
                 name: "origin",
-                hint: "",
+                hint: "origin",
                 desc: "Optional local launch offset (ox, oy, oz)",
                 default: "(0.0, 0.0, 0.0)",
             },
+        ]],
+        named: &[
             ParamSpec {
                 name: "vel",
                 hint: "",
-                desc: "Velocity vector (vx, vy, vz)",
+                desc: "Velocity vector (vx, vy, vz) or scalar speed",
                 default: "(6.0, 0.0, 0.0)",
             },
             ParamSpec {
                 name: "speed",
                 hint: "",
-                desc: "Scalar speed along +X (shorthand for vel: (speed, 0, 0))",
+                desc: "Scalar speed along +X (alias for vel)",
                 default: "6.0",
+            },
+            ParamSpec {
+                name: "origin",
+                hint: "",
+                desc: "Optional local launch offset (ox, oy, oz)",
+                default: "(0.0, 0.0, 0.0)",
             },
         ],
         example: Some("trajectory: linear(6.0)"),
@@ -272,17 +280,30 @@ pub const DMK_CALLS: &[CallSpec] = &[
         category: "trajectory",
         badge: "Trajectory",
         summary: "Constant-acceleration parabolic trajectory: p(τ) = o + v·τ + ½a·τ².",
-        signature: Some("accel(origin: (ox, oy, oz), vel: (vx, vy, vz), acc: (ax, ay, az))"),
-        snippet: Some("accel(vel: (${1:4.0}, ${2:2.0}, ${3:0.0}), acc: (${4:0.0}, ${5:-2.0}, ${6:0.0}))"),
+        signature: Some("accel(vel, acc [, origin: (ox, oy, oz)])"),
+        snippet: Some("accel((${1:4.0}, ${2:2.0}, ${3:0.0}), (${4:0.0}, ${5:-2.0}, ${6:0.0}))"),
         allow_colon: false,
-        positional: &[],
-        named: &[
+        positional: &[&[
+            ParamSpec {
+                name: "vel",
+                hint: "vel",
+                desc: "Initial velocity (vx, vy, vz)",
+                default: "(4.0, 2.0, 0.0)",
+            },
+            ParamSpec {
+                name: "acc",
+                hint: "acc",
+                desc: "Constant acceleration (ax, ay, az)",
+                default: "(0.0, -2.0, 0.0)",
+            },
             ParamSpec {
                 name: "origin",
-                hint: "",
+                hint: "origin",
                 desc: "Optional local launch offset (ox, oy, oz)",
                 default: "(0.0, 0.0, 0.0)",
             },
+        ]],
+        named: &[
             ParamSpec {
                 name: "vel",
                 hint: "",
@@ -295,25 +316,31 @@ pub const DMK_CALLS: &[CallSpec] = &[
                 desc: "Constant acceleration (ax, ay, az)",
                 default: "(0.0, -2.0, 0.0)",
             },
+            ParamSpec {
+                name: "origin",
+                hint: "",
+                desc: "Optional local launch offset (ox, oy, oz)",
+                default: "(0.0, 0.0, 0.0)",
+            },
         ],
-        example: Some("trajectory: accel(origin: (0, 1.5, 0), vel: (4.0, 3.0, 0), acc: (0, -2.5, 0))"),
+        example: Some("trajectory: accel((4.0, 3.0, 0), (0, -2.5, 0), origin: (0, 1.5, 0))"),
     },
     CallSpec {
         name: "arc",
         category: "trajectory",
         badge: "Trajectory",
         summary: "Closed-form circular or helical orbital trajectory (exact f64, zero integration drift).",
-        signature: Some("arc(radius: r, omega: deg, center: (x, y, z), angle: deg, vy: f64)"),
+        signature: Some("arc(radius, omega [, center:, angle:, vy:])"),
         snippet: Some("arc(radius: ${1:2.8}, omega: ${2:135.0})"),
         allow_colon: false,
-        positional: &[],
+        positional: &[&[
+            ParamSpec { name: "radius", hint: "radius", desc: "Horizontal orbit radius in world units", default: "3.0" },
+            ParamSpec { name: "omega", hint: "omega", desc: "Angular velocity ω (degrees/sec, +CCW / -CW)", default: "90.0" },
+            ParamSpec { name: "center", hint: "center", desc: "Optional orbit center (cx, cy, cz)", default: "(0.0, 0.0, 0.0)" },
+            ParamSpec { name: "angle", hint: "angle", desc: "Optional starting angle in degrees", default: "0.0" },
+            ParamSpec { name: "vy", hint: "vy", desc: "Optional vertical velocity along +Y (helical orbit)", default: "0.0" },
+        ]],
         named: &[
-            ParamSpec {
-                name: "center",
-                hint: "",
-                desc: "Optional orbit center (cx, cy, cz)",
-                default: "(0.0, 0.0, 0.0)",
-            },
             ParamSpec {
                 name: "radius",
                 hint: "",
@@ -321,16 +348,22 @@ pub const DMK_CALLS: &[CallSpec] = &[
                 default: "3.0",
             },
             ParamSpec {
-                name: "angle",
-                hint: "",
-                desc: "Optional starting angle in degrees",
-                default: "0.0",
-            },
-            ParamSpec {
                 name: "omega",
                 hint: "",
                 desc: "Angular velocity ω (degrees/sec, +CCW / -CW)",
                 default: "90.0",
+            },
+            ParamSpec {
+                name: "center",
+                hint: "",
+                desc: "Optional orbit center (cx, cy, cz)",
+                default: "(0.0, 0.0, 0.0)",
+            },
+            ParamSpec {
+                name: "angle",
+                hint: "",
+                desc: "Optional starting angle in degrees",
+                default: "0.0",
             },
             ParamSpec {
                 name: "vy",

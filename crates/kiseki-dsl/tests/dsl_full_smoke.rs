@@ -663,3 +663,53 @@ fn formula_fn_if_expr_vec3_primitives_and_inclusive_range() {
     let err = compile_dmk_to_program(bad).expect_err("recursive fn must fail");
     assert!(err.to_string().contains("nesting depth"));
 }
+
+#[test]
+fn unified_positional_and_named_call_arguments() {
+    let src = r##"
+        extern {
+            tag { living }
+        }
+        shot acc_shot {
+            trajectory: accel((12.0, 0.0, 0.0), (-4.0, 0.0, 0.0))
+            sdf: warp(sphere(0.2), 1.5)
+            lifetime: envelope(4.0, 0.5, 0.2, 0.3)
+            color: cycle([hex("#FF334D"), hex("#33CCFF")], 2.0, step)
+        }
+        shot arc_shot {
+            trajectory: arc(2.5, 120.0, vy: 0.3)
+            sdf: capsule((0.0, 0.0, 0.0), (2.0, 0.0, 0.0), 0.15)
+            lifetime: 3.0
+        }
+        behavior b {
+            on enter(living, radius: 2.5) {
+                speed_scale(0.25)
+            }
+            on time(0.5) {
+                homing(living, speed: 9.0)
+            }
+        }
+        emitter e {
+            repeat 8 ring(1.2, 15.0): acc_shot with b
+            repeat 4 fan(60.0, 1.0, phase: -30.0): arc_shot
+        }
+        main {
+            emit(e, 0.0, repeat: 2, every: 0.5)
+            emit(acc_shot, 1.0, 1, 0.0, 45.0)
+        }
+    "##;
+    let prog = compile_dmk_to_program(src).expect("unified positional+named args compile cleanly");
+    assert_eq!(prog.emit_ops.len(), 3);
+
+    // Positional argument after named argument must be rejected clearly.
+    let bad = r#"
+        shot s {
+            trajectory: accel(vel: (12.0, 0.0, 0.0), (-4.0, 0.0, 0.0))
+            sdf: sphere(0.2)
+            lifetime: 2.0
+        }
+        main { emit(s, 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad).expect_err("positional after named must fail");
+    assert!(err.to_string().contains("cannot follow a named argument"));
+}
