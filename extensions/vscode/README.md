@@ -1,8 +1,8 @@
-# Kiseki DMK VS Code Extension
+# Kiseki DMK & World VS Code Extension
 
 Provides TextMate syntax highlighting, code snippets, and `kiseki-lsp` integration
-(live compile-time Lipschitz diagnostics, shot-name completion, hover bounds, and go-to-definition)
-for `.dmk` files.
+(live compile-time Lipschitz diagnostics, shot/behavior/list completion, hover cards, and cross-file go-to-definition)
+for `.dmk` spell scripts and `.world` scene files.
 
 ## Quick Setup
 

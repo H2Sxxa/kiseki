@@ -20,7 +20,7 @@
       "    asset: ${7:orb_glow}",
       "}"
     ],
-    "description": "Declare a pure static .dmk v0.2 shot template"
+    "description": "Declare a pure static .dmk shot template"
   },
   "Behavior Template": {
     "prefix": "behavior",
@@ -32,7 +32,7 @@
       "    }",
       "}"
     ],
-    "description": "Declare a reusable parameterized .dmk v0.2 behavior"
+    "description": "Declare a reusable parameterized .dmk behavior"
   },
   "Main Entry": {
     "prefix": "main",
@@ -42,7 +42,7 @@
       "    emit(${2:ring_em}, at: ${3:0.0})",
       "}"
     ],
-    "description": "Declare the .dmk v0.2 main timeline entry point"
+    "description": "Declare the .dmk main timeline entry point"
   },
   "Repeat Ring": {
     "prefix": "ring",
@@ -64,5 +64,30 @@
       "warp(${1:sphere(0.25)}, bound: ${2:2.0})"
     ],
     "description": "Opaque domain warp with explicit conservative Lipschitz bound"
+  },
+  "Module Import (use from)": {
+    "prefix": "use",
+    "body": [
+      "use { ${1:sym_a}, ${2:sym_b} } from \"${3:../lib/common}\""
+    ],
+    "description": "Import symbols from a relative .dmk library module"
+  },
+  "On Expire Event": {
+    "prefix": "on_expire",
+    "body": [
+      "on expire {",
+      "    burst(${1:sub_emitter})",
+      "}"
+    ],
+    "description": "Trigger actions right before a shot reaches its lifetime"
+  },
+  "On Every Periodic Event": {
+    "prefix": "on_every",
+    "body": [
+      "on every(${1:0.25}, start: ${2:0.25}, count: ${3:6}) {",
+      "    burst(${4:trail_emitter})",
+      "}"
+    ],
+    "description": "Unroll periodic compile-time trigger actions at fixed intervals"
   }
 }

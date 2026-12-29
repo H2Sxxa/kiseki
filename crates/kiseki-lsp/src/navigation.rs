@@ -93,6 +93,7 @@ pub fn resolve_definition_dmk(
 /// import path itself.
 pub fn goto_definition_dmk(source: &str, uri: &Url, position: Position) -> Option<Location> {
     // 1. Clicking directly on a quoted import path in `use ... from "./path"` jumps to that file.
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(import_spec) = use_path_at_position(source, position)
         && let Ok(current_path) = uri.to_file_path()
         && let Ok(resolved) = kiseki_dsl::normalize_import_path(
@@ -131,33 +132,40 @@ pub fn goto_definition_dmk(source: &str, uri: &Url, position: Position) -> Optio
     }
 
     // 2. Cross-file resolution for symbols imported via `use ... from "./..."`.
-    let current_path = uri.to_file_path().ok()?;
-    let current_path_str = current_path.to_string_lossy().replace('\\', "/");
-    for (syms, import_spec) in extract_use_imports(source) {
-        let matches_sym = match &syms {
-            None => true,
-            Some(list) => list.iter().any(|s| s == &word),
-        };
-        if !matches_sym {
-            continue;
-        }
-        let Ok(resolved) = kiseki_dsl::normalize_import_path(&current_path_str, &import_spec) else {
-            continue;
-        };
-        let Ok(mod_src) = std::fs::read_to_string(&resolved) else {
-            continue;
-        };
-        if let Some(decl_line) = find_dmk_decl_line(&mod_src, &word)
-            && let Ok(target_uri) = Url::from_file_path(&resolved)
-        {
-            let line_0 = decl_line.saturating_sub(1) as u32;
-            let line_text = mod_src.lines().nth(line_0 as usize).unwrap_or("");
-            let col_start = line_text.find(&word).unwrap_or(0) as u32;
-            let col_end = col_start + word.len() as u32;
-            return Some(Location {
-                uri: target_uri,
-                range: Range::new(Position::new(line_0, col_start), Position::new(line_0, col_end)),
-            });
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let current_path = uri.to_file_path().ok()?;
+        let current_path_str = current_path.to_string_lossy().replace('\\', "/");
+        for (syms, import_spec) in extract_use_imports(source) {
+            let matches_sym = match &syms {
+                None => true,
+                Some(list) => list.iter().any(|s| s == &word),
+            };
+            if !matches_sym {
+                continue;
+            }
+            let Ok(resolved) = kiseki_dsl::normalize_import_path(&current_path_str, &import_spec)
+            else {
+                continue;
+            };
+            let Ok(mod_src) = std::fs::read_to_string(&resolved) else {
+                continue;
+            };
+            if let Some(decl_line) = find_dmk_decl_line(&mod_src, &word)
+                && let Ok(target_uri) = Url::from_file_path(&resolved)
+            {
+                let line_0 = decl_line.saturating_sub(1) as u32;
+                let line_text = mod_src.lines().nth(line_0 as usize).unwrap_or("");
+                let col_start = line_text.find(&word).unwrap_or(0) as u32;
+                let col_end = col_start + word.len() as u32;
+                return Some(Location {
+                    uri: target_uri,
+                    range: Range::new(
+                        Position::new(line_0, col_start),
+                        Position::new(line_0, col_end),
+                    ),
+                });
+            }
         }
     }
     None
