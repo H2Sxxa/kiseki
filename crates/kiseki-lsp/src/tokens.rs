@@ -65,11 +65,8 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
     let mut in_use_stmt = false;
     let mut use_brace_depth = 0usize;
     let mut after_list_dot = false;
-    let declared_consts = if lang == LanguageKind::Dmk {
-        collect_dmk_const_and_import_names(source)
-    } else {
-        std::collections::HashSet::new()
-    };
+    let mut after_dot = false;
+    let declared_syms = collect_declared_symbols(source, lang);
 
     for (line_idx, line) in source.lines().enumerate() {
         let line0 = line_idx as u32;
@@ -105,35 +102,50 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 continue;
             }
 
-            // Line comment (with special highlighting for Studio `// @...` directives)
+            // Line comment (with structured highlighting for Studio `// @...` directives)
             if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
                 let rest = &line[i..];
                 let directive = ["@world", "@shader", "@texture", "@param", "@tag", "@anchor"]
                     .into_iter()
                     .find_map(|tag| rest.find(tag).map(|rel| (tag, rel)));
                 if let Some((tag, at_rel)) = directive {
-                    let after_at = &rest[at_rel + tag.len()..];
-                    let trimmed_after = after_at.trim_start();
-                    let target_len = trimmed_after
-                        .split_whitespace()
-                        .next()
-                        .map_or(0, str::len);
                     let at_start = i + at_rel;
                     let at_end = at_start + tag.len();
                     if at_start > i {
                         push_span(&mut out, i, at_start, SemanticTokenKind::Comment);
                     }
                     push_span(&mut out, at_start, at_end, SemanticTokenKind::Keyword);
-                    if target_len > 0 {
-                        let ws = after_at.len() - trimmed_after.len();
-                        let t_start = at_end + ws;
-                        let t_end = t_start + target_len;
-                        push_span(&mut out, t_start, t_end, SemanticTokenKind::String);
-                        if t_end < len {
-                            push_span(&mut out, t_end, len, SemanticTokenKind::Comment);
+                    let mut cursor = at_end;
+                    let mut arg_idx = 0usize;
+                    while cursor < len {
+                        while cursor < len && bytes[cursor].is_ascii_whitespace() {
+                            cursor += 1;
                         }
-                    } else if at_end < len {
-                        push_span(&mut out, at_end, len, SemanticTokenKind::Comment);
+                        if cursor >= len {
+                            break;
+                        }
+                        let tok_start = cursor;
+                        while cursor < len && !bytes[cursor].is_ascii_whitespace() {
+                            cursor += 1;
+                        }
+                        let tok = &line[tok_start..cursor];
+                        let kind = match (tag, arg_idx) {
+                            ("@texture", 0) => SemanticTokenKind::Title,
+                            ("@texture", 1) => SemanticTokenKind::String,
+                            ("@texture", 2)
+                                if matches!(tok, "billboard" | "quad" | "sphere") =>
+                            {
+                                SemanticTokenKind::Built
+                            }
+                            ("@param", 0) => SemanticTokenKind::Attr,
+                            ("@param", 1) => SemanticTokenKind::Number,
+                            ("@tag" | "@anchor", 0) => SemanticTokenKind::Title,
+                            ("@tag" | "@anchor", 1) => SemanticTokenKind::Attr,
+                            ("@world" | "@shader", 0) => SemanticTokenKind::String,
+                            _ => SemanticTokenKind::Comment,
+                        };
+                        push_span(&mut out, tok_start, cursor, kind);
+                        arg_idx += 1;
                     }
                 } else {
                     push_span(&mut out, i, len, SemanticTokenKind::Comment);
@@ -160,12 +172,9 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 continue;
             }
 
-            // Numeric literal (stop before `..` / `..=` range operators)
-            if b.is_ascii_digit() || (b == b'-' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
+            // Numeric literal (stop before `..` / `..=` range operators; leave binary `-` as operator)
+            if b.is_ascii_digit() {
                 let start = i;
-                if b == b'-' {
-                    i += 1;
-                }
                 let mut seen_dot = false;
                 while i < len {
                     if bytes[i].is_ascii_digit() {
@@ -182,6 +191,8 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 }
                 push_span(&mut out, start, i, SemanticTokenKind::Number);
                 expect_decl_title = false;
+                after_dot = false;
+                after_list_dot = false;
                 continue;
             }
 
@@ -215,6 +226,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 }
                 let followed_by_colon = look < len && bytes[look] == b':';
                 let followed_by_open_brace = look < len && bytes[look] == b'{';
+                let followed_by_paren = look < len && bytes[look] == b'(';
                 let followed_by_dot = i < len && bytes[i] == b'.';
 
                 if expect_decl_title {
@@ -224,12 +236,21 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     after_on = false;
                     expect_enum_value = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else if after_list_dot
                     && lang == LanguageKind::Dmk
                     && matches!(word, "rev" | "slice" | "range" | "fill" | "len")
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     after_list_dot = false;
+                    after_dot = false;
+                } else if after_dot
+                    && lang == LanguageKind::Dmk
+                    && matches!(word, "x" | "y" | "z")
+                {
+                    push_span(&mut out, start, i, SemanticTokenKind::Attr);
+                    after_list_dot = false;
+                    after_dot = false;
                 } else if in_use_stmt && lang == LanguageKind::Dmk {
                     if word == "from" {
                         push_span(&mut out, start, i, SemanticTokenKind::Keyword);
@@ -238,17 +259,20 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                         push_span(&mut out, start, i, SemanticTokenKind::Title);
                     }
                     after_list_dot = false;
+                    after_dot = false;
                 } else if in_decl_params && !decl_param_in_default {
                     push_span(&mut out, start, i, SemanticTokenKind::Attr);
                     expect_import_kind = false;
                     after_on = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else if in_pose_parens
                     && lang == LanguageKind::Dmk
                     && matches!(word, "look" | "horizontal" | "world")
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     after_list_dot = false;
+                    after_dot = false;
                 } else if (expect_import_kind || (extern_brace_depth > 0 && followed_by_open_brace))
                     && lang == LanguageKind::Dmk
                     && is_dmk_import_kind(word)
@@ -257,6 +281,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     expect_import_kind = false;
                     after_on = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else if after_on
                     && lang == LanguageKind::Dmk
                     && matches!(word, "wall_hit" | "spawn" | "expire")
@@ -264,29 +289,44 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     after_on = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else if expect_enum_value
                     && lang == LanguageKind::Dmk
                     && matches!(
                         word,
-                        "despawn" | "pierce" | "none" | "follow" | "spawn" | "world" | "smooth" | "step"
+                        "despawn"
+                            | "pierce"
+                            | "none"
+                            | "follow"
+                            | "spawn"
+                            | "world"
+                            | "smooth"
+                            | "step"
+                            | "y"
+                            | "z"
+                            | "Y"
+                            | "Z"
                     )
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     expect_enum_value = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else if followed_by_colon {
                     push_span(&mut out, start, i, SemanticTokenKind::Attr);
                     expect_import_kind = false;
                     after_on = false;
-                    expect_enum_value =
-                        lang == LanguageKind::Dmk && matches!(word, "hit" | "attach" | "mode");
+                    expect_enum_value = lang == LanguageKind::Dmk
+                        && matches!(word, "hit" | "attach" | "mode" | "axis");
                     after_list_dot = false;
+                    after_dot = false;
                 } else if lang == LanguageKind::Dmk && word == "list" && followed_by_dot {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else if is_keyword(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                     expect_decl_title = is_decl_head(word, lang);
@@ -306,44 +346,56 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     }
                     expect_enum_value = false;
                     after_list_dot = false;
-                } else if is_builtin(word, lang) {
+                    after_dot = false;
+                } else if is_builtin(word, lang)
+                    && (followed_by_paren
+                        || (lang == LanguageKind::Dmk
+                            && matches!(word, "wall_hit" | "spawn" | "expire")))
+                {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else if lang == LanguageKind::Dmk
                     && matches!(word, "pi" | "PI" | "tau" | "TAU" | "e" | "E")
+                    && !declared_syms.contains(word)
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Number);
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
                     after_list_dot = false;
-                } else if lang == LanguageKind::Dmk
-                    && (is_all_caps_const(word) || declared_consts.contains(word))
+                    after_dot = false;
+                } else if declared_syms.contains(word)
+                    || (lang == LanguageKind::Dmk && is_all_caps_const(word))
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Title);
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
                     after_list_dot = false;
+                    after_dot = false;
                 } else {
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
                     after_list_dot = false;
+                    after_dot = false;
                 }
                 continue;
             }
 
-            if b == b'.' && lang == LanguageKind::Dmk {
+            if b == b'.' && lang == LanguageKind::Dmk && bytes.get(i + 1) != Some(&b'.') {
                 let prev_is_list = i >= 4
                     && &line[i - 4..i] == "list"
                     && (i == 4 || !(bytes[i - 5].is_ascii_alphanumeric() || bytes[i - 5] == b'_'));
                 after_list_dot = prev_is_list;
+                after_dot = !prev_is_list;
             } else {
                 after_list_dot = false;
+                after_dot = false;
             }
 
             if b == b'{' {
@@ -403,24 +455,36 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
     out
 }
 
-fn collect_dmk_const_and_import_names(source: &str) -> std::collections::HashSet<String> {
+fn collect_declared_symbols(
+    source: &str,
+    lang: LanguageKind,
+) -> std::collections::HashSet<String> {
     let mut set = std::collections::HashSet::new();
+    let prefixes: &[&str] = match lang {
+        LanguageKind::Dmk => &["let ", "fn ", "shot ", "behavior ", "emitter "],
+        LanguageKind::World => &["solid ", "entity "],
+    };
     for raw in source.lines() {
         let trimmed = raw.split("//").next().unwrap_or(raw).trim();
-        if let Some(rest) = trimmed.strip_prefix("let ") {
-            let ident = rest
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .next()
-                .unwrap_or("");
-            if !ident.is_empty() {
-                set.insert(ident.to_owned());
+        for kw in prefixes {
+            if let Some(rest) = trimmed.strip_prefix(kw) {
+                let ident = rest
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or("");
+                if !ident.is_empty() {
+                    set.insert(ident.to_owned());
+                }
+                break;
             }
         }
     }
-    for (syms, _) in crate::navigation::extract_use_imports(source) {
-        if let Some(list) = syms {
-            for sym in list {
-                set.insert(sym);
+    if lang == LanguageKind::Dmk {
+        for (syms, _) in crate::navigation::extract_use_imports(source) {
+            if let Some(list) = syms {
+                for sym in list {
+                    set.insert(sym);
+                }
             }
         }
     }
@@ -573,6 +637,15 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "cos_deg"
                 | "tan_deg"
                 | "atan2"
+                | "abs"
+                | "floor"
+                | "ceil"
+                | "round"
+                | "min"
+                | "max"
+                | "exp"
+                | "ln"
+                | "mod"
                 | "pow"
                 | "sqrt"
                 | "lerp"

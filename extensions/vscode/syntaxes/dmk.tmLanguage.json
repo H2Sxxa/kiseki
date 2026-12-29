@@ -108,11 +108,19 @@
         },
         {
           "name": "support.function.trigger.dmk",
-          "match": "\\b(enter|exit|time|spell_time|stop|speed|speed_scale|omega|omega_scale|reflect|homing|burst|turn|color|emissive|scale|scale_rate|reset|kill|cycle|envelope)\\b(?=\\s*\\()"
+          "match": "\\b(enter|exit|time|spell_time|every|stop|speed|speed_scale|omega|omega_scale|reflect|homing|burst|turn|color|emissive|scale|scale_rate|reset|kill|cycle|envelope)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.color.dmk",
-          "match": "\\b(rgb|rgba|hsv|hsva|hex|sin|cos|tan|sin_deg|cos_deg|tan_deg|atan2|pow|sqrt|lerp|clamp|smoothstep|fract|sign|len|norm|dot|cross|rad|deg|hash|hash01)\\b(?=\\s*\\()"
+          "match": "\\b(rgb|rgba|hsv|hsva|hex|abs|floor|ceil|round|min|max|exp|ln|mod|sin|cos|tan|sin_deg|cos_deg|tan_deg|atan2|pow|sqrt|lerp|clamp|smoothstep|fract|sign|len|norm|dot|cross|rad|deg|hash|hash01)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.list.dmk",
+          "match": "\\blist\\.(rev|slice|range|fill|len)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "constant.language.dmk",
+          "match": "\\b(pi|PI|tau|TAU|e|E|wall_hit|spawn|expire)\\b"
         }
       ]
     },

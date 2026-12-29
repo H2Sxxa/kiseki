@@ -162,6 +162,8 @@ main(seed = 0.0) {
     assert_eq!(find(17, "horizontal"), SemanticTokenKind::Built);
     assert_eq!(find(18, "main"), SemanticTokenKind::Keyword);
     assert_eq!(find(18, "seed"), SemanticTokenKind::Attr);
+    assert_eq!(find(20, "foo"), SemanticTokenKind::Title);
+    assert_eq!(find(20, "my_beh"), SemanticTokenKind::Title);
     // Ensure `0..=18` splits into two separate Number tokens (`0` and `18`), not one `0..=18` token.
     let range_nums: Vec<(u32, u32)> = tokens
         .iter()
