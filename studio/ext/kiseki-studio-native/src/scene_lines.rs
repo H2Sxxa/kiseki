@@ -354,34 +354,61 @@ fn push_plane_wireframe(
         n[0] * u[1] - n[1] * u[0],
     ];
     let origin = [n[0] * offset, n[1] * offset, n[2] * offset];
-    let half = 6.0_f64;
-    let grid_col = [col[0], col[1], col[2], col[3] * 0.45];
 
-    for step in -3_i32..=3 {
-        let d = (step as f64) * 2.0;
-        let a = [
-            origin[0] + u[0] * d - v[0] * half,
-            origin[1] + u[1] * d - v[1] * half,
-            origin[2] + u[2] * d - v[2] * half,
-        ];
-        let b = [
-            origin[0] + u[0] * d + v[0] * half,
-            origin[1] + u[1] * d + v[1] * half,
-            origin[2] + u[2] * d + v[2] * half,
-        ];
-        push_line(out, cam, a, b, if step.abs() == 3 { col } else { grid_col });
+    // 45-degree diagonal hatch basis (d = line direction, p = spacing direction).
+    let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+    let d = [
+        (u[0] + v[0]) * inv_sqrt2,
+        (u[1] + v[1]) * inv_sqrt2,
+        (u[2] + v[2]) * inv_sqrt2,
+    ];
+    let p = [
+        (u[0] - v[0]) * inv_sqrt2,
+        (u[1] - v[1]) * inv_sqrt2,
+        (u[2] - v[2]) * inv_sqrt2,
+    ];
 
-        let c = [
-            origin[0] + v[0] * d - u[0] * half,
-            origin[1] + v[1] * d - u[1] * half,
-            origin[2] + v[2] * d - u[2] * half,
-        ];
-        let e = [
-            origin[0] + v[0] * d + u[0] * half,
-            origin[1] + v[1] * d + u[1] * half,
-            origin[2] + v[2] * d + u[2] * half,
-        ];
-        push_line(out, cam, c, e, if step.abs() == 3 { col } else { grid_col });
+    // Infinite half-space indicator: parallel diagonal hatch lines with radial fade (no box border).
+    const RADIUS: f64 = 16.0;
+    const SPACING: f64 = 1.5;
+    const SEGS: usize = 6;
+    let base_a = col[3] * 0.55;
+    let max_idx = (RADIUS / SPACING).floor() as i32;
+
+    for idx in -max_idx..=max_idx {
+        let k = (idx as f64) * SPACING;
+        let rem = RADIUS * RADIUS - k * k;
+        if rem <= 1e-4 {
+            continue;
+        }
+        let half_chord = rem.sqrt();
+        for seg in 0..SEGS {
+            let t0 = -half_chord + (2.0 * half_chord) * (seg as f64 / SEGS as f64);
+            let t1 = -half_chord + (2.0 * half_chord) * ((seg + 1) as f64 / SEGS as f64);
+            let a0 = base_a * radial_fade(k, t0, RADIUS);
+            let a1 = base_a * radial_fade(k, t1, RADIUS);
+            if a0 <= 0.002 && a1 <= 0.002 {
+                continue;
+            }
+            let pt0 = [
+                origin[0] + p[0] * k + d[0] * t0,
+                origin[1] + p[1] * k + d[1] * t0,
+                origin[2] + p[2] * k + d[2] * t0,
+            ];
+            let pt1 = [
+                origin[0] + p[0] * k + d[0] * t1,
+                origin[1] + p[1] * k + d[1] * t1,
+                origin[2] + p[2] * k + d[2] * t1,
+            ];
+            push_line_gradient(
+                out,
+                cam,
+                pt0,
+                pt1,
+                [col[0], col[1], col[2], a0],
+                [col[0], col[1], col[2], a1],
+            );
+        }
     }
 
     // Outward normal indicator arrow at plane center.
