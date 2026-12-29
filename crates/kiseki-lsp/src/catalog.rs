@@ -1885,6 +1885,101 @@ pub fn find_keyword(lang: LanguageKind, name: &str) -> Option<&'static KeywordSp
     list.iter().find(|k| k.name == name)
 }
 
+/// Generates a complete, up-to-date Markdown API reference directly from the canonical LSP
+/// catalog (`DMK_CALLS`/`DMK_KEYWORDS` or `WORLD_CALLS`/`WORLD_KEYWORDS`) so Studio docs and
+/// external guides never drift out of sync with the language.
+pub fn render_reference_markdown(lang: LanguageKind) -> String {
+    let mut out = String::new();
+    match lang {
+        LanguageKind::Dmk => {
+            out.push_str("\n---\n\n## Complete `.dmk` API Reference (Auto-Generated from LSP)\n\n");
+            let sections: &[(&str, &[&str])] = &[
+                ("Trajectories", &["trajectory"]),
+                ("Hitboxes (SDF & CSG)", &["sdf"]),
+                ("Spawn Patterns & Emission", &["pattern", "emission"]),
+                ("Colors & Lifecycle", &["color", "field"]),
+                ("Trigger Events & Effects", &["trigger"]),
+                ("Math & Vector Helpers", &["math"]),
+            ];
+            for (title, cats) in sections {
+                render_call_section(&mut out, title, DMK_CALLS, cats);
+            }
+            render_keyword_sections(
+                &mut out,
+                DMK_KEYWORDS,
+                &[
+                    ("Modules, Declarations & Control Flow", &["Module", "Contract", "Declaration", "Composition", "Loop", "Conditional", "Annotation", "Studio Directive"]),
+                    ("Trigger Events & Behavior Effects", &["Trigger", "Trigger Event", "Effect", "SDF", "Shot Field", "Attachment", "Hit Policy", "Pattern"]),
+                    ("List Namespace, Math Builtins & Constants", &["Namespace", "Math Builtin", "Vector Math", "Math / List", "Math Constant"]),
+                ],
+            );
+        }
+        LanguageKind::World => {
+            out.push_str("\n---\n\n## Complete `.world` API Reference (Auto-Generated from LSP)\n\n");
+            let sections: &[(&str, &[&str])] = &[
+                ("3D Analytical Colliders", &["collider"]),
+                ("Entity Motion Paths", &["entity_path"]),
+                ("Timeline Actions", &["action"]),
+            ];
+            for (title, cats) in sections {
+                render_call_section(&mut out, title, WORLD_CALLS, cats);
+            }
+            render_keyword_sections(
+                &mut out,
+                WORLD_KEYWORDS,
+                &[("World Declarations & Statements", &["World", "Timeline", "Action"])],
+            );
+        }
+    }
+    out
+}
+
+fn render_call_section(out: &mut String, title: &str, calls: &[CallSpec], categories: &[&str]) {
+    let items: Vec<&CallSpec> = calls
+        .iter()
+        .filter(|c| categories.contains(&c.category))
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    out.push_str(&format!("### {title}\n\n"));
+    out.push_str("| Primitive | Signature | Summary |\n| :--- | :--- | :--- |\n");
+    for spec in items {
+        let sig = spec
+            .signature
+            .map(str::to_owned)
+            .unwrap_or_else(|| spec.name.to_owned());
+        let summary = spec.summary.replace('\n', " · ").replace('|', "\\|");
+        let sig_esc = sig.replace('|', "\\|");
+        out.push_str(&format!("| `{}` | `{}` | {} |\n", spec.name, sig_esc, summary));
+    }
+    out.push('\n');
+}
+
+fn render_keyword_sections(
+    out: &mut String,
+    keywords: &[KeywordSpec],
+    groups: &[(&str, &[&str])],
+) {
+    for (title, badges) in groups {
+        let items: Vec<&KeywordSpec> = keywords
+            .iter()
+            .filter(|k| badges.contains(&k.badge))
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("### {title}\n\n"));
+        out.push_str("| Keyword | Signature | Summary |\n| :--- | :--- | :--- |\n");
+        for kw in items {
+            let sig_esc = kw.signature.replace('|', "\\|");
+            let summary = kw.summary.replace('\n', " · ").replace('|', "\\|");
+            out.push_str(&format!("| `{}` | `{}` | {} |\n", kw.name, sig_esc, summary));
+        }
+        out.push('\n');
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

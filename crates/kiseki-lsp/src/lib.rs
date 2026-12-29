@@ -14,6 +14,7 @@ pub mod navigation;
 pub mod signature;
 pub mod tokens;
 
+pub use catalog::render_reference_markdown;
 pub use completion::{complete_dmk, complete_world, strip_lsp_snippet};
 pub use diagnostics::{diagnose_dmk, diagnose_dmk_with_path, diagnose_world};
 pub use hints::{ParamHintSpan, param_hints};
