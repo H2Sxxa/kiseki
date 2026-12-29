@@ -97,6 +97,61 @@ pub fn compile_dmk_to_kir_with_params(
     Ok(program.encode()?)
 }
 
+/// Compiles `.dmk` source into a [`KirProgram`] with relative `use ... from "./..."` resolution.
+pub fn compile_dmk_to_program_with_resolver(
+    source: &str,
+    current_path: &str,
+    budget: CompileBudget,
+    params: &HashMap<String, f64>,
+    resolver: &dyn crate::resolver::ModuleResolver,
+) -> Result<KirProgram, DslError> {
+    let module = crate::parser::parse_dmk_with_resolver(source, current_path, params, resolver)?;
+    lower_module_with_budget(&module, budget)
+}
+
+/// Compiles `.dmk` source into versioned `.kir` binary bytes with relative module resolution.
+pub fn compile_dmk_to_kir_with_resolver(
+    source: &str,
+    current_path: &str,
+    budget: CompileBudget,
+    params: &HashMap<String, f64>,
+    resolver: &dyn crate::resolver::ModuleResolver,
+) -> Result<Vec<u8>, DslError> {
+    let program =
+        compile_dmk_to_program_with_resolver(source, current_path, budget, params, resolver)?;
+    Ok(program.encode()?)
+}
+
+/// Reads and compiles a `.dmk` file on disk into a [`KirProgram`] using [`crate::resolver::FsModuleResolver`].
+pub fn compile_file_to_program(
+    path: &std::path::Path,
+    budget: CompileBudget,
+    params: &HashMap<String, f64>,
+) -> Result<KirProgram, DslError> {
+    let path_str = path.to_string_lossy().replace('\\', "/");
+    let source = std::fs::read_to_string(path).map_err(|err| DslError::Parse {
+        line: 1,
+        message: format!("failed to read '{path_str}': {err}"),
+    })?;
+    compile_dmk_to_program_with_resolver(
+        &source,
+        &path_str,
+        budget,
+        params,
+        &crate::resolver::FsModuleResolver,
+    )
+}
+
+/// Reads and compiles a `.dmk` file on disk into versioned `.kir` bytes using [`crate::resolver::FsModuleResolver`].
+pub fn compile_file_to_kir(
+    path: &std::path::Path,
+    budget: CompileBudget,
+    params: &HashMap<String, f64>,
+) -> Result<Vec<u8>, DslError> {
+    let program = compile_file_to_program(path, budget, params)?;
+    Ok(program.encode()?)
+}
+
 /// Lowers a parsed [`DmkModule`] into a [`KirProgram`] with deduplicated shared curve templates
 /// and compact parametric [`EmitOp`] instructions using [`CompileBudget::default()`].
 pub fn lower_module(module: &DmkModule) -> Result<KirProgram, DslError> {

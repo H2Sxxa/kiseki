@@ -6,7 +6,7 @@ use kiseki_ir::{AppearancePatch, LifecycleAction, TriggerPatch, TriggerRule};
 
 use crate::ast::{ShotDecl, SpellTrigger};
 use crate::error::DslError;
-use crate::parser::const_expr::{ConstEnv, ConstVal};
+use crate::parser::const_expr::ConstEnv;
 use crate::parser::control::{find_matching_brace, parse_for_header, resolve_if_chain};
 use crate::parser::{
     EvalEnv, ParamDef, bind_template_args, parse_local_let_decl, parse_param_list,
@@ -25,7 +25,7 @@ const TIME_EPSILON: f64 = 1e-9;
 pub(crate) struct BehaviorTemplate {
     pub(crate) name: String,
     pub(crate) params: Vec<ParamDef>,
-    pub(crate) start_idx: usize,
+    pub(crate) body_lines: Vec<(usize, String)>,
 }
 
 /// Resolved compile-time behavior value (triggers, bursts, and global spell-clock triggers).
@@ -76,11 +76,15 @@ pub(crate) fn parse_behavior_template(
         } else if text == "}" {
             depth -= 1;
             if depth == 0 {
+                let body_lines = lines[start_idx..idx]
+                    .iter()
+                    .map(|(ln, s)| (*ln, (*s).to_owned()))
+                    .collect();
                 return Ok((
                     BehaviorTemplate {
                         name,
                         params,
-                        start_idx,
+                        body_lines,
                     },
                     idx,
                 ));
@@ -119,7 +123,12 @@ pub(crate) fn instantiate_behavior(
         consts,
         env,
     )?;
-    let (val, _) = parse_behavior_body(env.lines, tmpl.start_idx, &local_consts, env)?;
+    let line_refs: Vec<(usize, &str)> = tmpl
+        .body_lines
+        .iter()
+        .map(|(ln, s)| (*ln, s.as_str()))
+        .collect();
+    let (val, _) = parse_behavior_body(&line_refs, 0, &local_consts, env)?;
     Ok(val)
 }
 
@@ -226,10 +235,10 @@ fn parse_behavior_range(
             parse_local_let_decl(rest.trim(), line_no, &mut local_consts, env)?;
             idx += 1;
         } else if text.starts_with("for ") {
-            let (var, start_i, end_i, close_idx) = parse_for_header(lines, idx, &local_consts)?;
-            for iter_val in start_i..end_i {
+            let (var, iter_vals, close_idx) = parse_for_header(lines, idx, &local_consts, env)?;
+            for iter_val in iter_vals {
                 let mut iter_consts = local_consts.clone();
-                iter_consts.insert(var.clone(), ConstVal::Scalar(iter_val as f64));
+                iter_consts.insert(var.clone(), iter_val);
                 parse_behavior_range(lines, idx + 1, close_idx, &iter_consts, env, result)?;
             }
             idx = close_idx + 1;

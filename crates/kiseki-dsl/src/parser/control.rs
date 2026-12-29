@@ -95,24 +95,25 @@ pub(crate) fn resolve_if_chain(
     }
 }
 
-/// Parses `for <var> in <start>..<end> {`, returning `(var, start_i, end_i, close_idx)`.
+/// Parses `for <var> in <range_or_list> {`, returning `(var, iter_values, close_idx)`.
 pub(crate) fn parse_for_header(
     lines: &[(usize, &str)],
     start_idx: usize,
     consts: &ConstEnv,
-) -> Result<(String, i64, i64, usize), DslError> {
+    env: &mut crate::parser::EvalEnv<'_>,
+) -> Result<(String, Vec<crate::parser::const_expr::ConstVal>, usize), DslError> {
     let (header_line, header) = lines[start_idx];
     let rest = header
         .strip_prefix("for ")
         .and_then(|s| s.strip_suffix('{'))
         .ok_or_else(|| DslError::Parse {
             line: header_line,
-            message: format!("expected 'for <var> in <start>..<end> {{', found '{header}'"),
+            message: format!("expected 'for <var> in <range|list> {{', found '{header}'"),
         })?
         .trim();
-    let (var_raw, range_raw) = rest.split_once(" in ").ok_or_else(|| DslError::Parse {
+    let (var_raw, iter_raw) = rest.split_once(" in ").ok_or_else(|| DslError::Parse {
         line: header_line,
-        message: format!("expected 'for <var> in <start>..<end> {{', found '{header}'"),
+        message: format!("expected 'for <var> in <range|list> {{', found '{header}'"),
     })?;
     let var = var_raw.trim();
     if var.is_empty()
@@ -124,45 +125,78 @@ pub(crate) fn parse_for_header(
             message: format!("invalid loop variable '{var}'"),
         });
     }
-    let (start_expr, end_expr, inclusive) = if let Some((s, e)) = range_raw.split_once("..=") {
-        (s, e, true)
-    } else if let Some((s, e)) = range_raw.split_once("..") {
-        (s, e, false)
+    let iter_trimmed = iter_raw.trim();
+    let values = if let Some((start_expr, end_expr, inclusive)) = split_top_level_range(iter_trimmed) {
+        let start_f = parse_f64(start_expr.trim(), header_line, consts)?;
+        let end_f = parse_f64(end_expr.trim(), header_line, consts)?;
+        let start_i = start_f.round() as i64;
+        let raw_end_i = end_f.round() as i64;
+        let end_i = if inclusive {
+            raw_end_i.checked_add(1).ok_or_else(|| DslError::Parse {
+                line: header_line,
+                message: format!("for loop inclusive end {raw_end_i} overflows"),
+            })?
+        } else {
+            raw_end_i
+        };
+        if end_i < start_i {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: format!("for loop range {start_i}..{end_i} has end < start"),
+            });
+        }
+        if end_i - start_i > MAX_FOR_ITERATIONS {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: format!(
+                    "for loop exceeds compile-time cap ({} > {MAX_FOR_ITERATIONS})",
+                    end_i - start_i
+                ),
+            });
+        }
+        (start_i..end_i)
+            .map(|v| crate::parser::const_expr::ConstVal::Scalar(v as f64))
+            .collect()
     } else {
-        return Err(DslError::Parse {
-            line: header_line,
-            message: format!(
-                "expected '<start>..<end>' or '<start>..=<end>' range in for loop, found '{range_raw}'"
-            ),
-        });
+        let items = crate::parser::values::eval_list_expr(iter_trimmed, consts, env, header_line)?;
+        if items.len() as i64 > MAX_FOR_ITERATIONS {
+            return Err(DslError::Parse {
+                line: header_line,
+                message: format!(
+                    "for loop exceeds compile-time cap ({} > {MAX_FOR_ITERATIONS})",
+                    items.len()
+                ),
+            });
+        }
+        items
     };
-    let start_f = parse_f64(start_expr.trim(), header_line, consts)?;
-    let end_f = parse_f64(end_expr.trim(), header_line, consts)?;
-    let start_i = start_f.round() as i64;
-    let raw_end_i = end_f.round() as i64;
-    let end_i = if inclusive {
-        raw_end_i.checked_add(1).ok_or_else(|| DslError::Parse {
-            line: header_line,
-            message: format!("for loop inclusive end {raw_end_i} overflows"),
-        })?
-    } else {
-        raw_end_i
-    };
-    if end_i < start_i {
-        return Err(DslError::Parse {
-            line: header_line,
-            message: format!("for loop range {start_i}..{end_i} has end < start"),
-        });
-    }
-    if end_i - start_i > MAX_FOR_ITERATIONS {
-        return Err(DslError::Parse {
-            line: header_line,
-            message: format!(
-                "for loop exceeds compile-time cap ({} > {MAX_FOR_ITERATIONS})",
-                end_i - start_i
-            ),
-        });
-    }
     let close_idx = find_matching_brace(lines, start_idx)?;
-    Ok((var.to_owned(), start_i, end_i, close_idx))
+    Ok((var.to_owned(), values, close_idx))
+}
+
+/// Splits a top-level `start..=end` or `start..end` range operator outside brackets/parens/braces,
+/// ignoring `...` spread tokens.
+fn split_top_level_range(input: &str) -> Option<(&str, &str, bool)> {
+    let bytes = input.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'.' if depth == 0 && i + 1 < bytes.len() && bytes[i + 1] == b'.' => {
+                if i + 2 < bytes.len() && bytes[i + 2] == b'.' {
+                    i += 3;
+                    continue;
+                }
+                if i + 2 < bytes.len() && bytes[i + 2] == b'=' {
+                    return Some((&input[..i], &input[i + 3..], true));
+                }
+                return Some((&input[..i], &input[i + 2..], false));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }

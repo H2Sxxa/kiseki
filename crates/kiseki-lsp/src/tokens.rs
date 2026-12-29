@@ -352,7 +352,9 @@ fn is_keyword(word: &str, lang: LanguageKind) -> bool {
     match lang {
         LanguageKind::Dmk => matches!(
             word,
-            "let"
+            "use"
+                | "from"
+                | "let"
                 | "fn"
                 | "extern"
                 | "shot"

@@ -4,10 +4,10 @@ use kiseki_ir::{AttachMode, ColorCycle, ColorCycleMode, HitPolicy, LifecycleEnve
 
 use crate::ast::{SdfExpr, ShotDecl, TrajectoryExpr};
 use crate::error::DslError;
-use crate::parser::const_expr::ConstEnv;
+use crate::parser::const_expr::{ConstEnv, ConstVal};
 use crate::parser::expr::{parse_sdf_expr, parse_trajectory_expr};
 use crate::parser::{
-    EvalEnv, ParamDef, bind_template_args, parse_color, parse_color_or_cycle, parse_f32, parse_f64,
+    EvalEnv, ParamDef, bind_template_args, parse_color_or_cycle, parse_f32, parse_f64,
     parse_local_let_decl, parse_param_list, resolve_shot_expr, split_top_level, strip_call,
 };
 
@@ -16,7 +16,7 @@ use crate::parser::{
 pub(crate) struct ShotTemplate {
     pub(crate) name: String,
     pub(crate) params: Vec<ParamDef>,
-    pub(crate) start_idx: usize,
+    pub(crate) body_lines: Vec<(usize, String)>,
 }
 
 /// Checks if `lines[start_idx]` declares a parameterized `shot name(p1, ...) { ... }`.
@@ -40,11 +40,15 @@ pub(crate) fn try_parse_shot_template(
         } else if text == "}" {
             depth -= 1;
             if depth == 0 {
+                let body_lines = lines[start_idx..idx]
+                    .iter()
+                    .map(|(ln, s)| (*ln, (*s).to_owned()))
+                    .collect();
                 return Ok(Some((
                     ShotTemplate {
                         name,
                         params,
-                        start_idx,
+                        body_lines,
                     },
                     idx,
                 )));
@@ -85,14 +89,306 @@ pub(crate) fn instantiate_shot_call(
     )?;
 
     let synthetic_name = format!("__inst_{name}_{}", env.shots.len());
+    let line_refs: Vec<(usize, &str)> = tmpl
+        .body_lines
+        .iter()
+        .map(|(ln, s)| (*ln, s.as_str()))
+        .collect();
     let (decl, _) = parse_shot_block(
-        env.lines,
-        tmpl.start_idx,
+        &line_refs,
+        0,
         Some(synthetic_name.clone()),
         &local_consts,
         env,
     )?;
     env.shots.push(decl);
+    Ok(synthetic_name)
+}
+
+struct ShotFieldState {
+    trajectory: Option<TrajectoryExpr>,
+    sdf: Option<SdfExpr>,
+    bounding_radius: Option<f64>,
+    lifetime: f64,
+    color_rgba: [f32; 4],
+    emissive: f32,
+    asset_symbol: Option<String>,
+    attach_mode: AttachMode,
+    explicit_attach: bool,
+    anchor_symbol: Option<String>,
+    color_cycle: Option<ColorCycle>,
+    envelope: Option<LifecycleEnvelope>,
+    hit_policy: HitPolicy,
+    scale: ScaleSpec,
+    spin_rad: f32,
+    allow_anchor_override: bool,
+}
+
+impl ShotFieldState {
+    fn from_inherited(inherited: Option<&ShotDecl>) -> Self {
+        Self {
+            trajectory: inherited.map(|b| b.trajectory.clone()),
+            sdf: inherited.map(|b| b.sdf.clone()),
+            bounding_radius: inherited.and_then(|b| b.bounding_radius),
+            lifetime: inherited.map_or(5.0, |b| b.lifetime),
+            color_rgba: inherited.map_or([1.0, 1.0, 1.0, 1.0], |b| b.color_rgba),
+            emissive: inherited.map_or(1.0, |b| b.emissive),
+            asset_symbol: inherited.and_then(|b| b.asset_symbol.clone()),
+            attach_mode: inherited.map_or(AttachMode::Default, |b| b.attach_mode),
+            explicit_attach: false,
+            anchor_symbol: inherited.and_then(|b| b.anchor_symbol.clone()),
+            color_cycle: inherited.and_then(|b| b.color_cycle),
+            envelope: inherited.and_then(|b| b.envelope),
+            hit_policy: inherited.map_or(HitPolicy::Despawn, |b| b.hit_policy),
+            scale: inherited.map_or(ScaleSpec::IDENTITY, |b| b.scale),
+            spin_rad: inherited.map_or(0.0, |b| b.spin_rad),
+            allow_anchor_override: inherited.is_some(),
+        }
+    }
+
+    fn apply_field(
+        &mut self,
+        shot_name: &str,
+        key: &str,
+        value: &str,
+        line_no: usize,
+        consts: &ConstEnv,
+    ) -> Result<(), DslError> {
+        match key {
+            "trajectory" => self.trajectory = Some(parse_trajectory_expr(value, line_no, consts)?),
+            "sdf" => self.sdf = Some(parse_sdf_expr(value, line_no, consts)?),
+            "radius" => self.bounding_radius = Some(parse_f64(value, line_no, consts)?),
+            "lifetime" => {
+                let (lt, env_opt) = parse_lifetime_or_envelope(value, line_no, consts)?;
+                self.lifetime = lt;
+                self.envelope = env_opt;
+            }
+            "color" => {
+                let (rgba, cycle_opt) = parse_color_or_cycle(value, line_no, consts)?;
+                self.color_rgba = rgba;
+                self.color_cycle = cycle_opt;
+            }
+            "hit" => self.hit_policy = parse_hit_policy(value, line_no)?,
+            "scale" => {
+                let s = parse_f32(value, line_no, consts)?;
+                if !s.is_finite() || s <= 0.0 {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "shot 'scale' must be finite and > 0".to_owned(),
+                    });
+                }
+                self.scale.base = s;
+            }
+            "scale_rate" => {
+                let r = parse_f32(value, line_no, consts)?;
+                if !r.is_finite() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "shot 'scale_rate' must be finite".to_owned(),
+                    });
+                }
+                self.scale.rate = r;
+            }
+            "spin" => {
+                let deg = parse_f32(value, line_no, consts)?;
+                if !deg.is_finite() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "shot 'spin' must be finite (degrees/sec)".to_owned(),
+                    });
+                }
+                self.spin_rad = deg.to_radians();
+            }
+            "emissive" => self.emissive = parse_f32(value, line_no, consts)?,
+            "asset" => self.asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
+            "attach" => {
+                let parsed = parse_attach_mode(value, line_no)?;
+                if parsed == AttachMode::World && self.anchor_symbol.is_some() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "cannot combine 'attach: world' with an explicit anchor/spawn_origin symbol".to_owned(),
+                    });
+                }
+                self.attach_mode = parsed;
+                self.explicit_attach = true;
+            }
+            "anchor" | "spawn_origin" => {
+                let sym = parse_symbol(value, key, line_no)?;
+                if self.anchor_symbol.is_some() && !self.allow_anchor_override {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!(
+                            "shot '{shot_name}' already specifies an anchor or spawn_origin"
+                        ),
+                    });
+                }
+                let implied = if key == "anchor" {
+                    AttachMode::Follow
+                } else {
+                    AttachMode::Spawn
+                };
+                if self.explicit_attach && self.attach_mode != implied {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: format!(
+                            "'{key}: {value}' conflicts with explicit 'attach:' mode"
+                        ),
+                    });
+                }
+                self.attach_mode = implied;
+                self.anchor_symbol = Some(sym);
+            }
+            "aim" => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "'aim:' was removed in v0.2; use a behavior with 'on spawn { homing(target, spd) }'"
+                        .to_owned(),
+                });
+            }
+            "color_cycle" => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "'color_cycle:' was removed in v0.2; use 'color: cycle([...], freq: <hz>, mode: smooth|step)'"
+                        .to_owned(),
+                });
+            }
+            "envelope" => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "'envelope:' was removed in v0.2; use 'lifetime: envelope(<total>, telegraph: ..., expand: ..., collapse: ...)'"
+                        .to_owned(),
+                });
+            }
+            _ => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!("unknown shot field '{key}'"),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn into_shot_decl(
+        self,
+        name: String,
+        line: usize,
+        triggers: Vec<kiseki_ir::TriggerRule>,
+        spell_triggers: Vec<crate::ast::SpellTrigger>,
+        bursts: Vec<(f64, String)>,
+    ) -> Result<ShotDecl, DslError> {
+        let trajectory = self.trajectory.ok_or_else(|| DslError::MissingField {
+            shot: name.clone(),
+            field: "trajectory",
+        })?;
+        let sdf = self.sdf.ok_or_else(|| DslError::MissingField {
+            shot: name.clone(),
+            field: "sdf",
+        })?;
+        Ok(ShotDecl {
+            name,
+            line,
+            trajectory,
+            sdf,
+            bounding_radius: self.bounding_radius,
+            lifetime: self.lifetime,
+            color_rgba: self.color_rgba,
+            emissive: self.emissive,
+            asset_symbol: self.asset_symbol,
+            attach_mode: self.attach_mode,
+            anchor_symbol: self.anchor_symbol,
+            triggers,
+            spell_triggers,
+            color_cycle: self.color_cycle,
+            envelope: self.envelope,
+            hit_policy: self.hit_policy,
+            scale: self.scale,
+            spin_rad: self.spin_rad,
+            bursts,
+        })
+    }
+}
+
+/// Applies inline field overrides (`base_shot { color: ..., scale: ... }`) to a resolved shot,
+/// returning a deduplicated synthetic shot identifier.
+pub(crate) fn apply_inline_shot_override(
+    base_expr: &str,
+    fields_inner: &str,
+    line_no: usize,
+    consts: &ConstEnv,
+    env: &mut EvalEnv<'_>,
+) -> Result<String, DslError> {
+    let base_name = resolve_shot_expr(base_expr, line_no, consts, env)?;
+    let base_shot = env
+        .shots
+        .iter()
+        .find(|s| s.name == base_name)
+        .cloned()
+        .ok_or_else(|| DslError::UnknownShot {
+            name: base_name.clone(),
+            line: line_no,
+        })?;
+
+    let mut state = ShotFieldState::from_inherited(Some(&base_shot));
+    let mut applied_any = false;
+    for raw_entry in split_top_level(fields_inner, ',') {
+        for sub_entry in raw_entry.split('\n') {
+            let trimmed = sub_entry.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let (key, value) = trimmed.split_once(':').ok_or_else(|| DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "expected 'field: value' inside inline shot override, found '{trimmed}'"
+                ),
+            })?;
+            state.apply_field(&base_shot.name, key.trim(), value.trim(), line_no, consts)?;
+            applied_any = true;
+        }
+    }
+    if !applied_any {
+        return Ok(base_shot.name);
+    }
+
+    let logical_base = base_shot
+        .name
+        .strip_prefix("__inst_")
+        .and_then(|s| s.rsplit_once('_').map(|(p, _)| p))
+        .unwrap_or(&base_shot.name);
+    let synthetic_name = format!("__inst_{logical_base}_{}", env.shots.len());
+    let candidate = state.into_shot_decl(
+        synthetic_name.clone(),
+        line_no,
+        base_shot.triggers,
+        base_shot.spell_triggers,
+        base_shot.bursts,
+    )?;
+
+    // Deduplicate against existing shots with identical physical/visual properties.
+    if let Some(existing) = env.shots.iter().find(|s| {
+        s.trajectory == candidate.trajectory
+            && s.sdf == candidate.sdf
+            && s.bounding_radius == candidate.bounding_radius
+            && s.lifetime == candidate.lifetime
+            && s.color_rgba == candidate.color_rgba
+            && s.emissive == candidate.emissive
+            && s.asset_symbol == candidate.asset_symbol
+            && s.attach_mode == candidate.attach_mode
+            && s.anchor_symbol == candidate.anchor_symbol
+            && s.triggers == candidate.triggers
+            && s.spell_triggers == candidate.spell_triggers
+            && s.color_cycle == candidate.color_cycle
+            && s.envelope == candidate.envelope
+            && s.hit_policy == candidate.hit_policy
+            && s.scale == candidate.scale
+            && s.spin_rad == candidate.spin_rad
+            && s.bursts == candidate.bursts
+    }) {
+        return Ok(existing.name.clone());
+    }
+
+    env.shots.push(candidate);
     Ok(synthetic_name)
 }
 
@@ -123,23 +419,7 @@ pub(crate) fn parse_shot_block(
         }
         None => None,
     };
-    let inherited = inherited_owned.as_ref();
-
-    let mut trajectory: Option<TrajectoryExpr> = inherited.map(|b| b.trajectory.clone());
-    let mut sdf: Option<SdfExpr> = inherited.map(|b| b.sdf.clone());
-    let mut bounding_radius: Option<f64> = inherited.and_then(|b| b.bounding_radius);
-    let mut lifetime: f64 = inherited.map_or(5.0, |b| b.lifetime);
-    let mut color_rgba: [f32; 4] = inherited.map_or([1.0, 1.0, 1.0, 1.0], |b| b.color_rgba);
-    let mut emissive: f32 = inherited.map_or(1.0, |b| b.emissive);
-    let mut asset_symbol: Option<String> = inherited.and_then(|b| b.asset_symbol.clone());
-    let mut attach_mode = inherited.map_or(AttachMode::Default, |b| b.attach_mode);
-    let mut explicit_attach = false;
-    let mut anchor_symbol: Option<String> = inherited.and_then(|b| b.anchor_symbol.clone());
-    let mut color_cycle: Option<ColorCycle> = inherited.and_then(|b| b.color_cycle);
-    let mut envelope: Option<LifecycleEnvelope> = inherited.and_then(|b| b.envelope);
-    let mut hit_policy: HitPolicy = inherited.map_or(HitPolicy::Despawn, |b| b.hit_policy);
-    let mut scale: ScaleSpec = inherited.map_or(ScaleSpec::IDENTITY, |b| b.scale);
-    let mut spin_rad: f32 = inherited.map_or(0.0, |b| b.spin_rad);
+    let mut state = ShotFieldState::from_inherited(inherited_owned.as_ref());
 
     let mut local_consts = consts.clone();
     let mut idx = start_idx + 1;
@@ -170,116 +450,7 @@ pub(crate) fn parse_shot_block(
             line: line_no,
             message: format!("expected 'let' or 'key: value' inside shot '{name}', found '{text}'"),
         })?;
-        let key = key.trim();
-        let value = value.trim();
-        match key {
-            "trajectory" => trajectory = Some(parse_trajectory_expr(value, line_no, &local_consts)?),
-            "sdf" => sdf = Some(parse_sdf_expr(value, line_no, &local_consts)?),
-            "radius" => bounding_radius = Some(parse_f64(value, line_no, &local_consts)?),
-            "lifetime" => {
-                let (lt, env_opt) = parse_lifetime_or_envelope(value, line_no, &local_consts)?;
-                lifetime = lt;
-                envelope = env_opt;
-            }
-            "color" => {
-                let (rgba, cycle_opt) = parse_color_or_cycle(value, line_no, &local_consts)?;
-                color_rgba = rgba;
-                color_cycle = cycle_opt;
-            }
-            "hit" => hit_policy = parse_hit_policy(value, line_no)?,
-            "scale" => {
-                let s = parse_f32(value, line_no, &local_consts)?;
-                if !s.is_finite() || s <= 0.0 {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: "shot 'scale' must be finite and > 0".to_owned(),
-                    });
-                }
-                scale.base = s;
-            }
-            "scale_rate" => {
-                let r = parse_f32(value, line_no, &local_consts)?;
-                if !r.is_finite() {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: "shot 'scale_rate' must be finite".to_owned(),
-                    });
-                }
-                scale.rate = r;
-            }
-            "spin" => {
-                let deg = parse_f32(value, line_no, &local_consts)?;
-                if !deg.is_finite() {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: "shot 'spin' must be finite (degrees/sec)".to_owned(),
-                    });
-                }
-                spin_rad = deg.to_radians();
-            }
-            "emissive" => emissive = parse_f32(value, line_no, &local_consts)?,
-            "asset" => asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
-            "attach" => {
-                let parsed = parse_attach_mode(value, line_no)?;
-                if parsed == AttachMode::World && anchor_symbol.is_some() {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: "cannot combine 'attach: world' with an explicit anchor/spawn_origin symbol".to_owned(),
-                    });
-                }
-                attach_mode = parsed;
-                explicit_attach = true;
-            }
-            "anchor" | "spawn_origin" => {
-                let sym = parse_symbol(value, key, line_no)?;
-                if anchor_symbol.is_some() && inherited.is_none() {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: format!("shot '{name}' already specifies an anchor or spawn_origin"),
-                    });
-                }
-                let implied = if key == "anchor" {
-                    AttachMode::Follow
-                } else {
-                    AttachMode::Spawn
-                };
-                if explicit_attach && attach_mode != implied {
-                    return Err(DslError::Parse {
-                        line: line_no,
-                        message: format!("'{key}: {value}' conflicts with explicit 'attach:' mode"),
-                    });
-                }
-                attach_mode = implied;
-                anchor_symbol = Some(sym);
-            }
-            "aim" => {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: "'aim:' was removed in v0.2; use a behavior with 'on spawn { homing(target, spd) }'"
-                        .to_owned(),
-                });
-            }
-            "color_cycle" => {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: "'color_cycle:' was removed in v0.2; use 'color: cycle([...], freq: <hz>, mode: smooth|step)'"
-                        .to_owned(),
-                });
-            }
-            "envelope" => {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: "'envelope:' was removed in v0.2; use 'lifetime: envelope(<total>, telegraph: ..., expand: ..., collapse: ...)'"
-                        .to_owned(),
-                });
-            }
-            _ => {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: format!("unknown shot field '{key}'"),
-                });
-            }
-        }
+        state.apply_field(&name, key.trim(), value.trim(), line_no, &local_consts)?;
     }
 
     if !closed {
@@ -289,39 +460,8 @@ pub(crate) fn parse_shot_block(
         });
     }
 
-    let trajectory = trajectory.ok_or_else(|| DslError::MissingField {
-        shot: name.clone(),
-        field: "trajectory",
-    })?;
-    let sdf = sdf.ok_or_else(|| DslError::MissingField {
-        shot: name.clone(),
-        field: "sdf",
-    })?;
-
-    Ok((
-        ShotDecl {
-            name,
-            line: header_line,
-            trajectory,
-            sdf,
-            bounding_radius,
-            lifetime,
-            color_rgba,
-            emissive,
-            asset_symbol,
-            attach_mode,
-            anchor_symbol,
-            triggers: Vec::new(),
-            spell_triggers: Vec::new(),
-            color_cycle,
-            envelope,
-            hit_policy,
-            scale,
-            spin_rad,
-            bursts: Vec::new(),
-        },
-        idx,
-    ))
+    let decl = state.into_shot_decl(name, header_line, Vec::new(), Vec::new(), Vec::new())?;
+    Ok((decl, idx))
 }
 
 fn parse_shot_header_full(
@@ -452,28 +592,26 @@ pub(crate) fn parse_cycle_ctor(
                 .to_owned(),
         });
     }
-    let list_inner = args[0]
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .ok_or_else(|| DslError::Parse {
-            line: line_no,
-            message: "cycle(...) palette must be a '[...]' list of colors".to_owned(),
-        })?;
-
+    let palette_items = crate::parser::const_expr::eval_const_list_expr(args[0], consts, line_no)?;
     let mut colors = [[1.0_f32; 4]; 4];
     let mut count = 0usize;
-    for raw_stop in split_top_level(list_inner, ',') {
-        let stop = raw_stop.trim();
-        if stop.is_empty() {
-            continue;
-        }
+    for item in palette_items {
+        let rgba = match item {
+            ConstVal::Color(c) => c,
+            _ => {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: "cycle(...) palette list must contain only colors".to_owned(),
+                });
+            }
+        };
         if count >= 4 {
             return Err(DslError::Parse {
                 line: line_no,
                 message: "cycle(...) supports at most 4 color stops".to_owned(),
             });
         }
-        colors[count] = parse_color(stop, line_no, consts)?;
+        colors[count] = rgba;
         count += 1;
     }
     if count < 2 {

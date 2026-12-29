@@ -713,3 +713,249 @@ fn unified_positional_and_named_call_arguments() {
     let err = compile_dmk_to_program(bad).expect_err("positional after named must fail");
     assert!(err.to_string().contains("cannot follow a named argument"));
 }
+
+#[test]
+fn first_class_lists_spread_indexing_and_for_in_compile_cleanly() {
+    let src = r##"
+        let warm = [hex("#FF4B6E"), hex("#FFB84D")]
+        let cool = [hex("#4DA6FF")]
+        let palette = [...warm, ...cool, hex("#FFFFFF")]
+        let intro = [(0.0, 0.0, 0.0), (2.0, 1.0, 0.0)]
+        let path = [...intro, (5.0, 0.0, 0.0)]
+        let speeds = [4.0, 6.0, 8.0]
+
+        shot jewel(c, spd) {
+            trajectory: linear(spd)
+            sdf: sphere(0.2)
+            lifetime: 3.0
+            color: c
+        }
+
+        shot curved {
+            trajectory: spline(path, duration: 2.0)
+            sdf: sphere(0.25)
+            lifetime: 3.0
+            color: cycle(palette, freq: 1.5, mode: smooth)
+        }
+
+        main {
+            let n = len(palette)
+            for i in 0..n {
+                emit(jewel(palette[i], speeds[i % len(speeds)]), at: i * 0.1, yaw: i * 30.0)
+            }
+            for c in [...warm, hex("#A0FFE0")] {
+                emit(jewel(c, [5.0, 7.0][1]), at: 1.0)
+            }
+            emit(curved, at: 1.5)
+        }
+    "##;
+    let prog = compile_dmk_to_program(src).expect("list/spread/index/for-in should compile");
+    // 4 from first loop + 3 from second loop + 1 curved = 8 emits
+    assert_eq!(prog.emit_ops.len(), 8);
+
+    // Out-of-bounds index must fail with clear diagnostic.
+    let oob = r#"
+        let xs = [1.0, 2.0]
+        shot s {
+            trajectory: linear(xs[2])
+            sdf: sphere(0.2)
+            lifetime: 1.0
+        }
+        main { emit(s, 0.0) }
+    "#;
+    let err = compile_dmk_to_program(oob).expect_err("oob index must fail");
+    assert!(err.to_string().contains("out of bounds"), "got: {err}");
+
+    // Spread on non-list must fail clearly.
+    let bad_spread = r#"
+        let x = 5.0
+        let xs = [...x, 1.0]
+        shot s {
+            trajectory: linear(xs[0])
+            sdf: sphere(0.2)
+            lifetime: 1.0
+        }
+        main { emit(s, 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad_spread).expect_err("spread non-list must fail");
+    assert!(err.to_string().contains("not a list"), "got: {err}");
+
+    // Namespaced list.* helpers must work cleanly without colliding with local `range`/`fill`/`rev` vars.
+    let ns_src = r##"
+        let range = 12.0
+        let warm = [hex("#FF4B6E"), hex("#FFB84D"), hex("#FFE066")]
+        let pingpong = [...warm, ...list.rev(warm)]
+        let four = list.slice(pingpong, 0, 4)
+        let angles = list.range(-60, 61, 30)
+        let repeated = list.fill(hex("#4DA6FF"), 3)
+
+        shot orb(c, spd) {
+            trajectory: linear(spd)
+            sdf: sphere(0.2)
+            lifetime: 3.0
+            color: c
+        }
+
+        shot rainbow {
+            trajectory: linear(range)
+            sdf: sphere(0.2)
+            lifetime: 3.0
+            color: cycle(four, freq: 1.5, mode: smooth)
+        }
+
+        main {
+            let n = list.len(angles)
+            for i in 0..n {
+                emit(orb(repeated[i % list.len(repeated)], list.range(4, 10, 2)[i % 3]), at: i * 0.1, yaw: angles[i])
+            }
+            emit(rainbow, at: 1.0)
+        }
+    "##;
+    let ns_prog = compile_dmk_to_program(ns_src).expect("list.* namespace helpers should compile");
+    // 5 angles (-60, -30, 0, 30, 60) + 1 rainbow = 6 emits
+    assert_eq!(ns_prog.emit_ops.len(), 6);
+}
+
+#[test]
+fn first_class_sdf_and_trajectory_values_compile_cleanly() {
+    let src = r#"
+        let rice_sdf = sphere(0.14)
+        let merged_sdf = union(rice_sdf, beam(1.2, 0.08))
+        let slow_drop = accel((6.0, 2.0, 0.0), (0.0, -3.0, 0.0))
+        let trajs = [linear(8.0), slow_drop]
+
+        shot custom_bullet(hitbox, path) {
+            trajectory: path
+            sdf: hitbox
+            lifetime: 3.0
+        }
+
+        main {
+            emit(custom_bullet(rice_sdf, trajs[0]), at: 0.0)
+            emit(custom_bullet(merged_sdf, trajs[1]), at: 0.5)
+        }
+    "#;
+    let prog = compile_dmk_to_program(src).expect("first-class sdf/trajectory should compile");
+    assert_eq!(prog.emit_ops.len(), 2);
+}
+
+#[test]
+fn inline_shot_field_overrides_compile_and_dedup_cleanly() {
+    let src = r##"
+        shot base_jewel {
+            trajectory: linear(8.0)
+            sdf: sphere(0.2)
+            lifetime: 3.0
+            color: hex("#FF4B6E")
+        }
+
+        behavior slow_down {
+            on time(0.5) { speed_scale(0.4) }
+        }
+
+        main {
+            let palette = [hex("#FF4B6E"), hex("#4DA6FF")]
+            for i in 0..4 {
+                let c = palette[i % 2]
+                emit(base_jewel { color: c, scale: 1.4 } with slow_down, at: i * 0.2, yaw: i * 90.0)
+            }
+            let giant = base_jewel { scale: 2.0, lifetime: 5.0 }
+            emit(giant, at: 1.0)
+        }
+    "##;
+    let prog = compile_dmk_to_program(src).expect("inline shot overrides should compile");
+    assert_eq!(prog.emit_ops.len(), 5);
+}
+
+#[test]
+fn relative_use_module_imports_and_cycle_detection() {
+    use std::collections::HashMap;
+    use kiseki_dsl::{
+        CompileBudget, MemoryModuleResolver, compile_dmk_to_program_with_resolver,
+    };
+
+    let mut resolver = MemoryModuleResolver::new();
+    resolver.insert(
+        "shared/shapes.dmk",
+        r##"
+        let rice_sdf = sphere(0.14)
+        let palette = [hex("#FF4B6E"), hex("#4DA6FF")]
+        "##,
+    );
+    resolver.insert(
+        "shared/bullets.dmk",
+        r##"
+        use { rice_sdf, palette } from "./shapes"
+
+        extern {
+            asset { orb_glow }
+        }
+
+        shot base_orb(spd = 8.0) {
+            trajectory: linear(spd)
+            sdf: rice_sdf
+            lifetime: 3.0
+            color: palette[0]
+            asset: orb_glow
+        }
+
+        behavior slow_brake {
+            on time(0.5) { speed_scale(0.3) }
+        }
+
+        emitter star_ring {
+            repeat 6 ring(1.0, 0.0): base_orb(7.0)
+        }
+        "##,
+    );
+
+    let main_src = r##"
+        use base_orb from "../shared/bullets"
+        use { slow_brake, star_ring } from "../shared/bullets"
+        use * from "../shared/shapes"
+
+        main {
+            emit(base_orb(9.5) { color: palette[1] } with slow_brake, at: 0.0)
+            emit(star_ring, at: 0.5)
+        }
+    "##;
+
+    let prog = compile_dmk_to_program_with_resolver(
+        main_src,
+        "spells/test_spell.dmk",
+        CompileBudget::default(),
+        &HashMap::new(),
+        &resolver,
+    )
+    .expect("relative use imports should compile");
+    assert_eq!(prog.emit_ops.len(), 2);
+
+    // Missing symbol must fail clearly.
+    let bad_sym = r#"
+        use nonexistent from "../shared/bullets"
+        main {}
+    "#;
+    let err = compile_dmk_to_program_with_resolver(
+        bad_sym,
+        "spells/test_spell.dmk",
+        CompileBudget::default(),
+        &HashMap::new(),
+        &resolver,
+    )
+    .expect_err("missing symbol must fail");
+    assert!(err.to_string().contains("not found in imported module"), "got: {err}");
+
+    // Circular import must be detected cleanly.
+    let mut cyc = MemoryModuleResolver::new();
+    cyc.insert("a.dmk", "use * from \"./b\"\nlet x = 1.0\n");
+    cyc.insert("b.dmk", "use * from \"./a\"\nlet y = 2.0\n");
+    let err = compile_dmk_to_program_with_resolver(
+        "use * from \"./a\"\nmain {}\n",
+        "entry.dmk",
+        CompileBudget::default(),
+        &HashMap::new(),
+        &cyc,
+    )
+    .expect_err("circular import must fail");
+    assert!(err.to_string().contains("circular module import"), "got: {err}");
+}

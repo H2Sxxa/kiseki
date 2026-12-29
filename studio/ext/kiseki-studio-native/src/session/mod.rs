@@ -15,7 +15,7 @@ use kiseki_core::{
     AdvancementConfig, AnalyticSolid, BindingKind, CompositeEnvironmentSnapshot, EnvironmentField,
     ReplayLog, SimulationWorld, WallBarrier,
 };
-use kiseki_dsl::{DslError, compile_dmk_to_kir_with_params};
+use kiseki_dsl::{DslError, MemoryModuleResolver, ModuleResolver, compile_dmk_to_kir_with_resolver};
 use kiseki_ir::{CURRENT_SCHEMA_VERSION, KirProgram};
 use kiseki_lsp::diagnostics::{dmk_diagnostic, recover_dmk_diagnostics};
 use kiseki_render::{
@@ -830,10 +830,28 @@ impl StudioSession {
             .iter()
             .map(|(k, v)| (k.clone(), *v))
             .collect();
-        let kir_bytes = match compile_dmk_to_kir_with_params(
+        let current_rel_path = self
+            .files
+            .get(self.active_dmk)
+            .map(|f| f.rel_path.clone())
+            .unwrap_or_else(|| "spell.dmk".to_owned());
+        let mut mem_resolver = MemoryModuleResolver::new();
+        for f in &self.files {
+            if f.kind == WorkspaceFileKind::Dmk {
+                mem_resolver.insert(f.rel_path.clone(), f.content.clone());
+            }
+        }
+        let resolver = StudioModuleResolver {
+            memory: mem_resolver,
+            #[cfg(not(target_arch = "wasm32"))]
+            workspace_dir: self.has_workspace.then(|| self.workspace_dir.clone()),
+        };
+        let kir_bytes = match compile_dmk_to_kir_with_resolver(
             source,
+            &current_rel_path,
             kiseki_dsl::CompileBudget::default(),
             &param_map,
+            &resolver,
         ) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -1397,4 +1415,29 @@ fn extract_named_f64(args: &str, key: &str) -> Option<f64> {
         .split(|c: char| c == ',' || c == ')' || c.is_whitespace())
         .next()?;
     token.parse::<f64>().ok()
+}
+
+/// Resolves relative `.dmk` module imports against open Studio buffers first (reflecting unsaved
+/// edits immediately on both desktop and WASM), falling back to disk on desktop when needed.
+struct StudioModuleResolver {
+    memory: MemoryModuleResolver,
+    #[cfg(not(target_arch = "wasm32"))]
+    workspace_dir: Option<std::path::PathBuf>,
+}
+
+impl ModuleResolver for StudioModuleResolver {
+    fn resolve(&self, from_path: &str, import_spec: &str) -> Result<(String, String), String> {
+        if let Ok(hit) = self.memory.resolve(from_path, import_spec) {
+            return Ok(hit);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(root) = &self.workspace_dir {
+            let normalized = kiseki_dsl::normalize_import_path(from_path, import_spec)?;
+            let disk_path = root.join(&normalized);
+            if let Ok(content) = std::fs::read_to_string(&disk_path) {
+                return Ok((normalized, content));
+            }
+        }
+        self.memory.resolve(from_path, import_spec)
+    }
 }

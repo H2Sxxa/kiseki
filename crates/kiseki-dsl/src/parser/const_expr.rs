@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use kiseki_ir::Vec3;
 
+use crate::ast::{SdfExpr, TrajectoryExpr};
 use crate::error::DslError;
 use crate::parser::behavior::BehaviorVal;
 
@@ -32,6 +33,12 @@ pub(crate) enum ConstVal {
     Symbol(String),
     /// Pure compile-time formula function (`fn name(p1, ...) = <expr>`).
     Fn(FnDef),
+    /// Compile-time list literal (`[a, b, ...other]`).
+    List(Vec<ConstVal>),
+    /// Compile-time SDF hitbox expression (`sphere(...)`, `union(...)`, etc.).
+    Sdf(SdfExpr),
+    /// Compile-time analytical trajectory expression (`linear(...)`, `accel(...)`, etc.).
+    Trajectory(TrajectoryExpr),
 }
 
 /// Compile-time table of typed `let <name> = <expr>` constants and active template parameters.
@@ -183,6 +190,26 @@ impl<'a> ExprParser<'a> {
         }
     }
 
+    fn find_matching_bracket(&self, open_pos: usize) -> Result<usize, DslError> {
+        let mut depth = 0usize;
+        for i in open_pos..self.src.len() {
+            match self.src[i] {
+                b'[' => depth += 1,
+                b']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Ok(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Err(DslError::Parse {
+            line: self.line,
+            message: "unclosed '[' in expression".to_owned(),
+        })
+    }
+
     fn find_matching_paren(&self, open_pos: usize) -> Result<usize, DslError> {
         let mut depth = 0usize;
         let mut i = open_pos;
@@ -250,6 +277,47 @@ impl<'a> ExprParser<'a> {
                 self.pos += 1;
                 Ok(inner)
             }
+            Some(b'[') => {
+                let start = self.pos;
+                let close_lit = self.find_matching_bracket(self.pos)?;
+                self.pos = close_lit + 1;
+                if self.peek() != Some(b'[') {
+                    return Err(DslError::Parse {
+                        line: self.line,
+                        message: "list literal cannot be used directly as a scalar; index it with '[i]' or pass to 'len(...)'".to_owned(),
+                    });
+                }
+                while self.peek() == Some(b'[') {
+                    let close_pos = self.find_matching_bracket(self.pos)?;
+                    self.pos = close_pos + 1;
+                }
+                let slice = std::str::from_utf8(&self.src[start..self.pos]).unwrap_or("");
+                let val = eval_const_index_depth(slice, self.consts, self.line, self.depth)?
+                    .ok_or_else(|| DslError::Parse {
+                        line: self.line,
+                        message: format!("invalid index expression '{slice}'"),
+                    })?;
+                if let Some(axis) = self.peek_vec3_component(self.pos) {
+                    self.pos += 2;
+                    return match val {
+                        ConstVal::Vec3(v) => Ok(extract_vec3_axis(v, axis)),
+                        _ => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "'{slice}' is not a 3D vector, cannot access '.{}'",
+                                axis as char
+                            ),
+                        }),
+                    };
+                }
+                match val {
+                    ConstVal::Scalar(v) => Ok(v),
+                    _ => Err(DslError::Parse {
+                        line: self.line,
+                        message: format!("'{slice}' is not a scalar value"),
+                    }),
+                }
+            }
             Some(b) if b.is_ascii_digit() || b == b'.' => {
                 let start = self.pos;
                 while self.pos < self.src.len()
@@ -293,10 +361,13 @@ impl<'a> ExprParser<'a> {
                             return Err(DslError::Parse {
                                 line: self.line,
                                 message: format!(
-                                    "function 'len' expects 1 vector argument, found {}",
+                                    "function 'len' expects 1 list or vector argument, found {}",
                                     raw_args.len()
                                 ),
                             });
+                        }
+                        if let Some(list) = try_eval_const_list(raw_args[0], self.consts, self.line)? {
+                            return Ok(list.len() as f64);
                         }
                         let v =
                             eval_vec3_expr_depth(raw_args[0], self.consts, self.line, self.depth)?;
@@ -349,6 +420,108 @@ impl<'a> ExprParser<'a> {
                         )?);
                     }
                     return eval_builtin_fn(ident, &args, self.line);
+                }
+
+                if ident == "list" && self.peek() == Some(b'.') {
+                    let saved_pos = self.pos;
+                    self.pos += 1;
+                    let m_start = self.pos;
+                    while self.pos < self.src.len()
+                        && (self.src[self.pos].is_ascii_alphanumeric() || self.src[self.pos] == b'_')
+                    {
+                        self.pos += 1;
+                    }
+                    let method = std::str::from_utf8(&self.src[m_start..self.pos]).unwrap_or("");
+                    if method == "len" && self.peek() == Some(b'(') {
+                        let open_pos = self.pos;
+                        let close_pos = self.find_matching_paren(open_pos)?;
+                        let args_str =
+                            std::str::from_utf8(&self.src[open_pos + 1..close_pos]).unwrap_or("");
+                        self.pos = close_pos + 1;
+                        let raw_args = split_call_args(args_str);
+                        if raw_args.len() != 1 {
+                            return Err(DslError::Parse {
+                                line: self.line,
+                                message: format!(
+                                    "list.len(...) expects 1 list argument, found {}",
+                                    raw_args.len()
+                                ),
+                            });
+                        }
+                        let items = eval_const_list_expr(raw_args[0], self.consts, self.line)?;
+                        return Ok(items.len() as f64);
+                    }
+                    if self.peek() == Some(b'(') {
+                        let open_pos = self.pos;
+                        let close_pos = self.find_matching_paren(open_pos)?;
+                        self.pos = close_pos + 1;
+                        if self.peek() == Some(b'[') {
+                            while self.peek() == Some(b'[') {
+                                let close_b = self.find_matching_bracket(self.pos)?;
+                                self.pos = close_b + 1;
+                            }
+                            let slice = std::str::from_utf8(&self.src[start..self.pos]).unwrap_or("");
+                            let val = eval_const_index_depth(slice, self.consts, self.line, self.depth)?
+                                .ok_or_else(|| DslError::Parse {
+                                    line: self.line,
+                                    message: format!("invalid index expression '{slice}'"),
+                                })?;
+                            if let Some(axis) = self.peek_vec3_component(self.pos) {
+                                self.pos += 2;
+                                return match val {
+                                    ConstVal::Vec3(v) => Ok(extract_vec3_axis(v, axis)),
+                                    _ => Err(DslError::Parse {
+                                        line: self.line,
+                                        message: format!(
+                                            "'{slice}' is not a 3D vector, cannot access '.{}'",
+                                            axis as char
+                                        ),
+                                    }),
+                                };
+                            }
+                            return match val {
+                                ConstVal::Scalar(v) => Ok(v),
+                                _ => Err(DslError::Parse {
+                                    line: self.line,
+                                    message: format!("'{slice}' is not a scalar value"),
+                                }),
+                            };
+                        }
+                    }
+                    self.pos = saved_pos;
+                }
+
+                if self.peek() == Some(b'[') {
+                    while self.peek() == Some(b'[') {
+                        let close_pos = self.find_matching_bracket(self.pos)?;
+                        self.pos = close_pos + 1;
+                    }
+                    let slice = std::str::from_utf8(&self.src[start..self.pos]).unwrap_or("");
+                    let val = eval_const_index_depth(slice, self.consts, self.line, self.depth)?
+                        .ok_or_else(|| DslError::Parse {
+                            line: self.line,
+                            message: format!("invalid index expression '{slice}'"),
+                        })?;
+                    if let Some(axis) = self.peek_vec3_component(self.pos) {
+                        self.pos += 2;
+                        return match val {
+                            ConstVal::Vec3(v) => Ok(extract_vec3_axis(v, axis)),
+                            _ => Err(DslError::Parse {
+                                line: self.line,
+                                message: format!(
+                                    "'{slice}' is not a 3D vector, cannot access '.{}'",
+                                    axis as char
+                                ),
+                            }),
+                        };
+                    }
+                    return match val {
+                        ConstVal::Scalar(v) => Ok(v),
+                        _ => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!("'{slice}' is not a scalar value"),
+                        }),
+                    };
                 }
 
                 if let Some(axis) = self.peek_vec3_component(self.pos) {
@@ -411,6 +584,24 @@ impl<'a> ExprParser<'a> {
                         ConstVal::Fn(_) => Err(DslError::Parse {
                             line: self.line,
                             message: format!("function '{ident}' must be called with '(...)'"),
+                        }),
+                        ConstVal::List(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is a list, cannot be used as a scalar"
+                            ),
+                        }),
+                        ConstVal::Sdf(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is an SDF hitbox, cannot be used as a scalar"
+                            ),
+                        }),
+                        ConstVal::Trajectory(_) => Err(DslError::Parse {
+                            line: self.line,
+                            message: format!(
+                                "constant '{ident}' is a trajectory, cannot be used as a scalar"
+                            ),
                         }),
                     };
                 }
@@ -1060,6 +1251,15 @@ fn eval_vec3_primary(
             return eval_vec3_expr_depth(&fn_def.body, &local_consts, line, depth + 1);
         }
     }
+    if let Some(val) = eval_const_index_depth(trimmed, consts, line, depth)? {
+        return match val {
+            ConstVal::Vec3(v) => Ok(v),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("indexed value '{trimmed}' is not a 3D vector"),
+            }),
+        };
+    }
     if let Some(val) = consts.get(trimmed) {
         return match val {
             ConstVal::Vec3(v) => Ok(*v),
@@ -1092,6 +1292,365 @@ fn eval_vec3_primary(
         line,
         message: format!("expected 3D vector expression, found '{trimmed}'"),
     })
+}
+
+/// Splits a trailing `[index_expr]` suffix from a non-empty base expression.
+/// Returns `None` for plain list literals (`[a, b]`) where the base before `[` is empty.
+pub(crate) fn split_trailing_index(expr: &str) -> Option<(&str, &str)> {
+    let trimmed = expr.trim();
+    if !trimmed.ends_with(']') {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut depth = 0usize;
+    let mut open_idx = None;
+    for i in (0..bytes.len()).rev() {
+        match bytes[i] {
+            b']' => depth += 1,
+            b'[' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    open_idx = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let open = open_idx?;
+    let base = trimmed[..open].trim();
+    if base.is_empty() {
+        return None;
+    }
+    let index = trimmed[open + 1..trimmed.len() - 1].trim();
+    Some((base, index))
+}
+
+/// Evaluates a list index into `0..len`, rejecting non-integer, negative, or out-of-bounds indices.
+pub(crate) fn eval_list_index_value(
+    idx_expr: &str,
+    list_len: usize,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<usize, DslError> {
+    let raw = eval_f64_expr_depth(idx_expr, consts, line, depth)?;
+    let rounded = raw.round();
+    if !raw.is_finite() || (raw - rounded).abs() > 1e-9 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("list index '{idx_expr}' must evaluate to an integer, found {raw}"),
+        });
+    }
+    let idx_i = rounded as i64;
+    if idx_i < 0 || (idx_i as usize) >= list_len {
+        return Err(DslError::Parse {
+            line,
+            message: format!(
+                "list index {idx_i} out of bounds for list of length {list_len}"
+            ),
+        });
+    }
+    Ok(idx_i as usize)
+}
+
+/// Evaluates a pure-const index expression (`palette[i]`, `[1, 2][0]`, `grid[i][j]`).
+pub(crate) fn eval_const_index(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<Option<ConstVal>, DslError> {
+    eval_const_index_depth(expr, consts, line, 0)
+}
+
+fn eval_const_index_depth(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+    depth: usize,
+) -> Result<Option<ConstVal>, DslError> {
+    let Some((base, idx_expr)) = split_trailing_index(expr) else {
+        return Ok(None);
+    };
+    let list = eval_const_list_expr(base, consts, line)?;
+    let idx = eval_list_index_value(idx_expr, list.len(), consts, line, depth)?;
+    Ok(Some(list[idx].clone()))
+}
+
+/// Evaluates a pure-const list expression if `expr` is a list literal, list constant, or indexed list.
+pub(crate) fn try_eval_const_list(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<Option<Vec<ConstVal>>, DslError> {
+    let trimmed = expr.trim();
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line, 0)? {
+        return try_eval_const_list(branch, consts, line);
+    }
+    if split_trailing_index(trimmed).is_some() {
+        if let Some(ConstVal::List(items)) = eval_const_index_depth(trimmed, consts, line, 0)? {
+            return Ok(Some(items));
+        }
+        return Ok(None);
+    }
+    if let Some(ConstVal::List(items)) = consts.get(trimmed) {
+        return Ok(Some(items.clone()));
+    }
+    if (trimmed.starts_with('[') && trimmed.ends_with(']')) || is_list_namespace_call(trimmed) {
+        return eval_const_list_expr(trimmed, consts, line).map(Some);
+    }
+    Ok(None)
+}
+
+pub(crate) const MAX_LIST_LEN: usize = 4096;
+
+/// Returns `true` if `expr` is a `list.<op>(...)` call (excluding `list.len(...)` which returns a scalar).
+pub(crate) fn is_list_namespace_call(expr: &str) -> bool {
+    let t = expr.trim();
+    t.ends_with(')')
+        && (t.starts_with("list.rev(")
+            || t.starts_with("list.slice(")
+            || t.starts_with("list.range(")
+            || t.starts_with("list.fill("))
+}
+
+/// Evaluates `list.range(start, end [, step])` into a scalar list.
+pub(crate) fn eval_list_range(
+    args_str: &str,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<Vec<ConstVal>, DslError> {
+    let args = split_call_args(args_str);
+    if !(2..=3).contains(&args.len()) {
+        return Err(DslError::Parse {
+            line,
+            message: format!(
+                "list.range(start, end [, step]) expects 2 or 3 arguments, found {}",
+                args.len()
+            ),
+        });
+    }
+    let start = eval_f64_expr(args[0], consts, line)?;
+    let end = eval_f64_expr(args[1], consts, line)?;
+    let step = if args.len() == 3 {
+        eval_f64_expr(args[2], consts, line)?
+    } else {
+        1.0
+    };
+    if !step.is_finite() || step == 0.0 {
+        return Err(DslError::Parse {
+            line,
+            message: "list.range(...) step must be finite and non-zero".to_owned(),
+        });
+    }
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    loop {
+        let cur = start + (i as f64) * step;
+        let in_bounds = if step > 0.0 { cur < end - 1e-12 } else { cur > end + 1e-12 };
+        if !in_bounds {
+            break;
+        }
+        if out.len() >= MAX_LIST_LEN {
+            return Err(DslError::Parse {
+                line,
+                message: format!("list.range(...) exceeded compile-time cap ({MAX_LIST_LEN})"),
+            });
+        }
+        out.push(ConstVal::Scalar(cur));
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// Applies `list.slice(items, start [, end])` bounds-checked slicing.
+pub(crate) fn apply_list_slice(
+    items: Vec<ConstVal>,
+    start_expr: &str,
+    end_expr: Option<&str>,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<Vec<ConstVal>, DslError> {
+    let len = items.len();
+    let start_raw = eval_f64_expr(start_expr, consts, line)?;
+    if !start_raw.is_finite() || (start_raw - start_raw.round()).abs() > 1e-9 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("list.slice start '{start_expr}' must be an integer"),
+        });
+    }
+    let start_i = start_raw.round() as i64;
+    let end_i = match end_expr {
+        Some(e) => {
+            let end_raw = eval_f64_expr(e, consts, line)?;
+            if !end_raw.is_finite() || (end_raw - end_raw.round()).abs() > 1e-9 {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("list.slice end '{e}' must be an integer"),
+                });
+            }
+            end_raw.round() as i64
+        }
+        None => len as i64,
+    };
+    if start_i < 0 || end_i < start_i || (end_i as usize) > len {
+        return Err(DslError::Parse {
+            line,
+            message: format!(
+                "list.slice bounds {start_i}..{end_i} out of range for list of length {len}"
+            ),
+        });
+    }
+    Ok(items[start_i as usize..end_i as usize].to_vec())
+}
+
+/// Evaluates the count argument of `list.fill(val, n)` with compile-time bounds validation.
+pub(crate) fn eval_list_fill_count(
+    count_expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<usize, DslError> {
+    let raw = eval_f64_expr(count_expr, consts, line)?;
+    if !raw.is_finite() || (raw - raw.round()).abs() > 1e-9 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("list.fill count '{count_expr}' must be an integer"),
+        });
+    }
+    let n = raw.round() as i64;
+    if n < 0 || (n as usize) > MAX_LIST_LEN {
+        return Err(DslError::Parse {
+            line,
+            message: format!("list.fill count {n} must be in 0..={MAX_LIST_LEN}"),
+        });
+    }
+    Ok(n as usize)
+}
+
+/// Evaluates a pure-const list expression (`[a, ...b, c]`, `list.*(...)`, list constant, or indexed list).
+pub(crate) fn eval_const_list_expr(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<Vec<ConstVal>, DslError> {
+    let trimmed = expr.trim();
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line, 0)? {
+        return eval_const_list_expr(branch, consts, line);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.rev(").and_then(|s| s.strip_suffix(')')) {
+        let mut items = eval_const_list_expr(inner, consts, line)?;
+        items.reverse();
+        return Ok(items);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.slice(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_call_args(inner);
+        if !(2..=3).contains(&args.len()) {
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "list.slice(xs, start [, end]) expects 2 or 3 arguments, found {}",
+                    args.len()
+                ),
+            });
+        }
+        let items = eval_const_list_expr(args[0], consts, line)?;
+        return apply_list_slice(items, args[1], args.get(2).copied(), consts, line);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.range(").and_then(|s| s.strip_suffix(')')) {
+        return eval_list_range(inner, consts, line);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.fill(").and_then(|s| s.strip_suffix(')')) {
+        let args = split_call_args(inner);
+        if args.len() != 2 {
+            return Err(DslError::Parse {
+                line,
+                message: format!("list.fill(val, n) expects 2 arguments, found {}", args.len()),
+            });
+        }
+        let val = eval_pure_const_elem(args[0], consts, line)?;
+        let n = eval_list_fill_count(args[1], consts, line)?;
+        return Ok(vec![val; n]);
+    }
+    if let Some(val) = eval_const_index_depth(trimmed, consts, line, 0)? {
+        return match val {
+            ConstVal::List(items) => Ok(items),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("indexed value '{trimmed}' is not a list"),
+            }),
+        };
+    }
+    if let Some(val) = consts.get(trimmed) {
+        return match val {
+            ConstVal::List(items) => Ok(items.clone()),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("constant '{trimmed}' is not a list"),
+            }),
+        };
+    }
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("expected list expression '[...]', found '{trimmed}'"),
+        })?;
+    let mut items = Vec::new();
+    for raw in crate::parser::split_top_level(inner, ',') {
+        let elem = raw.trim();
+        if elem.is_empty() {
+            continue;
+        }
+        if let Some(spread_expr) = elem.strip_prefix("...") {
+            let spread_items = eval_const_list_expr(spread_expr.trim(), consts, line)?;
+            items.extend(spread_items);
+        } else {
+            items.push(eval_pure_const_elem(elem, consts, line)?);
+        }
+    }
+    Ok(items)
+}
+
+fn eval_pure_const_elem(
+    expr: &str,
+    consts: &ConstEnv,
+    line: usize,
+) -> Result<ConstVal, DslError> {
+    let trimmed = expr.trim();
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line, 0)? {
+        return eval_pure_const_elem(branch, consts, line);
+    }
+    if let Some(val) = eval_const_index_depth(trimmed, consts, line, 0)? {
+        return Ok(val);
+    }
+    if let Some(val) = consts.get(trimmed) {
+        return Ok(val.clone());
+    }
+    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        return Ok(ConstVal::List(eval_const_list_expr(trimmed, consts, line)?));
+    }
+    if trimmed.starts_with("rgb(")
+        || trimmed.starts_with("rgba(")
+        || trimmed.starts_with("hsv(")
+        || trimmed.starts_with("hsva(")
+        || trimmed.starts_with("hex(")
+    {
+        return Ok(ConstVal::Color(crate::parser::color::parse_color(
+            trimmed, line, consts,
+        )?));
+    }
+    if crate::parser::expr::is_trajectory_ctor(trimmed) {
+        return crate::parser::expr::parse_trajectory_expr(trimmed, line, consts)
+            .map(ConstVal::Trajectory);
+    }
+    if crate::parser::expr::is_sdf_ctor(trimmed) {
+        return crate::parser::expr::parse_sdf_expr(trimmed, line, consts).map(ConstVal::Sdf);
+    }
+    if let Ok(v) = eval_vec3_expr(trimmed, consts, line) {
+        return Ok(ConstVal::Vec3(v));
+    }
+    eval_f64_expr(trimmed, consts, line).map(ConstVal::Scalar)
 }
 
 fn rfind_top_level_add_sub(input: &str) -> Option<(usize, char)> {

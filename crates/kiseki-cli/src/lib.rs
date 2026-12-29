@@ -4,7 +4,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kiseki_dsl::{DslError, compile_dmk_to_program, lint_dmk};
+use kiseki_dsl::{
+    CompileBudget, DslError, FsModuleResolver, compile_file_to_program, lint_module,
+    parse_dmk_with_resolver,
+};
 use kiseki_ir::{CURRENT_SCHEMA_VERSION, IrError, KirProgram, TrajectoryPrimitive};
 use thiserror::Error;
 
@@ -53,11 +56,14 @@ impl From<DslError> for CliError {
 
 /// Compiles `input_dmk` to versioned `.kir` bytecode at `output_kir` and returns a summary line.
 pub fn compile_file(input_dmk: &Path, output_kir: &Path) -> Result<String, CliError> {
-    let source = fs::read_to_string(input_dmk).map_err(|source| CliError::Io {
-        path: input_dmk.display().to_string(),
-        source,
-    })?;
-    let program = compile_dmk_to_program(&source)?;
+    if !input_dmk.exists() {
+        let _ = fs::read_to_string(input_dmk).map_err(|source| CliError::Io {
+            path: input_dmk.display().to_string(),
+            source,
+        })?;
+    }
+    let program =
+        compile_file_to_program(input_dmk, CompileBudget::default(), &std::collections::HashMap::new())?;
     let bytes = program.encode()?;
 
     if let Some(parent) = output_kir.parent()
@@ -92,7 +98,10 @@ pub fn check_file(input_dmk: &Path) -> Result<String, CliError> {
         path: input_dmk.display().to_string(),
         source,
     })?;
-    let program = compile_dmk_to_program(&source)?;
+    let path_str = input_dmk.to_string_lossy().replace('\\', "/");
+    let empty = std::collections::HashMap::new();
+    let module = parse_dmk_with_resolver(&source, &path_str, &empty, &FsModuleResolver)?;
+    let program = kiseki_dsl::lower_module(&module)?;
     let max_l = program
         .templates
         .iter()
@@ -100,7 +109,7 @@ pub fn check_file(input_dmk: &Path) -> Result<String, CliError> {
         .fold(0.0_f64, f64::max);
 
     let total_spawns = program.total_instance_count()?;
-    let warnings = lint_dmk(&source)?;
+    let warnings = lint_module(&module);
     let mut out = format!(
         "ok '{}' (schema {}, {} templates, {} emit_ops, {} spawns, max L <= {:.4}, {} bindings, {} required tags)",
         input_dmk.display(),

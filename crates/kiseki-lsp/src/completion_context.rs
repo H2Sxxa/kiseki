@@ -96,8 +96,11 @@ pub(crate) enum CursorContext {
     Comment,
     /// Inside `@pose(<cursor>)`.
     PoseAnnotation,
-    /// Member access `<expr>.<cursor>` (e.g. `v.x`, `polar(r, a).z`).
-    MemberAccess,
+    /// Member access `<expr>.<cursor>` (e.g. `v.x`, `list.rev`).
+    MemberAccess {
+        /// Identifier immediately before `.`, if any (e.g. `"list"`).
+        receiver: String,
+    },
     /// Inside `extern { asset|anchor|material|tag { <cursor> } }` (single- or multi-line).
     ExternSymbol(ExternKind),
     /// After `shot name[(...)] : <cursor>` (single inheritance parent shot).
@@ -213,9 +216,9 @@ pub(crate) fn analyze_dmk_cursor(source: &str, position: Position) -> CursorAnal
     }
 
     // 6. Member access `<ident_or_paren>.<prefix>` (excluding floats and `..` ranges).
-    if is_member_access(line_before) {
+    if let Some(receiver) = member_access_receiver(line_before) {
         return CursorAnalysis {
-            context: CursorContext::MemberAccess,
+            context: CursorContext::MemberAccess { receiver },
             scope,
             pad: "",
         };
@@ -937,7 +940,7 @@ fn ident_immediately_before(src: &str, paren_idx: usize) -> Option<String> {
 
 // ── Syntactic helpers ────────────────────────────────────────────────────────
 
-fn is_member_access(line_before: &str) -> bool {
+fn member_access_receiver(line_before: &str) -> Option<String> {
     let bytes = line_before.as_bytes();
     let mut pos = bytes.len();
     // Skip any partially typed member identifier after `.`
@@ -945,19 +948,19 @@ fn is_member_access(line_before: &str) -> bool {
         pos -= 1;
     }
     if pos == 0 || bytes[pos - 1] != b'.' {
-        return false;
+        return None;
     }
     let dot_idx = pos - 1;
     // Reject `..` or `..=` range operators.
     if dot_idx > 0 && bytes[dot_idx - 1] == b'.' {
-        return false;
+        return None;
     }
     if dot_idx == 0 {
-        return false;
+        return None;
     }
     let prev = bytes[dot_idx - 1];
-    if prev == b')' {
-        return true;
+    if prev == b')' || prev == b']' {
+        return Some(String::new());
     }
     if is_ident_byte(prev) {
         // Walk back to start of token; reject numeric literals like `1.` or `3.5`.
@@ -965,9 +968,12 @@ fn is_member_access(line_before: &str) -> bool {
         while start > 0 && is_ident_byte(bytes[start - 1]) {
             start -= 1;
         }
-        return !bytes[start].is_ascii_digit();
+        if bytes[start].is_ascii_digit() {
+            return None;
+        }
+        return Some(line_before[start..dot_idx].to_owned());
     }
-    false
+    None
 }
 
 fn is_behavior_compose_tail(line_before: &str) -> bool {

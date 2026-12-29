@@ -289,7 +289,14 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             enum_item("horizontal", "PoseMode::Horizontal", "", "Align spell forward (+X) to caster horizontal yaw only (level XZ plane).", "0"),
             enum_item("world", "PoseMode::World", "", "Ignore caster orientation and use fixed world coordinates.", "0"),
         ],
-        CursorContext::MemberAccess => vec![
+        CursorContext::MemberAccess { receiver } if receiver == "list" => vec![
+            snippet_item("rev", CompletionItemKind::FUNCTION, "list.rev(xs)", "rev(${1:xs})", "Reverse a list at compile time.", "0"),
+            snippet_item("slice", CompletionItemKind::FUNCTION, "list.slice(xs, start [, end])", "slice(${1:xs}, ${2:0}, ${3:4})", "Slice elements `[start..end]` from a list.", "0"),
+            snippet_item("range", CompletionItemKind::FUNCTION, "list.range(start, end [, step])", "range(${1:0}, ${2:360}, ${3:30})", "Generate an arithmetic scalar list from `start` toward `end`.", "0"),
+            snippet_item("fill", CompletionItemKind::FUNCTION, "list.fill(val, n)", "fill(${1:val}, ${2:4})", "Repeat a value `n` times into a list.", "0"),
+            snippet_item("len", CompletionItemKind::FUNCTION, "list.len(xs)", "len(${1:xs})", "Return the number of elements in a list.", "1"),
+        ],
+        CursorContext::MemberAccess { .. } => vec![
             symbol_item("x".to_owned(), CompletionItemKind::FIELD, "f64", "X component of a Vec3.", "0"),
             symbol_item("y".to_owned(), CompletionItemKind::FIELD, "f64", "Y component of a Vec3.", "0"),
             symbol_item("z".to_owned(), CompletionItemKind::FIELD, "f64", "Z component of a Vec3.", "0"),
@@ -823,6 +830,7 @@ fn complete_block_item(block: BlockKind) -> Vec<CompletionItem> {
             snippet_item("if", CompletionItemKind::KEYWORD, "if <cond> { ... }", "if ${1:cond} {\n    \n}", "Compile-time conditional block.", "1"),
         ],
         BlockKind::TopLevel => vec![
+            snippet_item("use", CompletionItemKind::KEYWORD, "use { a, b } from \"./path\"", "use { ${1:base_orb} } from \"./${2:common}\"", "Import symbols from a file-relative `.dmk` module.", "0"),
             snippet_item("extern", CompletionItemKind::KEYWORD, "extern { ... }", "extern {\n    asset { ${1:orb_glow}, ${2:star_5} }\n}", "Declare host-provided visual assets, anchors, materials, and entity tags.", "0"),
             snippet_item("let", CompletionItemKind::KEYWORD, "let <NAME> = <expr>", "let ${1:SPEED} = ${2:6.0}", "Declare a compile-time constant, vector, shot, or behavior value.", "0"),
             snippet_item("fn", CompletionItemKind::KEYWORD, "fn <name>(x) = <expr>", "fn ${1:ease_out}(${2:t}) = ${3:1.0 - (1.0 - t) * (1.0 - t)}", "Declare a pure compile-time scalar or Vec3 formula function.", "0"),

@@ -4,8 +4,36 @@ use kiseki_ir::Vec3;
 
 use crate::ast::{SdfExpr, TrajectoryExpr};
 use crate::error::DslError;
-use crate::parser::const_expr::ConstEnv;
+use crate::parser::const_expr::{
+    ConstEnv, ConstVal, eval_const_index, eval_if_expr_branch,
+};
 use crate::parser::{bind_call_args, parse_f64, parse_vec3, split_top_level};
+
+/// Returns `true` if `text` is a trajectory constructor call (`static(...)`, `linear(...)`, etc.).
+pub(crate) fn is_trajectory_ctor(text: &str) -> bool {
+    let t = text.trim();
+    t.ends_with(')')
+        && (t.starts_with("static(")
+            || t.starts_with("linear(")
+            || t.starts_with("accel(")
+            || t.starts_with("arc(")
+            || t.starts_with("spline(")
+            || t.starts_with("wave("))
+}
+
+/// Returns `true` if `text` is an SDF constructor or CSG/modifier call (`sphere(...)`, `union(...)`, etc.).
+pub(crate) fn is_sdf_ctor(text: &str) -> bool {
+    let t = text.trim();
+    t.ends_with(')')
+        && (t.starts_with("sphere(")
+            || t.starts_with("capsule(")
+            || t.starts_with("beam(")
+            || t.starts_with("union(")
+            || t.starts_with("smooth_union(")
+            || t.starts_with("domain_scale(")
+            || t.starts_with("output_scale(")
+            || t.starts_with("warp("))
+}
 
 pub(crate) fn parse_trajectory_expr(
     text: &str,
@@ -13,6 +41,27 @@ pub(crate) fn parse_trajectory_expr(
     consts: &ConstEnv,
 ) -> Result<TrajectoryExpr, DslError> {
     let text = text.trim();
+    if let Some(branch) = eval_if_expr_branch(text, consts, line, 0)? {
+        return parse_trajectory_expr(branch, line, consts);
+    }
+    if let Some(val) = eval_const_index(text, consts, line)? {
+        return match val {
+            ConstVal::Trajectory(t) => Ok(t),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("indexed value '{text}' is not a trajectory"),
+            }),
+        };
+    }
+    if let Some(val) = consts.get(text) {
+        return match val {
+            ConstVal::Trajectory(t) => Ok(t.clone()),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("constant '{text}' is not a trajectory"),
+            }),
+        };
+    }
     if let Some(inner) = text.strip_prefix("static(").and_then(|s| s.strip_suffix(')')) {
         return parse_static_expr(inner.trim(), line, consts);
     }
@@ -238,31 +287,19 @@ fn parse_spline_expr(
             message: "spline(...) requires '[(x0, y0, z0), ...], duration: <f64>'".to_owned(),
         });
     }
-    let list_inner = args[0]
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .ok_or_else(|| DslError::Parse {
-            line,
-            message: format!(
-                "spline(...) first argument must be a '[...]' waypoint list, found '{}'",
-                args[0]
-            ),
-        })?;
-    let mut waypoints = Vec::new();
-    for raw_pt in split_top_level(list_inner, ',') {
-        let trimmed = raw_pt.trim();
-        if trimmed.is_empty() {
-            continue;
+    let list_items = crate::parser::const_expr::eval_const_list_expr(args[0], consts, line)?;
+    let mut waypoints = Vec::with_capacity(list_items.len());
+    for item in list_items {
+        match item {
+            crate::parser::const_expr::ConstVal::Vec3(v) => waypoints.push(v),
+            _ => {
+                return Err(DslError::Parse {
+                    line,
+                    message: "spline(...) waypoint list must contain only 3D vectors '(x, y, z)'"
+                        .to_owned(),
+                });
+            }
         }
-        if !trimmed.starts_with('(') || !trimmed.ends_with(')') {
-            return Err(DslError::Parse {
-                line,
-                message: format!(
-                    "expected parenthesized spline waypoint '(x, y, z)', found '{trimmed}'"
-                ),
-            });
-        }
-        waypoints.push(parse_vec3(trimmed, line, consts)?);
     }
     let dur_str = if let Some((k, v)) = args[1].split_once(':') {
         if k.trim() != "duration" {
@@ -374,6 +411,27 @@ pub(crate) fn parse_sdf_expr(
     consts: &ConstEnv,
 ) -> Result<SdfExpr, DslError> {
     let text = text.trim();
+    if let Some(branch) = eval_if_expr_branch(text, consts, line, 0)? {
+        return parse_sdf_expr(branch, line, consts);
+    }
+    if let Some(val) = eval_const_index(text, consts, line)? {
+        return match val {
+            ConstVal::Sdf(s) => Ok(s),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("indexed value '{text}' is not an SDF hitbox"),
+            }),
+        };
+    }
+    if let Some(val) = consts.get(text) {
+        return match val {
+            ConstVal::Sdf(s) => Ok(s.clone()),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("constant '{text}' is not an SDF hitbox"),
+            }),
+        };
+    }
     if let Some(inner) = text.strip_prefix("sphere(").and_then(|s| s.strip_suffix(')')) {
         let inner = inner.trim();
         let r_str = if let Some((k, v)) = inner.split_once(':') {

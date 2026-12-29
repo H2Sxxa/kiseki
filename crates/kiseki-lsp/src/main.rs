@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use kiseki_lsp::{
-    complete_dmk, complete_world, diagnose_dmk, diagnose_world, goto_definition_dmk, hover_dmk,
-    hover_world, signature_help_dmk,
+    complete_dmk, complete_world, diagnose_dmk_with_path, diagnose_world, goto_definition_dmk,
+    hover_dmk, hover_world, signature_help_dmk,
 };
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
@@ -35,7 +35,11 @@ impl KisekiLspBackend {
         let diagnostics = if uri.path().ends_with(".world") {
             diagnose_world(text)
         } else {
-            diagnose_dmk(text)
+            let file_path = uri
+                .to_file_path()
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"));
+            diagnose_dmk_with_path(text, file_path.as_deref())
         };
         self.client.publish_diagnostics(uri, diagnostics, None).await;
     }

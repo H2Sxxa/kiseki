@@ -20,7 +20,7 @@ use crate::parser::{
 pub(crate) struct EmitterTemplate {
     pub(crate) name: String,
     pub(crate) params: Vec<ParamDef>,
-    pub(crate) start_idx: usize,
+    pub(crate) body_lines: Vec<(usize, String)>,
 }
 
 /// Checks if `lines[start_idx]` declares a parameterized `emitter name(p1, ...) { ... }`.
@@ -43,11 +43,15 @@ pub(crate) fn try_parse_emitter_template(
         } else if text == "}" {
             depth -= 1;
             if depth == 0 {
+                let body_lines = lines[start_idx..idx]
+                    .iter()
+                    .map(|(ln, s)| (*ln, (*s).to_owned()))
+                    .collect();
                 return Ok(Some((
                     EmitterTemplate {
                         name,
                         params,
-                        start_idx,
+                        body_lines,
                     },
                     idx,
                 )));
@@ -88,9 +92,14 @@ pub(crate) fn instantiate_emitter_call(
     )?;
 
     let synthetic_name = format!("__em_{name}_{}", env.emitters.len());
+    let line_refs: Vec<(usize, &str)> = tmpl
+        .body_lines
+        .iter()
+        .map(|(ln, s)| (*ln, s.as_str()))
+        .collect();
     let (decl, _) = parse_emitter_block(
-        env.lines,
-        tmpl.start_idx,
+        &line_refs,
+        0,
         Some(synthetic_name.clone()),
         &local_consts,
         env,
@@ -264,10 +273,10 @@ fn parse_emitter_for_block(
     env: &mut EvalEnv<'_>,
     out_emissions: &mut Vec<EmissionDecl>,
 ) -> Result<usize, DslError> {
-    let (var, start_i, end_i, close_idx) = parse_for_header(lines, start_idx, consts)?;
-    for iter_val in start_i..end_i {
+    let (var, iter_vals, close_idx) = parse_for_header(lines, start_idx, consts, env)?;
+    for iter_val in iter_vals {
         let mut iter_consts = consts.clone();
-        iter_consts.insert(var.clone(), ConstVal::Scalar(iter_val as f64));
+        iter_consts.insert(var.clone(), iter_val);
         parse_emitter_body_range(lines, start_idx + 1, close_idx, &iter_consts, env, out_emissions)?;
     }
     Ok(close_idx + 1)
@@ -507,10 +516,10 @@ fn parse_timeline_for_block(
     env: &mut EvalEnv<'_>,
     out_emits: &mut Vec<PhaseEmitDecl>,
 ) -> Result<usize, DslError> {
-    let (var, start_i, end_i, close_idx) = parse_for_header(lines, start_idx, consts)?;
-    for iter_val in start_i..end_i {
+    let (var, iter_vals, close_idx) = parse_for_header(lines, start_idx, consts, env)?;
+    for iter_val in iter_vals {
         let mut iter_consts = consts.clone();
-        iter_consts.insert(var.clone(), ConstVal::Scalar(iter_val as f64));
+        iter_consts.insert(var.clone(), iter_val);
         parse_timeline_body_range(lines, start_idx + 1, close_idx, &iter_consts, env, out_emits)?;
     }
 

@@ -1009,6 +1009,22 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         example: Some("// @param seed 42.5"),
     },
     KeywordSpec {
+        name: "use",
+        badge: "Module",
+        signature: "use <sym | { a, b } | *> from \"./path\"",
+        summary: "Imports constants, functions, hitboxes, trajectories, shots, behaviors, or emitters from a file-relative `.dmk` module (`.dmk` extension is optional).",
+        params: &[],
+        example: Some("use { rice_sdf, palette } from \"./common\"\nuse base_orb from \"../shared/bullets\""),
+    },
+    KeywordSpec {
+        name: "from",
+        badge: "Module",
+        signature: "use <target> from \"./path\"",
+        summary: "Specifies the relative `.dmk` module path for a `use` import statement.",
+        params: &[],
+        example: Some("use * from \"../shared/common\""),
+    },
+    KeywordSpec {
         name: "extern",
         badge: "Contract",
         signature: "extern { asset { ... } anchor { ... } material { ... } tag { ... } }",
@@ -1040,10 +1056,10 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
     KeywordSpec {
         name: "for",
         badge: "Loop",
-        signature: "for <var> in <start>..<end> { ... }  |  for <var> in <start>..=<end> { ... }",
-        summary: "Static compile-time bounded loop inside `main`, `phase`, `emitter`, and `behavior` (supports `..` half-open and `..=` inclusive ranges, nesting, local `let`, and `if/else`).",
+        signature: "for <var> in <start>..<end> { ... }  |  for <var> in <list> { ... }",
+        summary: "Static compile-time bounded loop inside `main`, `phase`, `emitter`, and `behavior` (supports `..` / `..=` ranges and iterating over lists like `[...warm, ...cool]`).",
         params: &[],
-        example: Some("for i in -3..=3 {\n    emit(tri_ring, at: (i + 3) * 0.1, phase: i * 15.0)\n}"),
+        example: Some("for c in palette {\n    emit(base_orb { color: c }, at: 0.0)\n}"),
     },
     KeywordSpec {
         name: "if",
@@ -1314,11 +1330,11 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
     },
     KeywordSpec {
         name: "len",
-        badge: "Vector Math",
-        signature: "len(<vec3>)",
-        summary: "Euclidean length (`sqrt(x^2 + y^2 + z^2)`) of a 3D vector.",
+        badge: "Math / List",
+        signature: "len(<list | vec3>)",
+        summary: "Returns the element count of a list, or the Euclidean length (`sqrt(x^2 + y^2 + z^2)`) of a 3D vector.",
         params: &[],
-        example: Some("let d = len(target - origin)"),
+        example: Some("let n = len(palette)\nlet d = len(target - origin)"),
     },
     KeywordSpec {
         name: "norm",

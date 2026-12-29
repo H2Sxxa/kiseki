@@ -2,7 +2,10 @@
 
 use std::collections::HashSet;
 
-use kiseki_dsl::{DslError, compile_dmk_to_program, lint_dmk};
+use kiseki_dsl::{
+    CompileBudget, DslError, FsModuleResolver, compile_dmk_to_program,
+    compile_dmk_to_program_with_resolver, lint_dmk, lint_module, parse_dmk_with_resolver,
+};
 use kiseki_world::parse_world_script_diagnostics;
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
 
@@ -12,9 +15,25 @@ use crate::navigation::find_shot_line;
 /// (including compile-time Lipschitz bound validation) with fault-tolerant line recovery so
 /// subsequent errors in the same file are also reported accurately.
 pub fn diagnose_dmk(source: &str) -> Vec<Diagnostic> {
-    match compile_dmk_to_program(source) {
-        Ok(_) => lint_dmk(source)
-            .unwrap_or_default()
+    diagnose_dmk_with_path(source, None)
+}
+
+/// Computes multi-error LSP diagnostics for a `.dmk` document, resolving relative `use ... from`
+/// imports against `file_path` on disk when provided.
+pub fn diagnose_dmk_with_path(source: &str, file_path: Option<&str>) -> Vec<Diagnostic> {
+    let result = match file_path {
+        Some(path) => {
+            let empty = std::collections::HashMap::new();
+            parse_dmk_with_resolver(source, path, &empty, &FsModuleResolver)
+                .and_then(|module| {
+                    kiseki_dsl::lower_module(&module)?;
+                    Ok(lint_module(&module))
+                })
+        }
+        None => compile_dmk_to_program(source).map(|_| lint_dmk(source).unwrap_or_default()),
+    };
+    match result {
+        Ok(warnings) => warnings
             .into_iter()
             .map(|w| {
                 let line = w.line.saturating_sub(1) as u32;
@@ -32,7 +51,7 @@ pub fn diagnose_dmk(source: &str) -> Vec<Diagnostic> {
                 }
             })
             .collect(),
-        Err(err) => recover_dmk_diagnostics(source, err),
+        Err(err) => recover_dmk_diagnostics_with_path(source, err, file_path),
     }
 }
 
@@ -58,12 +77,21 @@ pub fn dmk_diagnostic(source: &str, err: &DslError) -> Diagnostic {
 }
 
 /// Continues recovery from the first failure after interactive typing has stopped.
-pub fn recover_dmk_diagnostics(source: &str, mut error: DslError) -> Vec<Diagnostic> {
+pub fn recover_dmk_diagnostics(source: &str, error: DslError) -> Vec<Diagnostic> {
+    recover_dmk_diagnostics_with_path(source, error, None)
+}
+
+fn recover_dmk_diagnostics_with_path(
+    source: &str,
+    mut error: DslError,
+    file_path: Option<&str>,
+) -> Vec<Diagnostic> {
     const MAX_ERRORS: usize = 16;
     let mut lines: Vec<_> = source.lines().collect();
     let mut seen_lines = HashSet::new();
     let mut diagnostics = Vec::new();
     let mut candidate = source.to_owned();
+    let empty = std::collections::HashMap::new();
     loop {
         let diagnostic = dmk_diagnostic(&candidate, &error);
         let line = diagnostic.range.start.line;
@@ -82,7 +110,17 @@ pub fn recover_dmk_diagnostics(source: &str, mut error: DslError) -> Vec<Diagnos
         };
         *slot = replacement;
         candidate = lines.join("\n");
-        match compile_dmk_to_program(&candidate) {
+        let next_res = match file_path {
+            Some(path) => compile_dmk_to_program_with_resolver(
+                &candidate,
+                path,
+                CompileBudget::default(),
+                &empty,
+                &FsModuleResolver,
+            ),
+            None => compile_dmk_to_program(&candidate),
+        };
+        match next_res {
             Ok(_) => break,
             Err(next) => error = next,
         }

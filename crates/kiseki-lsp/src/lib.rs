@@ -15,7 +15,7 @@ pub mod signature;
 pub mod tokens;
 
 pub use completion::{complete_dmk, complete_world, strip_lsp_snippet};
-pub use diagnostics::{diagnose_dmk, diagnose_world};
+pub use diagnostics::{diagnose_dmk, diagnose_dmk_with_path, diagnose_world};
 pub use hints::{ParamHintSpan, param_hints};
 pub use hover::{RichHoverDoc, hover_dmk, hover_world, rich_hover_dmk, rich_hover_world};
 pub use navigation::goto_definition_dmk;

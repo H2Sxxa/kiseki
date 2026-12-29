@@ -8,11 +8,13 @@ use crate::parser::behavior::{
 };
 use crate::parser::color::parse_color;
 use crate::parser::const_expr::{
-    ConstEnv, ConstVal, FnDef, eval_f64_expr, eval_if_expr_branch, eval_vec3_expr,
+    ConstEnv, ConstVal, FnDef, apply_list_slice, eval_f64_expr, eval_if_expr_branch,
+    eval_list_fill_count, eval_list_index_value, eval_list_range, eval_vec3_expr,
+    is_list_namespace_call, split_trailing_index,
 };
 use crate::parser::lexer::{split_call_expr, split_top_level, split_top_level_word};
 use crate::parser::timeline::instantiate_emitter_call;
-use crate::parser::shot::instantiate_shot_call;
+use crate::parser::shot::{apply_inline_shot_override, instantiate_shot_call};
 
 /// Single template parameter definition with optional default value expression.
 #[derive(Clone, Debug)]
@@ -178,7 +180,7 @@ fn split_top_level_colon(input: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Evaluates any compile-time expression: `Shot`, `Behavior`, `Emitter`, `Color`, `Vec3`, `Scalar`, or `Symbol`.
+/// Evaluates any compile-time expression: `List`, `Shot`, `Behavior`, `Emitter`, `Color`, `Vec3`, `Scalar`, or `Symbol`.
 pub(crate) fn eval_any_val(
     expr: &str,
     consts: &ConstEnv,
@@ -191,12 +193,27 @@ pub(crate) fn eval_any_val(
         return eval_any_val(branch, consts, env, line_no);
     }
 
+    if let Some((base, idx_expr)) = split_trailing_index(trimmed) {
+        let items = eval_list_expr(base, consts, env, line_no)?;
+        let idx = eval_list_index_value(idx_expr, items.len(), consts, line_no, 0)?;
+        return Ok(items[idx].clone());
+    }
+
+    if (trimmed.starts_with('[') && trimmed.ends_with(']')) || is_list_namespace_call(trimmed) {
+        return Ok(ConstVal::List(eval_list_expr(trimmed, consts, env, line_no)?));
+    }
+
     if let Some(existing) = consts.get(trimmed) {
         return Ok(existing.clone());
     }
 
     if split_top_level_word(trimmed, "with").len() > 1 {
         let name = resolve_shot_expr(trimmed, line_no, consts, env)?;
+        return Ok(ConstVal::Shot(name));
+    }
+
+    if let Some((base_expr, fields_inner)) = split_trailing_override_block(trimmed) {
+        let name = apply_inline_shot_override(base_expr, fields_inner, line_no, consts, env)?;
         return Ok(ConstVal::Shot(name));
     }
 
@@ -230,6 +247,15 @@ pub(crate) fn eval_any_val(
         return Ok(ConstVal::Color(parse_color(trimmed, line_no, consts)?));
     }
 
+    if crate::parser::expr::is_trajectory_ctor(trimmed) {
+        return crate::parser::expr::parse_trajectory_expr(trimmed, line_no, consts)
+            .map(ConstVal::Trajectory);
+    }
+
+    if crate::parser::expr::is_sdf_ctor(trimmed) {
+        return crate::parser::expr::parse_sdf_expr(trimmed, line_no, consts).map(ConstVal::Sdf);
+    }
+
     if let Ok(v) = eval_vec3_expr(trimmed, consts, line_no) {
         return Ok(ConstVal::Vec3(v));
     }
@@ -248,6 +274,102 @@ pub(crate) fn eval_any_val(
     }
 
     eval_f64_expr(trimmed, consts, line_no).map(ConstVal::Scalar)
+}
+
+/// Evaluates any compile-time list expression (`[a, ...b, c]`, `list.*(...)`, list constant, or indexed list).
+pub(crate) fn eval_list_expr(
+    expr: &str,
+    consts: &ConstEnv,
+    env: &mut EvalEnv<'_>,
+    line_no: usize,
+) -> Result<Vec<ConstVal>, DslError> {
+    let trimmed = expr.trim();
+    if let Some(branch) = eval_if_expr_branch(trimmed, consts, line_no, 0)? {
+        return eval_list_expr(branch, consts, env, line_no);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.rev(").and_then(|s| s.strip_suffix(')')) {
+        let mut items = eval_list_expr(inner, consts, env, line_no)?;
+        items.reverse();
+        return Ok(items);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.slice(").and_then(|s| s.strip_suffix(')')) {
+        let args: Vec<&str> = split_top_level(inner, ',')
+            .into_iter()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !(2..=3).contains(&args.len()) {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "list.slice(xs, start [, end]) expects 2 or 3 arguments, found {}",
+                    args.len()
+                ),
+            });
+        }
+        let items = eval_list_expr(args[0], consts, env, line_no)?;
+        return apply_list_slice(items, args[1], args.get(2).copied(), consts, line_no);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.range(").and_then(|s| s.strip_suffix(')')) {
+        return eval_list_range(inner, consts, line_no);
+    }
+    if let Some(inner) = trimmed.strip_prefix("list.fill(").and_then(|s| s.strip_suffix(')')) {
+        let args: Vec<&str> = split_top_level(inner, ',')
+            .into_iter()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if args.len() != 2 {
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("list.fill(val, n) expects 2 arguments, found {}", args.len()),
+            });
+        }
+        let val = eval_any_val(args[0], consts, env, line_no)?;
+        let n = eval_list_fill_count(args[1], consts, line_no)?;
+        return Ok(vec![val; n]);
+    }
+    if let Some((base, idx_expr)) = split_trailing_index(trimmed) {
+        let items = eval_list_expr(base, consts, env, line_no)?;
+        let idx = eval_list_index_value(idx_expr, items.len(), consts, line_no, 0)?;
+        return match &items[idx] {
+            ConstVal::List(inner) => Ok(inner.clone()),
+            _ => Err(DslError::Parse {
+                line: line_no,
+                message: format!("indexed value '{trimmed}' is not a list"),
+            }),
+        };
+    }
+    if let Some(existing) = consts.get(trimmed) {
+        return match existing {
+            ConstVal::List(items) => Ok(items.clone()),
+            _ => Err(DslError::Parse {
+                line: line_no,
+                message: format!("constant '{trimmed}' is not a list"),
+            }),
+        };
+    }
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| DslError::Parse {
+            line: line_no,
+            message: format!("expected list expression '[...]', found '{trimmed}'"),
+        })?;
+    let mut items = Vec::new();
+    for raw in split_top_level(inner, ',') {
+        let elem = raw.trim();
+        if elem.is_empty() {
+            continue;
+        }
+        if let Some(spread_expr) = elem.strip_prefix("...") {
+            let spread_items = eval_list_expr(spread_expr.trim(), consts, env, line_no)?;
+            items.extend(spread_items);
+        } else {
+            items.push(eval_any_val(elem, consts, env, line_no)?);
+        }
+    }
+    Ok(items)
 }
 
 /// Resolves a shot expression (plain name, `let`-bound shot, `shot_tmpl(...)`, or `s with b1 + b2`).
@@ -291,6 +413,20 @@ fn resolve_shot_atom(
     env: &mut EvalEnv<'_>,
 ) -> Result<String, DslError> {
     let trimmed = expr.trim();
+    if let Some((base_expr, fields_inner)) = split_trailing_override_block(trimmed) {
+        return apply_inline_shot_override(base_expr, fields_inner, line_no, consts, env);
+    }
+    if let Some((base, idx_expr)) = split_trailing_index(trimmed) {
+        let items = eval_list_expr(base, consts, env, line_no)?;
+        let idx = eval_list_index_value(idx_expr, items.len(), consts, line_no, 0)?;
+        return match &items[idx] {
+            ConstVal::Shot(name) => Ok(name.clone()),
+            _ => Err(DslError::Parse {
+                line: line_no,
+                message: format!("indexed value '{trimmed}' is not a shot"),
+            }),
+        };
+    }
     if let Some(ConstVal::Shot(name)) = consts.get(trimmed) {
         return Ok(name.clone());
     }
@@ -300,7 +436,7 @@ fn resolve_shot_atom(
     Ok(trimmed.to_owned())
 }
 
-/// Resolves an emitter reference (plain name, `let`-bound emitter, or `emitter_tmpl(...)`).
+/// Resolves an emitter reference (plain name, `let`-bound emitter, indexed list, or `emitter_tmpl(...)`).
 pub(crate) fn resolve_emitter_ref(
     expr: &str,
     line_no: usize,
@@ -308,6 +444,17 @@ pub(crate) fn resolve_emitter_ref(
     env: &mut EvalEnv<'_>,
 ) -> Result<String, DslError> {
     let trimmed = expr.trim();
+    if let Some((base, idx_expr)) = split_trailing_index(trimmed) {
+        let items = eval_list_expr(base, consts, env, line_no)?;
+        let idx = eval_list_index_value(idx_expr, items.len(), consts, line_no, 0)?;
+        return match &items[idx] {
+            ConstVal::Emitter(name) => Ok(name.clone()),
+            _ => Err(DslError::Parse {
+                line: line_no,
+                message: format!("indexed value '{trimmed}' is not an emitter"),
+            }),
+        };
+    }
     if let Some(ConstVal::Emitter(name)) = consts.get(trimmed) {
         return Ok(name.clone());
     }
@@ -327,6 +474,20 @@ pub(crate) fn resolve_emit_target(
     let trimmed = expr.trim();
     if split_top_level_word(trimmed, "with").len() > 1 {
         return resolve_shot_expr(trimmed, line_no, consts, env);
+    }
+    if let Some((base_expr, fields_inner)) = split_trailing_override_block(trimmed) {
+        return apply_inline_shot_override(base_expr, fields_inner, line_no, consts, env);
+    }
+    if let Some((base, idx_expr)) = split_trailing_index(trimmed) {
+        let items = eval_list_expr(base, consts, env, line_no)?;
+        let idx = eval_list_index_value(idx_expr, items.len(), consts, line_no, 0)?;
+        return match &items[idx] {
+            ConstVal::Emitter(name) | ConstVal::Shot(name) => Ok(name.clone()),
+            _ => Err(DslError::Parse {
+                line: line_no,
+                message: format!("'{trimmed}' is not an emitter or shot and cannot be emitted"),
+            }),
+        };
     }
     if let Some(val) = consts.get(trimmed) {
         return match val {
@@ -385,10 +546,47 @@ fn eval_behavior_expr(
     Ok(acc)
 }
 
+/// Splits a trailing inline shot field override `base_expr { field: val, ... }`.
+/// Returns `None` for anonymous behavior blocks (`{ on ... }`) and `if ... { ... } else { ... }`.
+fn split_trailing_override_block(expr: &str) -> Option<(&str, &str)> {
+    let trimmed = expr.trim();
+    if !trimmed.ends_with('}') || trimmed.starts_with("if ") {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    let mut depth = 0usize;
+    let mut open_idx = None;
+    for i in (0..bytes.len()).rev() {
+        match bytes[i] {
+            b'}' => depth += 1,
+            b'{' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    open_idx = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let open = open_idx?;
+    let base = trimmed[..open].trim();
+    if base.is_empty() || base.ends_with("else") {
+        return None;
+    }
+    let inner = trimmed[open + 1..trimmed.len() - 1].trim();
+    Some((base, inner))
+}
+
 fn is_behavior_atom(atom: &str, consts: &ConstEnv, env: &EvalEnv<'_>) -> bool {
     let trimmed = atom.trim();
     if trimmed.starts_with('{') && trimmed.ends_with('}') {
         return true;
+    }
+    if let Some((base, _)) = split_trailing_index(trimmed) {
+        if let Some(ConstVal::List(items)) = consts.get(base) {
+            return matches!(items.first(), Some(ConstVal::Behavior(_)));
+        }
     }
     if matches!(consts.get(trimmed), Some(ConstVal::Behavior(_))) {
         return true;
@@ -408,6 +606,17 @@ fn eval_behavior_atom(
     let trimmed = atom.trim();
     if trimmed.starts_with('{') && trimmed.ends_with('}') {
         return parse_inline_behavior(trimmed, line_no, consts, env);
+    }
+    if let Some((base, idx_expr)) = split_trailing_index(trimmed) {
+        let items = eval_list_expr(base, consts, env, line_no)?;
+        let idx = eval_list_index_value(idx_expr, items.len(), consts, line_no, 0)?;
+        return match &items[idx] {
+            ConstVal::Behavior(b) => Ok(b.clone()),
+            _ => Err(DslError::Parse {
+                line: line_no,
+                message: format!("indexed value '{trimmed}' is not a behavior"),
+            }),
+        };
     }
     if let Some(ConstVal::Behavior(val)) = consts.get(trimmed) {
         return Ok(val.clone());

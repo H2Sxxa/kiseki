@@ -23,8 +23,9 @@ use crate::parser::shot::{ShotTemplate, parse_shot_block, try_parse_shot_templat
 use crate::parser::timeline::{
     EmitterTemplate, parse_emitter_block, parse_main_block, try_parse_emitter_template,
 };
+use crate::resolver::ModuleResolver;
 
-pub(crate) use color::{parse_color, parse_color_or_cycle, parse_f32, parse_f64, parse_u32, parse_vec3};
+pub(crate) use color::{parse_color_or_cycle, parse_f32, parse_f64, parse_u32, parse_vec3};
 pub(crate) use lexer::{
     collect_logical_lines, parse_named_block_header, split_top_level, split_top_level_once,
     strip_call,
@@ -36,7 +37,6 @@ pub(crate) use values::{
 
 /// Mutable compile-time evaluation environment shared across `shot`, `behavior`, `emitter`, and `main`.
 pub(crate) struct EvalEnv<'a> {
-    pub(crate) lines: &'a [(usize, &'a str)],
     pub(crate) shots: &'a mut Vec<ShotDecl>,
     pub(crate) emitters: &'a mut Vec<EmitterDecl>,
     pub(crate) shot_templates: &'a HashMap<String, ShotTemplate>,
@@ -44,17 +44,173 @@ pub(crate) struct EvalEnv<'a> {
     pub(crate) emitter_templates: &'a HashMap<String, EmitterTemplate>,
 }
 
-/// Parses a `.dmk` v0.2 source string into a [`DmkModule`] AST.
+/// Exported compile-time declarations produced by parsing an imported library `.dmk` module.
+#[derive(Clone, Debug)]
+struct ExportedModule {
+    consts: ConstEnv,
+    bindings: Vec<BindingDecl>,
+    required_tags: Vec<String>,
+    shots: Vec<ShotDecl>,
+    emitters: Vec<EmitterDecl>,
+    shot_templates: HashMap<String, ShotTemplate>,
+    behavior_templates: HashMap<String, BehaviorTemplate>,
+    emitter_templates: HashMap<String, EmitterTemplate>,
+}
+
+struct ModuleLoader<'a> {
+    resolver: &'a dyn ModuleResolver,
+    cache: HashMap<String, ExportedModule>,
+    stack: Vec<String>,
+}
+
+impl<'a> ModuleLoader<'a> {
+    fn load(
+        &mut self,
+        from_path: &str,
+        import_spec: &str,
+        line_no: usize,
+    ) -> Result<ExportedModule, DslError> {
+        let (resolved_path, source) = self
+            .resolver
+            .resolve(from_path, import_spec)
+            .map_err(|msg| DslError::Parse {
+                line: line_no,
+                message: format!("failed to resolve import '{import_spec}': {msg}"),
+            })?;
+        if self.stack.iter().any(|p| p == &resolved_path) {
+            let mut chain = self.stack.clone();
+            chain.push(resolved_path);
+            return Err(DslError::Parse {
+                line: line_no,
+                message: format!("circular module import detected: {}", chain.join(" -> ")),
+            });
+        }
+        if let Some(cached) = self.cache.get(&resolved_path) {
+            return Ok(cached.clone());
+        }
+        self.stack.push(resolved_path.clone());
+        let parsed = parse_dmk_inner(&source, &resolved_path, &HashMap::new(), Some(self), true);
+        self.stack.pop();
+        let (_, exported) = parsed?;
+        self.cache.insert(resolved_path, exported.clone());
+        Ok(exported)
+    }
+}
+
+enum UseTarget {
+    Wildcard,
+    Symbols(Vec<String>),
+}
+
+fn parse_use_stmt(text: &str, line: usize) -> Result<(UseTarget, String), DslError> {
+    let rest = text
+        .strip_prefix("use ")
+        .map(str::trim)
+        .ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("expected 'use <sym | {{ a, b }} | *> from \"./path\"', found '{text}'"),
+        })?;
+    let (lhs, rhs) = rest.rsplit_once(" from ").ok_or_else(|| DslError::Parse {
+        line,
+        message: format!("expected 'from \"./path\"' in use statement '{text}'"),
+    })?;
+    let path_str = rhs
+        .trim()
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or_else(|| DslError::Parse {
+            line,
+            message: format!("module path in 'use' must be a double-quoted string, found '{}'", rhs.trim()),
+        })?;
+    if path_str.is_empty() {
+        return Err(DslError::Parse {
+            line,
+            message: "module path in 'use' cannot be empty".to_owned(),
+        });
+    }
+    let lhs = lhs.trim();
+    let target = if lhs == "*" {
+        UseTarget::Wildcard
+    } else if let Some(inner) = lhs.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        let mut syms = Vec::new();
+        for raw in split_top_level(inner, ',') {
+            let s = raw.trim();
+            if s.is_empty() {
+                continue;
+            }
+            if !is_valid_ident(s) {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("invalid imported symbol '{s}' in use statement"),
+                });
+            }
+            syms.push(s.to_owned());
+        }
+        if syms.is_empty() {
+            return Err(DslError::Parse {
+                line,
+                message: "empty symbol list in 'use { ... }'".to_owned(),
+            });
+        }
+        UseTarget::Symbols(syms)
+    } else if is_valid_ident(lhs) {
+        UseTarget::Symbols(vec![lhs.to_owned()])
+    } else {
+        return Err(DslError::Parse {
+            line,
+            message: format!(
+                "invalid use target '{lhs}' (expected identifier, '{{ a, b }}', or '*')"
+            ),
+        });
+    };
+    Ok((target, path_str.to_owned()))
+}
+
+fn is_valid_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Parses a `.dmk` source string into a [`DmkModule`] AST.
 pub fn parse_dmk(source: &str) -> Result<DmkModule, DslError> {
     parse_dmk_with_params(source, &HashMap::new())
 }
 
-/// Parses a `.dmk` v0.2 source string into a [`DmkModule`] AST with optional runtime overrides
+/// Parses a `.dmk` source string into a [`DmkModule`] AST with optional runtime overrides
 /// for `main(...)` parameters.
 pub fn parse_dmk_with_params(
     source: &str,
     param_overrides: &HashMap<String, f64>,
 ) -> Result<DmkModule, DslError> {
+    let (module, _) = parse_dmk_inner(source, "<memory>.dmk", param_overrides, None, false)?;
+    Ok(module)
+}
+
+/// Parses a `.dmk` source string with relative `use ... from "./..."` module resolution.
+pub fn parse_dmk_with_resolver(
+    source: &str,
+    current_path: &str,
+    param_overrides: &HashMap<String, f64>,
+    resolver: &dyn ModuleResolver,
+) -> Result<DmkModule, DslError> {
+    let mut loader = ModuleLoader {
+        resolver,
+        cache: HashMap::new(),
+        stack: vec![current_path.replace('\\', "/")],
+    };
+    let (module, _) =
+        parse_dmk_inner(source, current_path, param_overrides, Some(&mut loader), false)?;
+    Ok(module)
+}
+
+fn parse_dmk_inner(
+    source: &str,
+    current_path: &str,
+    param_overrides: &HashMap<String, f64>,
+    mut loader: Option<&mut ModuleLoader<'_>>,
+    is_library: bool,
+) -> Result<(DmkModule, ExportedModule), DslError> {
     let logical = collect_logical_lines(source);
     let lines: Vec<(usize, &str)> = logical.iter().map(|(ln, s)| (*ln, s.as_str())).collect();
 
@@ -111,7 +267,125 @@ pub fn parse_dmk_with_params(
             });
         }
 
-        if text == "extern {" || text.starts_with("extern ") {
+        if text.starts_with("use ") {
+            let (target, import_spec) = parse_use_stmt(text, line_no)?;
+            let mod_loader = loader.as_deref_mut().ok_or_else(|| DslError::Parse {
+                line: line_no,
+                message: format!(
+                    "cannot resolve 'use ... from \"{import_spec}\"' without a module resolver (compile via file or workspace)"
+                ),
+            })?;
+            let exported = mod_loader.load(current_path, &import_spec, line_no)?;
+            // Merge extern bindings & required tags from imported modules without duplicates.
+            for b in exported.bindings {
+                if !bindings
+                    .iter()
+                    .any(|e: &BindingDecl| e.kind == b.kind && e.symbol == b.symbol)
+                {
+                    bindings.push(b);
+                }
+            }
+            for tag in exported.required_tags {
+                if !required_tags.iter().any(|t| t == &tag) {
+                    required_tags.push(tag);
+                }
+            }
+            match target {
+                UseTarget::Wildcard => {
+                    for (k, v) in exported.consts {
+                        consts.entry(k).or_insert(v);
+                    }
+                    for s in exported.shots {
+                        if !shots.iter().any(|e: &ShotDecl| e.name == s.name) {
+                            shots.push(s);
+                        }
+                    }
+                    for e in exported.emitters {
+                        if !emitters.iter().any(|x: &EmitterDecl| x.name == e.name) {
+                            emitters.push(e);
+                        }
+                    }
+                    for (k, v) in exported.shot_templates {
+                        shot_templates.entry(k).or_insert(v);
+                    }
+                    for (k, v) in exported.behavior_templates {
+                        behavior_templates.entry(k).or_insert(v);
+                    }
+                    for (k, v) in exported.emitter_templates {
+                        emitter_templates.entry(k).or_insert(v);
+                    }
+                }
+                UseTarget::Symbols(syms) => {
+                    // Bring along anonymous synthesized helper shots/emitters so imported
+                    // composite shots/emitters remain self-contained.
+                    for s in &exported.shots {
+                        if s.name.starts_with("__")
+                            && !shots.iter().any(|e: &ShotDecl| e.name == s.name)
+                        {
+                            shots.push(s.clone());
+                        }
+                    }
+                    for e in &exported.emitters {
+                        if e.name.starts_with("__")
+                            && !emitters.iter().any(|x: &EmitterDecl| x.name == e.name)
+                        {
+                            emitters.push(e.clone());
+                        }
+                    }
+                    for sym in syms {
+                        let mut found = false;
+                        if let Some(val) = exported.consts.get(&sym) {
+                            consts.insert(sym.clone(), val.clone());
+                            found = true;
+                        }
+                        if let Some(s) = exported.shots.iter().find(|s| s.name == sym) {
+                            if !shots.iter().any(|e: &ShotDecl| e.name == s.name) {
+                                shots.push(s.clone());
+                            }
+                            found = true;
+                        }
+                        if let Some(e) = exported.emitters.iter().find(|e| e.name == sym) {
+                            if !emitters.iter().any(|x: &EmitterDecl| x.name == e.name) {
+                                emitters.push(e.clone());
+                            }
+                            // Also import any shots referenced by this emitter's emissions.
+                            for em in &e.emissions {
+                                for branch_shot in &em.branches {
+                                    if let Some(ref_shot) =
+                                        exported.shots.iter().find(|s| &s.name == branch_shot)
+                                        && !shots.iter().any(|x: &ShotDecl| x.name == ref_shot.name)
+                                    {
+                                        shots.push(ref_shot.clone());
+                                    }
+                                }
+                            }
+                            found = true;
+                        }
+                        if let Some(t) = exported.shot_templates.get(&sym) {
+                            shot_templates.insert(sym.clone(), t.clone());
+                            found = true;
+                        }
+                        if let Some(t) = exported.behavior_templates.get(&sym) {
+                            behavior_templates.insert(sym.clone(), t.clone());
+                            found = true;
+                        }
+                        if let Some(t) = exported.emitter_templates.get(&sym) {
+                            emitter_templates.insert(sym.clone(), t.clone());
+                            found = true;
+                        }
+                        if !found {
+                            return Err(DslError::Parse {
+                                line: line_no,
+                                message: format!(
+                                    "symbol '{sym}' not found in imported module '{import_spec}'"
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+            idx += 1;
+        } else if text == "extern {" || text.starts_with("extern ") {
             let (parsed_bindings, parsed_tags, next_idx) = parse_extern_block(&lines, idx)?;
             bindings.extend(parsed_bindings);
             required_tags.extend(parsed_tags);
@@ -127,7 +401,6 @@ pub fn parse_dmk_with_params(
             idx += 1;
         } else if let Some(rest) = text.strip_prefix("let ") {
             let mut env = EvalEnv {
-                lines: &lines,
                 shots: &mut shots,
                 emitters: &mut emitters,
                 shot_templates: &shot_templates,
@@ -148,7 +421,6 @@ pub fn parse_dmk_with_params(
                 idx = next_idx;
             } else {
                 let mut env = EvalEnv {
-                    lines: &lines,
                     shots: &mut shots,
                     emitters: &mut emitters,
                     shot_templates: &shot_templates,
@@ -182,7 +454,6 @@ pub fn parse_dmk_with_params(
                 idx = next_idx;
             } else {
                 let mut env = EvalEnv {
-                    lines: &lines,
                     shots: &mut shots,
                     emitters: &mut emitters,
                     shot_templates: &shot_templates,
@@ -195,12 +466,18 @@ pub fn parse_dmk_with_params(
                 idx = next_idx;
             }
         } else if text == "main {" || text.starts_with("main(") || text.starts_with("main ") {
+            if is_library {
+                // Skip `main` when importing a file as a library module.
+                let close_idx = crate::parser::control::find_matching_brace(&lines, idx)?;
+                pending_pose = None;
+                idx = close_idx + 1;
+                continue;
+            }
             if main_decl.is_some() {
                 return Err(DslError::DuplicateMain { line: line_no });
             }
             let pose = pending_pose.take().map_or(PoseMode::Look, |(_, p)| p);
             let mut env = EvalEnv {
-                lines: &lines,
                 shots: &mut shots,
                 emitters: &mut emitters,
                 shot_templates: &shot_templates,
@@ -233,13 +510,24 @@ pub fn parse_dmk_with_params(
         });
     }
 
-    Ok(DmkModule {
+    let exported = ExportedModule {
+        consts,
+        bindings: bindings.clone(),
+        required_tags: required_tags.clone(),
+        shots: shots.clone(),
+        emitters: emitters.clone(),
+        shot_templates,
+        behavior_templates,
+        emitter_templates,
+    };
+    let module = DmkModule {
         bindings,
         required_tags,
         shots,
         emitters,
         main: main_decl,
-    })
+    };
+    Ok((module, exported))
 }
 
 /// Parses `extern { asset { ... } anchor { ... } material { ... } tag { ... } }`.

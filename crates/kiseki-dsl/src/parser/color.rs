@@ -3,7 +3,9 @@
 use kiseki_ir::{ColorCycle, Vec3};
 
 use crate::error::DslError;
-use crate::parser::const_expr::{ConstEnv, ConstVal, eval_f64_expr, eval_vec3_expr};
+use crate::parser::const_expr::{
+    ConstEnv, ConstVal, eval_const_index, eval_f64_expr, eval_vec3_expr,
+};
 use crate::parser::lexer::{split_top_level, strip_call};
 use crate::parser::shot::parse_cycle_ctor;
 
@@ -37,6 +39,15 @@ pub(crate) fn parse_color(
     consts: &ConstEnv,
 ) -> Result<[f32; 4], DslError> {
     let trimmed = text.trim();
+    if let Some(val) = eval_const_index(trimmed, consts, line)? {
+        return match val {
+            ConstVal::Color(rgba) => Ok(rgba),
+            _ => Err(DslError::Parse {
+                line,
+                message: format!("indexed value '{trimmed}' is not a color"),
+            }),
+        };
+    }
     if let Some(val) = consts.get(trimmed) {
         return match val {
             ConstVal::Color(rgba) => Ok(*rgba),
