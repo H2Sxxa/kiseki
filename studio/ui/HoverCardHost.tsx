@@ -185,13 +185,14 @@ export function HoverCardHost() {
                       .split("\n")
                       .map((l) => l.trim())
                       .filter((l) => l.length > 0);
-                    const isFormula = (line: string) =>
-                      line.startsWith("p(t)") ||
-                      line.startsWith("p(τ)") ||
-                      line.startsWith("L_out") ||
-                      line.includes(" = ");
-                    const proseLines = rawLines.filter((l) => !isFormula(l));
-                    const formulaLines = rawLines.filter((l) => isFormula(l));
+                    const isFormula = (line: string, idx: number) =>
+                      idx > 0 &&
+                      (line.startsWith("pos(") ||
+                        line.startsWith("p(") ||
+                        line.startsWith("L_out") ||
+                        line.startsWith("x ="));
+                    const proseLines = rawLines.filter((l, i) => !isFormula(l, i));
+                    const formulaLines = rawLines.filter((l, i) => isFormula(l, i));
                     return (
                       <View style={{ gap: 6 }}>
                         {proseLines.length > 0 ? (

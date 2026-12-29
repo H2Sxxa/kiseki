@@ -1942,13 +1942,18 @@ fn format_table_sig(sig: &str) -> String {
 
 fn format_table_summary(summary: &str) -> String {
     let mut parts = Vec::new();
-    for raw in summary.split('\n') {
+    for (idx, raw) in summary.split('\n').enumerate() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
         }
         let cleaned = line.replace(" | ", " / ").replace('|', "/");
-        if cleaned.contains(" = ") && !cleaned.starts_with('`') {
+        let is_formula = idx > 0
+            && (cleaned.starts_with("pos(")
+                || cleaned.starts_with("p(")
+                || cleaned.starts_with("L_out")
+                || cleaned.starts_with("x ="));
+        if is_formula && !cleaned.starts_with('`') {
             parts.push(format!("`{cleaned}`"));
         } else {
             parts.push(cleaned);
