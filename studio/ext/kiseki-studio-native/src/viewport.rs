@@ -21,7 +21,7 @@ use crate::mesh3d::{
 };
 use crate::scene_lines::{LineVertex, MAX_LINE_VERTICES, SceneOverlays, build_scene_lines};
 use crate::session::{
-    DEFAULT_BILLBOARD_WGSL, DEFAULT_LINE_WGSL, InstancePath, RenderStyle, RendererStatus,
+    DEFAULT_BILLBOARD_WGSL, DEFAULT_LINE_WGSL, InstancePath, RendererStatus,
     SharedSession,
 };
 use crate::textures::{CUSTOM_TEXTURE_ATLAS_BASE, CustomTextureAsset, TexturedRenderer};
@@ -594,8 +594,7 @@ impl KisekiViewportRenderer {
             emitter_origin: session.emitter_origin(),
             shader_rev: session.shader_revision,
             shader_src,
-            use_mesh3d: session.active_shader.is_none()
-                && session.render_style == RenderStyle::Mesh3d,
+            use_mesh3d: session.active_shader.is_none(),
             custom_textures: Arc::clone(&session.custom_textures),
             texture_revision: session.texture_revision,
         })

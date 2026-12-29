@@ -23,7 +23,7 @@ use crate::config::AccelerationMode;
 use crate::gpu_driven::{BILLBOARD_INDIRECT_OFFSET, MAX_GPU_SEGMENTS};
 use crate::mesh3d::BulletMeshKind;
 use crate::scene_lines::{LineVertex, MAX_LINE_VERTICES, SceneOverlays, build_scene_lines};
-use crate::session::{RenderStyle, SharedSession};
+use crate::session::SharedSession;
 use crate::textures::CustomTextureAsset;
 use crate::viewport::{
     KisekiViewportRenderer, MAX_INSTANCES, encode_mesh3d_indirect, encode_mesh3d_passes,
@@ -269,7 +269,7 @@ pub fn start_export(session: SharedSession, req: ExportRequest) -> String {
             show_emitter: guard.show_emitter,
             show_target: guard.show_target,
             show_terrain: guard.show_terrain,
-            use_mesh3d: guard.active_shader.is_none() && guard.render_style == RenderStyle::Mesh3d,
+            use_mesh3d: guard.active_shader.is_none(),
             shader_src: guard.active_shader_source().to_owned(),
             acceleration_mode: guard.acceleration_mode,
             emitter_origin: guard.emitter_origin(),

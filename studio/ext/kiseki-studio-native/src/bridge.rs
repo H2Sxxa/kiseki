@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::BridgeRuntimeState;
 use crate::config::{DEFAULT_MCP_PORT, McpConfig};
-use crate::session::{RenderStyle, SharedSession, StudioSession, WorkspaceFileKind};
+use crate::session::{SharedSession, StudioSession, WorkspaceFileKind};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_SLEEP: Duration = Duration::from_millis(20);
@@ -300,7 +300,6 @@ struct ControlRequest {
     sim_time: Option<f64>,
     playing: Option<bool>,
     playback_speed: Option<f64>,
-    render_style: Option<String>,
     camera_preset: Option<String>,
     auto_orbit: Option<bool>,
     show_grid: Option<bool>,
@@ -328,7 +327,6 @@ struct BridgeStatus {
     duration: f64,
     playing: bool,
     playback_speed: f64,
-    render_style: &'static str,
     active_units: usize,
     wall_clamped: usize,
     replay_events: usize,
@@ -424,9 +422,6 @@ fn apply_control(session: &SharedSession, req: ControlRequest) -> (u16, Value) {
     {
         guard.playback_speed = speed.clamp(0.1, 4.0);
     }
-    if let Some(style) = req.render_style.as_deref() {
-        guard.render_style = RenderStyle::from_str_tag(style);
-    }
     if let Some(preset) = req.camera_preset.as_deref() {
         guard.set_camera_preset(preset);
     }
@@ -491,7 +486,6 @@ fn status_value(session: &StudioSession) -> Value {
         duration: session.telemetry.duration,
         playing: session.playing,
         playback_speed: session.playback_speed,
-        render_style: session.render_style.as_str(),
         active_units: session.telemetry.active_units,
         wall_clamped: session.telemetry.wall_clamped,
         replay_events: session.telemetry.replay_events,

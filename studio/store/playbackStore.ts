@@ -4,13 +4,12 @@ import {
   bumpFrameTick,
   isPlaying,
   refreshStudioState,
-  renderStyle,
   showEmitterEnabled,
   showGridEnabled,
   showTargetEnabled,
   showTerrainEnabled,
 } from "./kernelStore";
-import type { AccelerationMode, RenderStyle } from "./types";
+import type { AccelerationMode } from "./types";
 
 // Deterministic timeline & playback actions
 export function togglePlaying() {
@@ -72,15 +71,6 @@ export function setShowGrid(enabled: boolean) {
 export function setAccelerationMode(mode: AccelerationMode) {
   reportStorageError(KisekiStudio.setAccelerationMode(mode));
   refreshStudioState();
-}
-
-export function setRenderStyle(style: RenderStyle) {
-  reportStorageError(KisekiStudio.setRenderStyle(style));
-  refreshStudioState();
-}
-
-export function toggleRenderStyle() {
-  setRenderStyle(renderStyle() === "3d" ? "2d" : "3d");
 }
 
 export function orbitCamera(dyaw: number, dpitch: number) {

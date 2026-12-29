@@ -62,7 +62,6 @@ pub(crate) fn shared_session() -> SharedSession {
         let cfg = StudioConfig::load(&cfg_path);
         let initial_dir = cfg.workspace.last_workspace.as_ref().map(PathBuf::from);
         let mut session = StudioSession::new(initial_dir);
-        session.render_style = crate::session::RenderStyle::from_str_tag(&cfg.viewport.render_style);
         session.acceleration_mode = cfg.viewport.acceleration_mode;
         session.auto_orbit = cfg.viewport.auto_orbit;
         session.show_grid = cfg.viewport.show_grid;
@@ -95,7 +94,6 @@ fn persist_studio_config(ui_patch: Option<UiConfigPatch>) -> Result<(), String> 
     };
     cfg.viewport = ViewportConfig {
         acceleration_mode: guard.acceleration_mode,
-        render_style: guard.render_style.as_str().to_owned(),
         auto_orbit: guard.auto_orbit,
         show_grid: guard.show_grid,
     };
@@ -268,7 +266,6 @@ struct StudioSnapshotDto {
     auto_orbit: bool,
     show_grid: bool,
     show_emitter: bool,
-    render_style: &'static str,
     orbit_distance: f64,
     show_target: bool,
     target_pose: [f64; 3],
@@ -396,7 +393,6 @@ impl KisekiStudio {
             auto_orbit: guard.auto_orbit,
             show_grid: guard.show_grid,
             show_emitter: guard.show_emitter,
-            render_style: guard.render_style.as_str(),
             orbit_distance: guard.orbit_distance,
             show_target: guard.show_target,
             target_pose: guard.primary_target_pose(),
@@ -976,14 +972,6 @@ impl KisekiStudio {
         };
         guard.acceleration_mode = mode;
         drop(guard);
-        persist_studio_config(None).err().unwrap_or_default()
-    }
-
-    /// Switches the built-in bullet rendering style between `"3d"` (instanced meshes) and `"2d"` (SDF billboards).
-    pub fn set_render_style(style: String) -> String {
-        if let Ok(mut guard) = shared_session().lock() {
-            guard.render_style = crate::session::RenderStyle::from_str_tag(&style);
-        }
         persist_studio_config(None).err().unwrap_or_default()
     }
 

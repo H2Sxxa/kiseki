@@ -15,7 +15,6 @@ import {
   type CompileDiag,
   type EntityPose,
   type FileSummary,
-  type RenderStyle,
   type ReplayMarker,
   type StudioSnapshot,
   type StudioTelemetry,
@@ -75,7 +74,6 @@ const _kirVersion = signal<string>(_initial.kirVersion);
 const _replayEvents = signal<number>(_initial.replayEvents);
 const _accelerationMode = signal(_initial.accelerationMode);
 const _rendererStatus = signal(_initial.rendererStatus);
-const _renderStyle = signal<RenderStyle>(_initial.renderStyle);
 const _autoOrbit = signal<boolean>(_initial.autoOrbit);
 const _showGrid = signal<boolean>(_initial.showGrid);
 const _showEmitter = signal<boolean>(_initial.showEmitter);
@@ -230,7 +228,6 @@ export function refreshStudioState() {
     if (_accelerationMode() !== next.accelerationMode) {
       _accelerationMode.set(next.accelerationMode);
     }
-    if (_renderStyle() !== next.renderStyle) _renderStyle.set(next.renderStyle);
     if (_autoOrbit() !== next.autoOrbit) _autoOrbit.set(next.autoOrbit);
     if (_showGrid() !== next.showGrid) _showGrid.set(next.showGrid);
     if (_showEmitter() !== next.showEmitter) _showEmitter.set(next.showEmitter);
@@ -334,7 +331,6 @@ export const kirVersion = () => _kirVersion();
 export const replayEventCount = () => _replayEvents();
 export const accelerationMode = () => _accelerationMode();
 export const rendererStatus = () => _rendererStatus();
-export const renderStyle = () => _renderStyle();
 export const autoOrbitEnabled = () => _autoOrbit();
 export const showGridEnabled = () => _showGrid();
 export const showEmitterEnabled = () => _showEmitter();

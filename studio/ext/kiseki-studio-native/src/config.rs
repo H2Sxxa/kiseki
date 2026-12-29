@@ -49,8 +49,6 @@ pub enum AccelerationMode {
 #[serde(default)]
 pub struct ViewportConfig {
     pub acceleration_mode: AccelerationMode,
-    /// Built-in bullet render style (`"3d"` or `"2d"`).
-    pub render_style: String,
     /// Whether the camera gently orbits during playback.
     pub auto_orbit: bool,
     /// Whether the analytical ground grid is visible.
@@ -61,7 +59,6 @@ impl Default for ViewportConfig {
     fn default() -> Self {
         Self {
             acceleration_mode: AccelerationMode::Auto,
-            render_style: "3d".to_owned(),
             auto_orbit: true,
             show_grid: true,
         }

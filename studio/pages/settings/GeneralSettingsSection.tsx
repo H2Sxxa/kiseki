@@ -17,10 +17,8 @@ import {
 } from "nsh-m3/icons/outlined";
 import {
   autoOrbitEnabled,
-  renderStyle,
   setAutoOrbit,
   setLocalePreference,
-  setRenderStyle,
   setShowGrid,
   setThemePreference,
   setUiFallbackFontPreference,
@@ -244,26 +242,6 @@ export function GeneralSettingsSection() {
           desc={() => t("settings.viewport.desc")}
         />
         <SettingsCard>
-          <SettingsRow
-            title={() => t("settings.viewport.renderStyle")}
-            description={() => t("settings.viewport.renderStyleDesc")}
-          >
-            <ButtonGroup variant="connected">
-              <ButtonGroupItem
-                label={t("settings.viewport.style3d")}
-                selected={renderStyle() === "3d"}
-                onPress={() => setRenderStyle("3d")}
-              />
-              <ButtonGroupItem
-                label={t("settings.viewport.style2d")}
-                selected={renderStyle() === "2d"}
-                onPress={() => setRenderStyle("2d")}
-              />
-            </ButtonGroup>
-          </SettingsRow>
-
-          <SettingsDivider />
-
           <SettingsSwitchRow
             label={t("settings.viewport.autoOrbit")}
             description={t("settings.viewport.autoOrbitDesc")}

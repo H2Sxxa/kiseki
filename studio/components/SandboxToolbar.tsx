@@ -1,6 +1,5 @@
 import { t } from "nsh/i18n";
 import {
-  Button,
   Divider,
   Icon,
   IconButton,
@@ -19,7 +18,6 @@ import {
 } from "nsh-m3/icons/outlined";
 import {
   focusCameraOnEmitter,
-  renderStyle,
   setCameraPreset,
   showEmitterEnabled,
   showGridEnabled,
@@ -27,7 +25,6 @@ import {
   showTerrainEnabled,
   toggleEmitterAnchor,
   toggleHomingTarget,
-  toggleRenderStyle,
   toggleVoxelTerrain,
   toggleWorldGrid,
 } from "../store/studioStore";
@@ -114,17 +111,6 @@ export function SandboxToolbar() {
           onSelect={focusCameraOnEmitter}
         />
       </Menu>
-
-      <Button
-        label={
-          renderStyle() === "3d"
-            ? t("toolbar.style3d")
-            : t("toolbar.style2d")
-        }
-        variant={renderStyle() === "3d" ? "tonal" : "outlined"}
-        size={30}
-        onPress={toggleRenderStyle}
-      />
     </Toolbar>
   );
 }

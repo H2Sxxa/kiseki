@@ -40,7 +40,6 @@ export interface RendererStatus {
   path: "idle" | "cpu" | "gpu";
 }
 
-export type RenderStyle = "3d" | "2d";
 export type StudioRoute = "studio" | "docs" | "settings";
 export type ThemePreference = "dark" | "light" | "system";
 
@@ -91,7 +90,6 @@ export interface StudioSnapshot {
   autoOrbit: boolean;
   showGrid: boolean;
   showEmitter: boolean;
-  renderStyle: RenderStyle;
   accelerationMode: AccelerationMode;
   rendererStatus: RendererStatus | null;
   orbitDistance: number;
@@ -223,7 +221,6 @@ export const DEFAULT_SNAPSHOT: StudioSnapshot = {
   autoOrbit: true,
   showGrid: true,
   showEmitter: true,
-  renderStyle: "3d",
   accelerationMode: "auto",
   rendererStatus: null,
   orbitDistance: 15.5,
