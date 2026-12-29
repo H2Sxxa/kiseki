@@ -31,8 +31,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use kiseki_lsp::{
-    LanguageKind, complete_dmk, complete_world, param_hints, rich_hover_dmk, rich_hover_world,
-    semantic_tokens, strip_lsp_snippet,
+    LanguageKind, complete_dmk, complete_world, param_hints, resolve_definition_dmk,
+    rich_hover_dmk_with_resolver, rich_hover_world, semantic_tokens, strip_lsp_snippet,
 };
 use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;
@@ -182,6 +182,14 @@ struct ParamHintDto {
 struct HoverParamDto {
     name: String,
     desc: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DefinitionDto {
+    file_index: usize,
+    line: u32,
+    col: u32,
 }
 
 #[derive(Serialize)]
@@ -1180,7 +1188,15 @@ impl KisekiStudio {
         };
         let pos = Position::new(line, column);
         let doc = match lang {
-            LanguageKind::Dmk => rich_hover_dmk(&file.content, pos),
+            LanguageKind::Dmk => {
+                let mut resolver = kiseki_dsl::MemoryModuleResolver::new();
+                for f in &guard.files {
+                    if f.kind == session::WorkspaceFileKind::Dmk {
+                        resolver.insert(f.rel_path.clone(), f.content.clone());
+                    }
+                }
+                rich_hover_dmk_with_resolver(&file.content, &file.rel_path, pos, &resolver)
+            }
             LanguageKind::World => rich_hover_world(&file.content, pos),
         };
         let Some(doc) = doc else {
@@ -1196,6 +1212,44 @@ impl KisekiStudio {
                 .map(|(name, desc)| HoverParamDto { name, desc })
                 .collect(),
             example: doc.example,
+        };
+        serde_json::to_string(&dto).unwrap_or_default()
+    }
+
+    /// Resolves Go-to-Definition at `(line, column)` across the workspace, returning JSON
+    /// `{ fileIndex, line, col }` or empty string if no definition exists.
+    pub fn definition_json(line: u32, column: u32) -> String {
+        let session = shared_session();
+        let Ok(guard) = session.lock() else {
+            return String::new();
+        };
+        let file = guard.current_file();
+        if file.kind != session::WorkspaceFileKind::Dmk {
+            return String::new();
+        }
+        let mut resolver = kiseki_dsl::MemoryModuleResolver::new();
+        for f in &guard.files {
+            if f.kind == session::WorkspaceFileKind::Dmk {
+                resolver.insert(f.rel_path.clone(), f.content.clone());
+            }
+        }
+        let pos = Position::new(line, column);
+        let Some(target) = resolve_definition_dmk(&file.content, &file.rel_path, pos, &resolver)
+        else {
+            return String::new();
+        };
+        let normalized_target = target.file_path.replace('\\', "/");
+        let Some(file_index) = guard
+            .files
+            .iter()
+            .position(|f| f.rel_path.replace('\\', "/") == normalized_target)
+        else {
+            return String::new();
+        };
+        let dto = DefinitionDto {
+            file_index,
+            line: target.line,
+            col: target.col,
         };
         serde_json::to_string(&dto).unwrap_or_default()
     }

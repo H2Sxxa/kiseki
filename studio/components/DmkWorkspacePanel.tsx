@@ -20,6 +20,7 @@ import {
   editorParamHints,
   editorSoftWrap,
   getLspCompletions,
+  getLspDefinition,
   getLspHoverDoc,
   getLspParamHints,
   getLspSemanticTokens,
@@ -269,6 +270,9 @@ export function DmkWorkspacePanel() {
           getLspCompletions(req.position.line, req.position.column)
         }
         getHover={(line, col) => getLspHoverDoc(line, col)}
+        getDefinition={(line, col) => getLspDefinition(line, col)}
+        activeFileIndex={activeFileIndex()}
+        onNavigateDefinition={(target) => selectDmkFile(target.fileIndex)}
         onChange={updateDmkSource}
       />
     </Card>

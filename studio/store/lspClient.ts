@@ -2,6 +2,7 @@ import { KisekiStudio } from "kiseki-studio-native";
 import type {
   DocGuide,
   LspCompletionItem,
+  LspDefinitionTarget,
   ParamHintSpan,
   RichHoverDoc,
   SemanticTokenSpan,
@@ -34,6 +35,20 @@ export function getLspHoverDoc(
     const raw = KisekiStudio.hoverJson(line, column);
     if (!raw) return null;
     return JSON.parse(raw) as RichHoverDoc;
+  } catch {
+    return null;
+  }
+}
+
+/** Resolves Go-to-Definition at `(line, column)` across the workspace from `kiseki-lsp`. */
+export function getLspDefinition(
+  line: number,
+  column: number,
+): LspDefinitionTarget | null {
+  try {
+    const raw = KisekiStudio.definitionJson(line, column);
+    if (!raw) return null;
+    return JSON.parse(raw) as LspDefinitionTarget;
   } catch {
     return null;
   }

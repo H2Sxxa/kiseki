@@ -192,6 +192,12 @@ export interface RichHoverDoc {
   example?: string | null;
 }
 
+export interface LspDefinitionTarget {
+  fileIndex: number;
+  line: number;
+  col: number;
+}
+
 export const DEFAULT_SNAPSHOT: StudioSnapshot = {
   revision: 0,
   hasWorkspace: false,

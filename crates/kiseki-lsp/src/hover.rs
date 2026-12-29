@@ -58,6 +58,31 @@ pub fn rich_hover_dmk_with_path(
     position: Position,
     file_path: Option<&str>,
 ) -> Option<RichHoverDoc> {
+    match file_path {
+        Some(path) => {
+            rich_hover_dmk_with_resolver(source, path, position, &kiseki_dsl::FsModuleResolver)
+        }
+        None => rich_hover_dmk_inner(source, None, position, None),
+    }
+}
+
+/// Computes structured rich hover documentation for `.dmk` at `position`, resolving imported
+/// `use ... from "./..."` symbols via `resolver` (works on both desktop and WASM).
+pub fn rich_hover_dmk_with_resolver(
+    source: &str,
+    current_path: &str,
+    position: Position,
+    resolver: &dyn kiseki_dsl::ModuleResolver,
+) -> Option<RichHoverDoc> {
+    rich_hover_dmk_inner(source, Some(current_path), position, Some(resolver))
+}
+
+fn rich_hover_dmk_inner(
+    source: &str,
+    file_path: Option<&str>,
+    position: Position,
+    resolver: Option<&dyn kiseki_dsl::ModuleResolver>,
+) -> Option<RichHoverDoc> {
     if let Some((call_name, param_name)) = enclosing_call_param(source, position)
         && let Some(spec) = find_call(LanguageKind::Dmk, &call_name)
         && let Some(param) = spec.find_param(&param_name)
@@ -206,7 +231,7 @@ pub fn rich_hover_dmk_with_path(
         return Some(kw.to_rich_hover());
     }
     // Cross-file hover lookup for symbols imported via `use ... from "./..."`.
-    if let Some(cur_path) = file_path {
+    if let (Some(cur_path), Some(mod_resolver)) = (file_path, resolver) {
         for (syms, import_spec) in crate::navigation::extract_use_imports(source) {
             let matches = match &syms {
                 None => true,
@@ -215,10 +240,7 @@ pub fn rich_hover_dmk_with_path(
             if !matches {
                 continue;
             }
-            let Ok(resolved) = kiseki_dsl::normalize_import_path(cur_path, &import_spec) else {
-                continue;
-            };
-            let Ok(mod_src) = std::fs::read_to_string(&resolved) else {
+            let Ok((_, mod_src)) = mod_resolver.resolve(cur_path, &import_spec) else {
                 continue;
             };
             for (kw, badge) in [

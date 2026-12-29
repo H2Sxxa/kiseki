@@ -12,7 +12,7 @@ import type {
 } from "nsh/base";
 import { Card, Divider, Icon } from "nsh-m3";
 import { ERROR } from "nsh-m3/icons/outlined";
-import type { RichHoverDoc } from "../store/studioStore";
+import type { LspDefinitionTarget, RichHoverDoc } from "../store/studioStore";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { studioTokens } from "./theme";
 
@@ -28,6 +28,9 @@ export interface CodeEditorProps {
   renderBlock?: (block: EditorBlock) => JSX.Element;
   getCompletions?: (req: EditorCompletionRequest) => EditorCompletionItem[];
   getHover?: (line: number, column: number) => RichHoverDoc | null;
+  getDefinition?: (line: number, column: number) => LspDefinitionTarget | null;
+  activeFileIndex?: number;
+  onNavigateDefinition?: (target: LspDefinitionTarget) => void;
   onChange: (value: string) => void;
 }
 
@@ -161,7 +164,40 @@ export function CodeEditor(props: CodeEditorProps) {
           findOpen.set(true);
         }}
         completion={Boolean(props.getCompletions)}
-        completionTriggerCharacters={[":", "(", "@", "{", ",", "="]}
+        completionTriggerCharacters={[":", "(", "@", "{", ",", "=", "."]}
+        onDefinitionRequest={(req) => {
+          if (!props.getDefinition || !editorRef) return;
+          const target = props.getDefinition(
+            req.position.line,
+            req.position.column,
+          );
+          if (!target) {
+            if (req.trigger === "hover") {
+              editorRef.hideDefinitionLink();
+            }
+            return;
+          }
+          if (req.trigger === "hover") {
+            editorRef.presentDefinitionLink(req.id, req.range);
+            return;
+          }
+          dismissHover();
+          editorRef.hideDefinitionLink();
+          if (
+            props.activeFileIndex !== undefined &&
+            target.fileIndex !== props.activeFileIndex &&
+            props.onNavigateDefinition
+          ) {
+            props.onNavigateDefinition(target);
+            setTimeout(() => {
+              editorRef?.goToLine(target.line);
+              editorRef?.focus();
+            }, 30);
+          } else {
+            editorRef.goToLine(target.line);
+            editorRef.focus();
+          }
+        }}
         onCompletionRequest={(req) => {
           if (!props.getCompletions || !editorRef) return;
           if (req.trigger === "typing" && req.query.length < 2) {

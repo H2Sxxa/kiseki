@@ -13,6 +13,81 @@ pub(crate) enum WorldBlockKind {
     At,
 }
 
+/// Resolved Go-to-Definition target for workspace-embedded editors (such as Kiseki Studio).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinitionTarget {
+    /// Normalized path of the target `.dmk` file (matches `current_path` for same-file hits).
+    pub file_path: String,
+    /// 0-based target line number.
+    pub line: u32,
+    /// 0-based target column number.
+    pub col: u32,
+}
+
+/// Resolves Go-to-Definition for a `.dmk` symbol or quoted `use ... from "..."` path using a
+/// [`kiseki_dsl::ModuleResolver`] (works identically on desktop disk and WASM in-memory workspaces).
+pub fn resolve_definition_dmk(
+    source: &str,
+    current_path: &str,
+    position: Position,
+    resolver: &dyn kiseki_dsl::ModuleResolver,
+) -> Option<DefinitionTarget> {
+    if let Some(import_spec) = use_path_at_position(source, position)
+        && let Ok((resolved_path, _)) = resolver.resolve(current_path, &import_spec)
+    {
+        return Some(DefinitionTarget {
+            file_path: resolved_path,
+            line: 0,
+            col: 0,
+        });
+    }
+
+    let word = word_at_position(source, position)?;
+    let local_line = if let Ok(module) = parse_dmk(source)
+        && let Some(line) = find_shot(&module, &word)
+            .map(|s| s.line)
+            .or_else(|| find_emitter(&module, &word).map(|e| e.line))
+    {
+        Some(line)
+    } else {
+        find_dmk_decl_line(source, &word)
+    };
+    if let Some(decl_line) = local_line {
+        let line_0 = decl_line.saturating_sub(1) as u32;
+        let line_text = source.lines().nth(line_0 as usize).unwrap_or("");
+        let col = line_text.find(&word).unwrap_or(0) as u32;
+        return Some(DefinitionTarget {
+            file_path: current_path.replace('\\', "/"),
+            line: line_0,
+            col,
+        });
+    }
+
+    for (syms, import_spec) in extract_use_imports(source) {
+        let matches_sym = match &syms {
+            None => true,
+            Some(list) => list.iter().any(|s| s == &word),
+        };
+        if !matches_sym {
+            continue;
+        }
+        let Ok((resolved_path, mod_src)) = resolver.resolve(current_path, &import_spec) else {
+            continue;
+        };
+        if let Some(decl_line) = find_dmk_decl_line(&mod_src, &word) {
+            let line_0 = decl_line.saturating_sub(1) as u32;
+            let line_text = mod_src.lines().nth(line_0 as usize).unwrap_or("");
+            let col = line_text.find(&word).unwrap_or(0) as u32;
+            return Some(DefinitionTarget {
+                file_path: resolved_path,
+                line: line_0,
+                col,
+            });
+        }
+    }
+    None
+}
+
 /// Resolves Go-to-Definition for a `shot`, `behavior`, `emitter`, `fn`, or `let` identifier at
 /// `position`, including symbols imported via `use ... from "./..."` and clicking on the quoted
 /// import path itself.

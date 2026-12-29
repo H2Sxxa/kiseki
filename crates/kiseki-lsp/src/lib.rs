@@ -19,8 +19,8 @@ pub use diagnostics::{diagnose_dmk, diagnose_dmk_with_path, diagnose_world};
 pub use hints::{ParamHintSpan, param_hints};
 pub use hover::{
     RichHoverDoc, hover_dmk, hover_dmk_with_path, hover_world, rich_hover_dmk,
-    rich_hover_dmk_with_path, rich_hover_world,
+    rich_hover_dmk_with_path, rich_hover_dmk_with_resolver, rich_hover_world,
 };
-pub use navigation::goto_definition_dmk;
+pub use navigation::{DefinitionTarget, goto_definition_dmk, resolve_definition_dmk};
 pub use signature::signature_help_dmk;
 pub use tokens::{LanguageKind, SemanticTokenKind, SemanticTokenSpan, semantic_tokens};
