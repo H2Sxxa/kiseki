@@ -1934,6 +1934,29 @@ pub fn render_reference_markdown(lang: LanguageKind) -> String {
     out
 }
 
+fn format_table_sig(sig: &str) -> String {
+    sig.replace("  |  ", "  /  ")
+        .replace(" | ", " / ")
+        .replace('|', "/")
+}
+
+fn format_table_summary(summary: &str) -> String {
+    let mut parts = Vec::new();
+    for raw in summary.split('\n') {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let cleaned = line.replace(" | ", " / ").replace('|', "/");
+        if cleaned.contains(" = ") && !cleaned.starts_with('`') {
+            parts.push(format!("`{cleaned}`"));
+        } else {
+            parts.push(cleaned);
+        }
+    }
+    parts.join(" · ")
+}
+
 fn render_call_section(out: &mut String, title: &str, calls: &[CallSpec], categories: &[&str]) {
     let items: Vec<&CallSpec> = calls
         .iter()
@@ -1949,9 +1972,9 @@ fn render_call_section(out: &mut String, title: &str, calls: &[CallSpec], catego
             .signature
             .map(str::to_owned)
             .unwrap_or_else(|| spec.name.to_owned());
-        let summary = spec.summary.replace('\n', " · ").replace('|', "\\|");
-        let sig_esc = sig.replace('|', "\\|");
-        out.push_str(&format!("| `{}` | `{}` | {} |\n", spec.name, sig_esc, summary));
+        let sig_fmt = format_table_sig(&sig);
+        let summary_fmt = format_table_summary(spec.summary);
+        out.push_str(&format!("| `{}` | `{}` | {} |\n", spec.name, sig_fmt, summary_fmt));
     }
     out.push('\n');
 }
@@ -1972,9 +1995,9 @@ fn render_keyword_sections(
         out.push_str(&format!("### {title}\n\n"));
         out.push_str("| Keyword | Signature | Summary |\n| :--- | :--- | :--- |\n");
         for kw in items {
-            let sig_esc = kw.signature.replace('|', "\\|");
-            let summary = kw.summary.replace('\n', " · ").replace('|', "\\|");
-            out.push_str(&format!("| `{}` | `{}` | {} |\n", kw.name, sig_esc, summary));
+            let sig_fmt = format_table_sig(kw.signature);
+            let summary_fmt = format_table_summary(kw.summary);
+            out.push_str(&format!("| `{}` | `{}` | {} |\n", kw.name, sig_fmt, summary_fmt));
         }
         out.push('\n');
     }
