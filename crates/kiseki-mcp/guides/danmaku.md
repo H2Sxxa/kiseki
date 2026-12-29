@@ -4,7 +4,7 @@ Great 3D danmaku is **readable, volumetric, rhythmic, and layered** — not just
 
 ---
 
-## 1. Built-in 3D Asset Catalog (0..=13)
+## 1. Built-in 3D Asset Catalog (0..=18)
 
 Declare any of these in `extern { asset { ... } }` (Studio and `kiseki-mc` resolve them automatically):
 
@@ -24,8 +24,13 @@ Declare any of these in `extern { asset { ... } }` (Studio and `kiseki-mc` resol
 | `11` | `butterfly` | 3D Sphere Core + Twin Wings | Yuyuko-style graceful aimed fans |
 | `12` | `heart` | 3D Sculpted Heart | Parent burst shells, slow heavy orbs |
 | `13` | `crescent` | 3D Curved Crescent | Sweeping arcs, secondary burst rings |
+| `14` | `knife` | 3D Throwing Knife | Sakuya-style time-stop knife barrages |
+| `15` | `arrow` | 3D Arrow with Fletching | Fast directional volleys, aimed lines |
+| `16` | `scale` | 3D Fish-Scale / Peach | Dense overlapping Touhou curtains |
+| `17` | `kunai` | 3D Kunai with Tail Ring | Sharp directional fans & spirals |
+| `18` | `oval` | 3D Plump Oval / Big Rice | Heavy bright streams & blooms |
 
-**Directional Alignment**: `rice`, `amulet`, `butterfly`, `heart`, `crescent` automatically orient nose-first along each bullet's instantaneous 3D velocity tangent.
+**Directional Alignment**: `rice`, `amulet`, `butterfly`, `heart`, `crescent`, `knife`, `arrow`, `scale`, `kunai`, and `oval` automatically orient nose-first along each bullet's instantaneous 3D velocity tangent.
 
 ---
 
