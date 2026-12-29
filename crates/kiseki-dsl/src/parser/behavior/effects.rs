@@ -14,6 +14,12 @@ pub(super) enum OnEventHeader {
     Spawn,
     LocalTime(f64),
     SpellTime(f64),
+    Expire,
+    Every {
+        dt: f64,
+        start: f64,
+        count: Option<usize>,
+    },
     WallHit,
     Proximity(ProximityKind, TagFilter, f64),
 }
@@ -29,7 +35,7 @@ pub(super) fn parse_on_header(
         .map(str::trim)
         .ok_or_else(|| DslError::Parse {
             line,
-            message: "expected 'on <spawn|wall_hit|time(t)|spell_time(t)|enter(...)|exit(...)> {'"
+            message: "expected 'on <spawn|wall_hit|expire|time(t)|spell_time(t)|every(dt, ...)|enter(...)|exit(...)> {'"
                 .to_owned(),
         })?;
 
@@ -38,6 +44,9 @@ pub(super) fn parse_on_header(
     }
     if body_head == "wall_hit" {
         return Ok(OnEventHeader::WallHit);
+    }
+    if body_head == "expire" {
+        return Ok(OnEventHeader::Expire);
     }
     if let Some(t_arg) = strip_call(body_head, "time") {
         let t = parse_f64(t_arg.trim(), line, consts)?;
@@ -59,6 +68,9 @@ pub(super) fn parse_on_header(
         }
         return Ok(OnEventHeader::SpellTime(t));
     }
+    if let Some(e_args) = strip_call(body_head, "every") {
+        return parse_every_args(e_args, line, consts);
+    }
     if let Some(a) = strip_call(body_head, "enter") {
         let (filter, radius) = parse_proximity_args(a, line, consts)?;
         return Ok(OnEventHeader::Proximity(ProximityKind::Enter, filter, radius));
@@ -71,9 +83,70 @@ pub(super) fn parse_on_header(
     Err(DslError::Parse {
         line,
         message: format!(
-            "unknown trigger event '{body_head}' (expected 'spawn', 'wall_hit', 'time(dt)', 'spell_time(t)', 'enter(...)', or 'exit(...)')"
+            "unknown trigger event '{body_head}' (expected 'spawn', 'wall_hit', 'expire', 'time(dt)', 'spell_time(t)', 'every(dt, ...)', 'enter(...)', or 'exit(...)')"
         ),
     })
+}
+
+fn parse_every_args(
+    args_str: &str,
+    line: usize,
+    consts: &ConstEnv,
+) -> Result<OnEventHeader, DslError> {
+    let raw_args: Vec<&str> = split_top_level(args_str, ',')
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if raw_args.is_empty() {
+        return Err(DslError::Parse {
+            line,
+            message: "on every(...) requires 'every(dt [, start: t0, count: n])'".to_owned(),
+        });
+    }
+    let mut dt: Option<f64> = None;
+    let mut start: Option<f64> = None;
+    let mut count: Option<usize> = None;
+    for (k, v) in crate::parser::bind_call_args(&raw_args, &["dt", "start", "count"], "every", line)? {
+        match k {
+            "dt" => dt = Some(parse_f64(v, line, consts)?),
+            "start" => start = Some(parse_f64(v, line, consts)?),
+            "count" => {
+                let n = parse_u32(v, line, consts)? as usize;
+                if n == 0 || n > 64 {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!("on every(...) count must be in 1..=64, found {n}"),
+                    });
+                }
+                count = Some(n);
+            }
+            other => {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!("unknown on every(...) argument '{other}'"),
+                });
+            }
+        }
+    }
+    let dt = dt.ok_or_else(|| DslError::Parse {
+        line,
+        message: "on every(...) requires 'dt' interval > 0".to_owned(),
+    })?;
+    if !dt.is_finite() || dt <= 0.0 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("on every(...) dt must be finite and > 0, found {dt}"),
+        });
+    }
+    let start = start.unwrap_or(dt);
+    if !start.is_finite() || start <= 0.0 {
+        return Err(DslError::Parse {
+            line,
+            message: format!("on every(...) start must be finite and > 0, found {start}"),
+        });
+    }
+    Ok(OnEventHeader::Every { dt, start, count })
 }
 
 fn parse_proximity_args(

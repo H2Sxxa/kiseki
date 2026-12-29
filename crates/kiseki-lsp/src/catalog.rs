@@ -1139,7 +1139,7 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
     KeywordSpec {
         name: "on",
         badge: "Trigger",
-        signature: "on spawn | time(dt) | spell_time(t) | wall_hit | enter(filter, r) | exit(filter, r) { ... }",
+        signature: "on spawn | time(dt) | spell_time(t) | expire | every(dt, ...) | wall_hit | enter(filter, r) | exit(filter, r) { ... }",
         summary: "Event handler inside a `behavior` block attaching deterministic Copy-on-Time-Split patches or bursts.",
         params: &[],
         example: Some("on time(0.8) {\n    homing(living, 10.0)\n}"),
@@ -1159,6 +1159,26 @@ pub const DMK_KEYWORDS: &[KeywordSpec] = &[
         summary: "Fires at global spell-clock timestamp `t` (compile-time lowered to `at_local_t = t - t_birth`).",
         params: &[],
         example: Some("on spell_time(1.80) {\n    stop()\n}"),
+    },
+    KeywordSpec {
+        name: "expire",
+        badge: "Trigger Event",
+        signature: "on expire { ... }",
+        summary: "Fires at the projectile's exact `lifetime` expiration (compile-time resolved per attached shot, ideal for `burst(...)` finale blooms).",
+        params: &[],
+        example: Some("on expire {\n    burst(petal_bloom)\n}"),
+    },
+    KeywordSpec {
+        name: "every",
+        badge: "Trigger Event",
+        signature: "on every(<dt> [, start: <t0>, count: <n>]) { ... }",
+        summary: "Compile-time periodic trigger firing every `dt` seconds starting at `start` (defaults to `dt`). Stops automatically before `shot.lifetime` when `count` is omitted.",
+        params: &[
+            ("dt", "Interval between pulses in seconds (> 0)"),
+            ("start", "Optional first trigger time in seconds (defaults to `dt`)"),
+            ("count", "Optional pulse count (1..=64; defaults to fitting within `lifetime`)"),
+        ],
+        example: Some("on every(0.4) {\n    turn(25.0)\n}"),
     },
     KeywordSpec {
         name: "wall_hit",

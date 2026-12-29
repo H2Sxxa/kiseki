@@ -959,3 +959,63 @@ fn relative_use_module_imports_and_cycle_detection() {
     .expect_err("circular import must fail");
     assert!(err.to_string().contains("circular module import"), "got: {err}");
 }
+
+#[test]
+fn on_expire_and_on_every_events_compile_cleanly() {
+    let src = r##"
+        shot petal {
+            trajectory: linear(6.0)
+            sdf: sphere(0.18)
+            lifetime: 2.0
+            color: hex("#FF80B0")
+        }
+
+        emitter petal_bloom {
+            repeat 8 ring(0.5, 0.0): petal
+        }
+
+        shot firework_core {
+            trajectory: linear(5.0)
+            sdf: sphere(0.28)
+            lifetime: 1.5
+            color: hex("#FFD940")
+        }
+
+        behavior pulse_and_bloom {
+            on every(0.4) {
+                turn(25.0)
+            }
+            on expire {
+                burst(petal_bloom)
+            }
+        }
+
+        main {
+            emit(firework_core with pulse_and_bloom, at: 0.0)
+            emit(firework_core { lifetime: 2.2 } with pulse_and_bloom, at: 0.5)
+        }
+    "##;
+    let prog = compile_dmk_to_program(src).expect("on expire + on every should compile");
+    assert_eq!(prog.emit_ops.len(), 2);
+    assert!(!prog.burst_ops.is_empty());
+
+    // burst inside on every must be rejected cleanly.
+    let bad = r#"
+        shot p {
+            trajectory: linear(5.0)
+            sdf: sphere(0.2)
+            lifetime: 2.0
+        }
+        emitter e {
+            repeat 4 ring(0.5, 0.0): p
+        }
+        behavior b {
+            on every(0.5) { burst(e) }
+        }
+        main {
+            emit(p with b, at: 0.0)
+        }
+    "#;
+    let err = compile_dmk_to_program(bad).expect_err("burst in on every must fail");
+    assert!(err.to_string().contains("cannot be used inside 'on every"), "got: {err}");
+}

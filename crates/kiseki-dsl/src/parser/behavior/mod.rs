@@ -28,12 +28,47 @@ pub(crate) struct BehaviorTemplate {
     pub(crate) body_lines: Vec<(usize, String)>,
 }
 
+const MAX_PERIODIC_STEPS: usize = 64;
+
+/// Lifetime-dependent deferred trigger lowered when a `behavior` is attached to a `shot`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum DeferredTrigger {
+    ExpireBurst {
+        emitter: String,
+    },
+    ExpirePatch {
+        patch: TriggerPatch,
+        line: usize,
+    },
+    ExpireHoming {
+        target_tag: String,
+        speed: f64,
+        line: usize,
+    },
+    EveryPatch {
+        dt: f64,
+        start: f64,
+        count: Option<usize>,
+        patch: TriggerPatch,
+        line: usize,
+    },
+    EveryHoming {
+        dt: f64,
+        start: f64,
+        count: Option<usize>,
+        target_tag: String,
+        speed: f64,
+        line: usize,
+    },
+}
+
 /// Resolved compile-time behavior value (triggers, bursts, and global spell-clock triggers).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct BehaviorVal {
     pub(crate) triggers: Vec<TriggerRule>,
     pub(crate) bursts: Vec<(f64, String)>,
     pub(crate) spell_triggers: Vec<SpellTrigger>,
+    pub(crate) deferred: Vec<DeferredTrigger>,
 }
 
 /// Parses a top-level `behavior <name>[(params)] { ... }` header and skips to its closing `}`,
@@ -279,6 +314,7 @@ pub(crate) fn merge_behaviors(
         merge_spell_trigger(&mut lhs.spell_triggers, st, line)?;
     }
     lhs.bursts.extend(rhs.bursts);
+    lhs.deferred.extend(rhs.deferred);
     Ok(lhs)
 }
 
@@ -485,8 +521,90 @@ pub(crate) fn apply_behavior_to_shot(
         triggers: base.triggers.clone(),
         bursts: base.bursts.clone(),
         spell_triggers: base.spell_triggers.clone(),
+        deferred: Vec::new(),
     };
-    let merged = merge_behaviors(existing, behavior.clone(), line)?;
+    let mut merged = merge_behaviors(existing, behavior.clone(), line)?;
+    let deferred = std::mem::take(&mut merged.deferred);
+    for item in deferred {
+        match item {
+            DeferredTrigger::ExpireBurst { emitter } => {
+                merged.bursts.push((base.lifetime, emitter));
+            }
+            DeferredTrigger::ExpirePatch { patch, line: d_line } => {
+                merge_trigger_rule(
+                    &mut merged.triggers,
+                    TriggerRule::TimedPatch {
+                        at_local_t: base.lifetime,
+                        patch,
+                    },
+                    d_line,
+                )?;
+            }
+            DeferredTrigger::ExpireHoming {
+                target_tag,
+                speed,
+                line: d_line,
+            } => {
+                merge_trigger_rule(
+                    &mut merged.triggers,
+                    TriggerRule::Homing {
+                        at_local_t: base.lifetime,
+                        target_tag,
+                        speed,
+                    },
+                    d_line,
+                )?;
+            }
+            DeferredTrigger::EveryPatch {
+                dt,
+                start,
+                count,
+                patch,
+                line: d_line,
+            } => {
+                let limit = count.unwrap_or(MAX_PERIODIC_STEPS).min(MAX_PERIODIC_STEPS);
+                for k in 0..limit {
+                    let t = start + (k as f64) * dt;
+                    if count.is_none() && t >= base.lifetime - TIME_EPSILON {
+                        break;
+                    }
+                    merge_trigger_rule(
+                        &mut merged.triggers,
+                        TriggerRule::TimedPatch {
+                            at_local_t: t,
+                            patch: patch.clone(),
+                        },
+                        d_line,
+                    )?;
+                }
+            }
+            DeferredTrigger::EveryHoming {
+                dt,
+                start,
+                count,
+                target_tag,
+                speed,
+                line: d_line,
+            } => {
+                let limit = count.unwrap_or(MAX_PERIODIC_STEPS).min(MAX_PERIODIC_STEPS);
+                for k in 0..limit {
+                    let t = start + (k as f64) * dt;
+                    if count.is_none() && t >= base.lifetime - TIME_EPSILON {
+                        break;
+                    }
+                    merge_trigger_rule(
+                        &mut merged.triggers,
+                        TriggerRule::Homing {
+                            at_local_t: t,
+                            target_tag: target_tag.clone(),
+                            speed,
+                        },
+                        d_line,
+                    )?;
+                }
+            }
+        }
+    }
     let mut out = base.clone();
     out.name = synthetic_name;
     out.triggers = merged.triggers;
@@ -536,6 +654,25 @@ fn parse_on_block(
                     },
                     header_line,
                 )?;
+            }
+        }
+        OnEventHeader::Expire => {
+            if patch_modified || val.deferred.is_empty() {
+                patch_rules.deferred.push(DeferredTrigger::ExpirePatch {
+                    patch,
+                    line: header_line,
+                });
+            }
+        }
+        OnEventHeader::Every { dt, start, count } => {
+            if patch_modified || val.deferred.is_empty() {
+                patch_rules.deferred.push(DeferredTrigger::EveryPatch {
+                    dt,
+                    start,
+                    count,
+                    patch,
+                    line: header_line,
+                });
             }
         }
         OnEventHeader::Proximity(kind, filter, radius) => {
@@ -653,6 +790,44 @@ fn parse_on_range(
                         },
                         line_no,
                     )?;
+                } else {
+                    apply_effect_call(&mut acc.patch, text, line_no, &local_consts)?;
+                    acc.patch_modified = true;
+                }
+            }
+            OnEventHeader::Expire => {
+                if let Some(emitter_arg) = strip_call(text, "burst") {
+                    let emitter =
+                        resolve_emitter_ref(emitter_arg.trim(), line_no, &local_consts, env)?;
+                    acc.val.deferred.push(DeferredTrigger::ExpireBurst { emitter });
+                } else if strip_call(text, "homing").is_some() {
+                    let (target_tag, speed) = parse_homing_call(text, line_no, &local_consts)?;
+                    acc.val.deferred.push(DeferredTrigger::ExpireHoming {
+                        target_tag,
+                        speed,
+                        line: line_no,
+                    });
+                } else {
+                    apply_effect_call(&mut acc.patch, text, line_no, &local_consts)?;
+                    acc.patch_modified = true;
+                }
+            }
+            OnEventHeader::Every { dt, start, count } => {
+                if strip_call(text, "burst").is_some() {
+                    return Err(DslError::Parse {
+                        line: line_no,
+                        message: "'burst(...)' splits/ends the parent bullet and cannot be used inside 'on every(...)'; use 'on time(...)' or 'on expire' instead".to_owned(),
+                    });
+                } else if strip_call(text, "homing").is_some() {
+                    let (target_tag, speed) = parse_homing_call(text, line_no, &local_consts)?;
+                    acc.val.deferred.push(DeferredTrigger::EveryHoming {
+                        dt: *dt,
+                        start: *start,
+                        count: *count,
+                        target_tag,
+                        speed,
+                        line: line_no,
+                    });
                 } else {
                     apply_effect_call(&mut acc.patch, text, line_no, &local_consts)?;
                     acc.patch_modified = true;

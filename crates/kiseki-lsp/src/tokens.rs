@@ -432,6 +432,8 @@ fn is_builtin(word: &str, lang: LanguageKind) -> bool {
                 | "exit"
                 | "time"
                 | "spell_time"
+                | "expire"
+                | "every"
                 | "spawn"
                 | "wall_hit"
                 | "stop"

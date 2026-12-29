@@ -763,6 +763,8 @@ fn complete_block_item(block: BlockKind) -> Vec<CompletionItem> {
             snippet_item("on spawn", CompletionItemKind::KEYWORD, "on spawn { ... }", "on spawn {\n    homing(${1:living}, ${2:10.0})\n}", "Fires at projectile birth (tau = 0).", "0"),
             snippet_item("on time", CompletionItemKind::KEYWORD, "on time(dt) { ... }", "on time(${1:0.8}) {\n    stop()\n}", "Fires at local projectile elapsed time dt > 0.", "0"),
             snippet_item("on spell_time", CompletionItemKind::KEYWORD, "on spell_time(t) { ... }", "on spell_time(${1:1.8}) {\n    stop()\n}", "Fires at global spell clock timestamp t.", "0"),
+            snippet_item("on expire", CompletionItemKind::KEYWORD, "on expire { ... }", "on expire {\n    burst(${1:bloom_ring})\n}", "Fires at the projectile's exact lifetime expiration.", "0"),
+            snippet_item("on every", CompletionItemKind::KEYWORD, "on every(dt [, start, count]) { ... }", "on every(${1:0.4}) {\n    turn(${2:25.0})\n}", "Compile-time periodic trigger every dt seconds.", "0"),
             snippet_item("on wall_hit", CompletionItemKind::KEYWORD, "on wall_hit { ... }", "on wall_hit {\n    reflect(${1:0.92}, ${2:3})\n}", "Fires on terrain/wall collision.", "0"),
             snippet_item("on enter", CompletionItemKind::KEYWORD, "on enter(filter, r) { ... }", "on enter(${1:living & !caster}, ${2:2.8}) {\n    speed_scale(${3:0.25})\n}", "Fires when a matching entity enters proximity radius.", "0"),
             snippet_item("on exit", CompletionItemKind::KEYWORD, "on exit(filter, r) { ... }", "on exit(${1:living & !caster}, ${2:2.8}) {\n    reset()\n}", "Fires when a matching entity exits proximity radius.", "0"),
