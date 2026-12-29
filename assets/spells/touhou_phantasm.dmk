@@ -9,6 +9,7 @@ extern {
 let BASE_HUE = 200.0
 let GYRO_SPEED = 5.8
 let WAVE_SPEED = lerp(7.5, 11.5, 0.5)
+let RICE_SDF = sphere(0.18)
 
 // Phase 1: tilted rings with timed pause and re-acceleration
 
@@ -48,16 +49,11 @@ behavior gyro_pause_relaunch(stop_t = 0.75, relaunch_t = 1.65) {
 
 shot wave_rice_a {
     trajectory: wave(speed: WAVE_SPEED, amp: 1.15, freq: 1.45, duration: 3.0, axis: z)
-    sdf: sphere(0.18)
+    sdf: RICE_SDF
     lifetime: 3.0
     color: hsv((BASE_HUE + 25.0) % 360.0, 0.90, 1.0)
     emissive: 2.1
     asset: rice
-}
-
-shot wave_rice_b : wave_rice_a {
-    trajectory: wave(speed: WAVE_SPEED, amp: 1.15, freq: 1.45, duration: 3.0, phase: 180.0, axis: z)
-    color: hsv((BASE_HUE + 150.0) % 360.0, 0.90, 1.0)
 }
 
 shot helix_crystal {
@@ -82,22 +78,21 @@ shot wall_butterfly {
 
 shot bloom_rice {
     trajectory: linear(6.4)
-    sdf: sphere(0.18)
+    sdf: RICE_SDF
     lifetime: 3.2
     color: hsv(185.0, 0.82, 1.0)
     emissive: 2.1
     asset: rice
 }
 
-shot bloom_crescent : bloom_rice {
-    trajectory: linear(4.9)
-    sdf: sphere(0.24)
-    color: hsv(46.0, 0.88, 1.0)
-    emissive: 2.4
-    asset: crescent
-}
-
 emitter sphere_bloom {
+    let bloom_crescent = bloom_rice {
+        trajectory: linear(4.9),
+        sdf: sphere(0.24),
+        color: hsv(46.0, 0.88, 1.0),
+        emissive: 2.4,
+        asset: crescent
+    }
     repeat 24 sphere(radius: 0.18): alt(bloom_rice, bloom_crescent)
 }
 
@@ -120,6 +115,10 @@ emitter gyro_cage {
 }
 
 emitter serpentine_curtain {
+    let wave_rice_b = wave_rice_a {
+        trajectory: wave(speed: WAVE_SPEED, amp: 1.15, freq: 1.45, duration: 3.0, phase: 180.0, axis: z),
+        color: hsv((BASE_HUE + 150.0) % 360.0, 0.90, 1.0)
+    }
     repeat 10 line(start: (0.0, 0.0, -4.2), end: (0.0, 0.0, 4.2)): alt(wave_rice_a, wave_rice_b)
 }
 

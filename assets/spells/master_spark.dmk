@@ -11,6 +11,8 @@ let STAR_SPEED = lerp(9.0, 12.6, 0.5)
 let RIBBON_SPEED = 10.5
 let CYAN = hsv(190.0, 0.85, 1.0)
 let MAGENTA = hsv(320.0, 0.82, 1.0)
+let STAR_SDF = sphere(0.30)
+let CHARGE_PATH = [(2.6, 1.4, 1.6), (1.1, 0.5, -0.8), (0.15, 0.0, 0.05)]
 
 // Visual charge patterns (`hit: none` skips collision and graze queries)
 
@@ -35,7 +37,7 @@ shot charge_hex_halo {
 }
 
 shot charge_mote {
-    trajectory: spline([(2.6, 1.4, 1.6), (1.1, 0.5, -0.8), (0.15, 0.0, 0.05)], duration: 1.2)
+    trajectory: spline(CHARGE_PATH, duration: 1.2)
     sdf: sphere(0.15)
     lifetime: 1.2
     color: hsv(52.0, 0.55, 1.0)
@@ -76,16 +78,11 @@ shot loose_laser_cyan {
     hit: pierce
 }
 
-shot loose_laser_magenta : loose_laser_cyan {
-    trajectory: linear(16.5)
-    color: MAGENTA
-}
-
 // Parameterized star & cascade projectiles (`hit: despawn` by default)
 
 shot star_bullet(hue, spd = STAR_SPEED, vy = 0.0) {
     trajectory: linear((spd, vy, 0.0))
-    sdf: sphere(0.30)
+    sdf: STAR_SDF
     lifetime: 2.4
     color: hsv(hue, 0.86, 1.0)
     emissive: 2.4
@@ -94,7 +91,7 @@ shot star_bullet(hue, spd = STAR_SPEED, vy = 0.0) {
 
 shot cascade_star(hue, spd, vy) {
     trajectory: accel(vel: (spd, vy, 0.0), acc: (-1.2, -0.60, 0.0))
-    sdf: sphere(0.30)
+    sdf: STAR_SDF
     lifetime: 2.8
     color: hsv(hue, 0.78, 1.0)
     emissive: 2.2
@@ -108,11 +105,6 @@ shot star_ribbon_a {
     color: hsv(52.0, 0.82, 1.0)
     emissive: 2.5
     asset: star_5
-}
-
-shot star_ribbon_b : star_ribbon_a {
-    trajectory: wave(speed: RIBBON_SPEED, amp: 1.5, freq: 1.15, duration: 2.4, phase: 180.0, axis: z)
-    color: CYAN
 }
 
 shot prism_shard {
@@ -142,7 +134,8 @@ emitter charge_seal {
 }
 
 emitter flanking_lasers {
-    repeat 7 fan(spread: 68.0, radius: 1.1): alt(loose_laser_cyan, loose_laser_magenta)
+    let laser_magenta = loose_laser_cyan { trajectory: linear(16.5), color: MAGENTA }
+    repeat 7 fan(spread: 68.0, radius: 1.1): alt(loose_laser_cyan, laser_magenta)
 }
 
 emitter star_cone_fast {
@@ -154,7 +147,11 @@ emitter star_cascade_wide {
 }
 
 emitter star_ribbons {
-    repeat 2 point(): alt(star_ribbon_a, star_ribbon_b)
+    let ribbon_b = star_ribbon_a {
+        trajectory: wave(speed: RIBBON_SPEED, amp: 1.5, freq: 1.15, duration: 2.4, phase: 180.0, axis: z),
+        color: CYAN
+    }
+    repeat 2 point(): alt(star_ribbon_a, ribbon_b)
     repeat 5 fan(spread: 34.0, radius: 0.7): prism_shard
 }
 

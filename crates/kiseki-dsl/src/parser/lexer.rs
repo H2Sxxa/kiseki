@@ -89,7 +89,14 @@ fn starts_inline_behavior_brace(line: &str) -> bool {
         || line.starts_with("material{")
         || line.starts_with("tag ")
         || line.starts_with("tag{");
-    !is_structural && (line.contains(" with {") || line.contains("= {") || line.contains("+ {"))
+    !is_structural
+        && (line.starts_with("let ")
+            || line.starts_with("use ")
+            || line.starts_with("repeat ")
+            || line.starts_with("emit(")
+            || line.contains(" with {")
+            || line.contains("= {")
+            || line.contains("+ {"))
 }
 
 /// Splits single-line `{ ... }` blocks (e.g. `on wall_hit { reflect(0.92, 3) }` or
