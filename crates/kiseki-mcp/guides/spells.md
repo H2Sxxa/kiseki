@@ -218,6 +218,7 @@ main(
 - **Lists & spread (`v0.3`)**: First-class compile-time lists `[a, b, ...other]` support spread composition (`[...warm, ...cool, item]`), indexing (`palette[i % len(palette)]`), `len(list)`, `for item in list`, namespaced helpers (`list.rev(xs)`, `list.slice(xs, start [, end])`, `list.range(start, end [, step])`, `list.fill(val, n)`, `list.len(xs)`), and passing list variables directly into `cycle(palette, ...)` and `spline(waypoints, ...)`.
 - **First-class `sdf` / `trajectory` & inline `shot` overrides (`v0.3`)**: `let rice_sdf = sphere(0.14)` and `let slow_drop = accel(...)` can be stored, passed as parameters, and reused across shots; `base_shot { color: c, scale: 1.4 }` overrides fields inline at any shot expression site with compile-time deduplication.
 - **Relative module imports (`v0.3`)**: Share constants, hitboxes, trajectories, shots, behaviors, and emitters across files with `use sym from "./common"`, `use { a, b } from "./common"`, or `use * from "../shared/bullets"` (`.dmk` extension optional, zero runtime overhead).
+- **Compile-time lifecycle events (`v0.3`)**: `on expire { burst(...) }` fires at the attached shot's exact `lifetime`; `on every(dt [, start: t0, count: n]) { ... }` expands periodic timed triggers automatically before `lifetime`.
 - `emit(target, [at: t, repeat: n, every: dt, phase: deg, phase_step: deg, origin: (x, y, z), yaw: deg, pitch: deg])` schedules either an `emitter` or a direct `shot` (including `s with b` and `s { field: val }`).
 
 ---

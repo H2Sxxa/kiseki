@@ -412,12 +412,17 @@ fn scan_blocks_and_scopes(before_cursor: &str) -> (BlockKind, Vec<Vec<ScopedVar>
 
         match b {
             b'\n' => {
-                // Capture completed `let name = ...` statements on finished lines.
+                // Capture completed `let name = ...` and `use ... from "..."` statements on finished lines.
                 let trimmed = stmt_buf.trim();
                 if let Some(var) = parse_let_binding(trimmed, scopes.len() == 1)
                     && let Some(top) = scopes.last_mut()
                 {
                     top.push(var);
+                } else if scopes.len() == 1
+                    && trimmed.starts_with("use ")
+                    && let Some(top) = scopes.last_mut()
+                {
+                    collect_use_scoped_vars(trimmed, top);
                 }
                 stmt_buf.clear();
             }
@@ -552,6 +557,22 @@ fn extract_header_params(rest: &str, out: &mut Vec<ScopedVar>) {
                 kind: VarKind::Param,
                 detail: format!("param ({item})"),
             });
+        }
+    }
+}
+
+fn collect_use_scoped_vars(stmt: &str, out: &mut Vec<ScopedVar>) {
+    for (syms, path) in crate::navigation::extract_use_imports(stmt) {
+        if let Some(list) = syms {
+            for sym in list {
+                if is_valid_ident(&sym) {
+                    out.push(ScopedVar {
+                        name: sym,
+                        kind: VarKind::GlobalLet,
+                        detail: format!("from \"{path}\""),
+                    });
+                }
+            }
         }
     }
 }

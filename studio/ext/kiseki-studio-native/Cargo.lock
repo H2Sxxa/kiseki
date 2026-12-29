@@ -1288,7 +1288,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kiseki-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kiseki-ir",
  "rayon",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-dsl"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kiseki-ir",
  "thiserror",
@@ -1305,14 +1305,14 @@ dependencies = [
 
 [[package]]
 name = "kiseki-ir"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "kiseki-lsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kiseki-dsl",
  "kiseki-ir",
@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kiseki-core",
  "kiseki-dsl",
@@ -1341,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "kiseki-core",
@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-studio-native"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytemuck",
  "kiseki-core",
@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "kiseki-world"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kiseki-core",
  "kiseki-ir",

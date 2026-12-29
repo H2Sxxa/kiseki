@@ -13,26 +13,157 @@ pub(crate) enum WorldBlockKind {
     At,
 }
 
-/// Resolves Go-to-Definition for a `shot`, `behavior`, `emitter`, `fn`, or `let` identifier at `position`.
+/// Resolves Go-to-Definition for a `shot`, `behavior`, `emitter`, `fn`, or `let` identifier at
+/// `position`, including symbols imported via `use ... from "./..."` and clicking on the quoted
+/// import path itself.
 pub fn goto_definition_dmk(source: &str, uri: &Url, position: Position) -> Option<Location> {
+    // 1. Clicking directly on a quoted import path in `use ... from "./path"` jumps to that file.
+    if let Some(import_spec) = use_path_at_position(source, position)
+        && let Ok(current_path) = uri.to_file_path()
+        && let Ok(resolved) = kiseki_dsl::normalize_import_path(
+            &current_path.to_string_lossy().replace('\\', "/"),
+            &import_spec,
+        )
+        && std::path::Path::new(&resolved).exists()
+        && let Ok(target_uri) = Url::from_file_path(&resolved)
+    {
+        return Some(Location {
+            uri: target_uri,
+            range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+        });
+    }
+
     let word = word_at_position(source, position)?;
-    let decl_line = if let Ok(module) = parse_dmk(source)
+    let local_line = if let Ok(module) = parse_dmk(source)
         && let Some(line) = find_shot(&module, &word)
             .map(|s| s.line)
             .or_else(|| find_emitter(&module, &word).map(|e| e.line))
     {
-        line
+        Some(line)
     } else {
-        find_dmk_decl_line(source, &word)?
+        find_dmk_decl_line(source, &word)
     };
-    let line_0 = decl_line.saturating_sub(1) as u32;
-    let line_text = source.lines().nth(line_0 as usize).unwrap_or("");
-    let col_start = line_text.find(&word).unwrap_or(0) as u32;
-    let col_end = col_start + word.len() as u32;
-    Some(Location {
-        uri: uri.clone(),
-        range: Range::new(Position::new(line_0, col_start), Position::new(line_0, col_end)),
-    })
+
+    if let Some(decl_line) = local_line {
+        let line_0 = decl_line.saturating_sub(1) as u32;
+        let line_text = source.lines().nth(line_0 as usize).unwrap_or("");
+        let col_start = line_text.find(&word).unwrap_or(0) as u32;
+        let col_end = col_start + word.len() as u32;
+        return Some(Location {
+            uri: uri.clone(),
+            range: Range::new(Position::new(line_0, col_start), Position::new(line_0, col_end)),
+        });
+    }
+
+    // 2. Cross-file resolution for symbols imported via `use ... from "./..."`.
+    let current_path = uri.to_file_path().ok()?;
+    let current_path_str = current_path.to_string_lossy().replace('\\', "/");
+    for (syms, import_spec) in extract_use_imports(source) {
+        let matches_sym = match &syms {
+            None => true,
+            Some(list) => list.iter().any(|s| s == &word),
+        };
+        if !matches_sym {
+            continue;
+        }
+        let Ok(resolved) = kiseki_dsl::normalize_import_path(&current_path_str, &import_spec) else {
+            continue;
+        };
+        let Ok(mod_src) = std::fs::read_to_string(&resolved) else {
+            continue;
+        };
+        if let Some(decl_line) = find_dmk_decl_line(&mod_src, &word)
+            && let Ok(target_uri) = Url::from_file_path(&resolved)
+        {
+            let line_0 = decl_line.saturating_sub(1) as u32;
+            let line_text = mod_src.lines().nth(line_0 as usize).unwrap_or("");
+            let col_start = line_text.find(&word).unwrap_or(0) as u32;
+            let col_end = col_start + word.len() as u32;
+            return Some(Location {
+                uri: target_uri,
+                range: Range::new(Position::new(line_0, col_start), Position::new(line_0, col_end)),
+            });
+        }
+    }
+    None
+}
+
+/// Extracts `(None /* wildcard */ | Some(symbols), import_path)` pairs from all `use ... from "..."`
+/// statements in `source` (including multi-line `use { ... } from "..."`).
+pub(crate) fn extract_use_imports(source: &str) -> Vec<(Option<Vec<String>>, String)> {
+    let mut out = Vec::new();
+    let mut buf = String::new();
+    let mut in_use = false;
+    for raw in source.lines() {
+        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !in_use {
+            if trimmed.starts_with("use ") {
+                buf.clear();
+                buf.push_str(trimmed);
+                if trimmed.contains(" from ") {
+                    if let Some(parsed) = parse_use_import_line(&buf) {
+                        out.push(parsed);
+                    }
+                    buf.clear();
+                } else {
+                    in_use = true;
+                }
+            }
+        } else {
+            buf.push(' ');
+            buf.push_str(trimmed);
+            if trimmed.contains(" from ") {
+                if let Some(parsed) = parse_use_import_line(&buf) {
+                    out.push(parsed);
+                }
+                buf.clear();
+                in_use = false;
+            }
+        }
+    }
+    out
+}
+
+fn parse_use_import_line(stmt: &str) -> Option<(Option<Vec<String>>, String)> {
+    let rest = stmt.strip_prefix("use ")?.trim();
+    let (lhs, rhs) = rest.rsplit_once(" from ")?;
+    let path = rhs.trim().strip_prefix('"')?.strip_suffix('"')?.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let lhs = lhs.trim();
+    if lhs == "*" {
+        return Some((None, path.to_owned()));
+    }
+    if let Some(inner) = lhs.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        let syms: Vec<String> = inner
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        return Some((Some(syms), path.to_owned()));
+    }
+    Some((Some(vec![lhs.to_owned()]), path.to_owned()))
+}
+
+fn use_path_at_position(source: &str, position: Position) -> Option<String> {
+    let line = source.lines().nth(position.line as usize)?;
+    let col = (position.character as usize).min(line.len());
+    let from_idx = line.find(" from ")?;
+    let after_from = &line[from_idx + 6..];
+    let q_start_rel = after_from.find('"')?;
+    let q_start = from_idx + 6 + q_start_rel;
+    let q_end_rel = line[q_start + 1..].find('"')?;
+    let q_end = q_start + 1 + q_end_rel;
+    if col >= q_start && col <= q_end {
+        Some(line[q_start + 1..q_end].to_owned())
+    } else {
+        None
+    }
 }
 
 /// Finds the 1-based declaration line for a `shot`, `behavior`, `emitter`, `fn`, or `let` symbol in source text.

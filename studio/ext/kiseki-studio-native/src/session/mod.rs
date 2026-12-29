@@ -678,14 +678,23 @@ impl StudioSession {
         let src = self.files[index].content.clone();
         match kind {
             WorkspaceFileKind::Dmk => {
-                let switched_dmk = self.active_dmk != index;
-                self.active_dmk = index;
-                if switched_dmk {
-                    self.reset_sim_clock();
+                if is_dmk_library_source(&src)
+                    && self.active_dmk < self.files.len()
+                    && self.active_dmk != index
+                {
+                    // Opening a shared library `.dmk` (without `main`) keeps the active spell
+                    // preview running in the 3D viewport while validating the library file.
+                    self.validate_dmk_library(&src, &self.files[index].rel_path.clone());
+                } else {
+                    let switched_dmk = self.active_dmk != index;
+                    self.active_dmk = index;
+                    if switched_dmk {
+                        self.reset_sim_clock();
+                    }
+                    self.world_override = None;
+                    self.compile_dmk_source(&src, true);
+                    self.recover_diagnostics();
                 }
-                self.world_override = None;
-                self.compile_dmk_source(&src, true);
-                self.recover_diagnostics();
             }
             WorkspaceFileKind::World => {
                 self.world_override = Some(Some(index));
@@ -791,7 +800,20 @@ impl StudioSession {
         }
         let source = self.current_file().content.clone();
         match self.current_file().kind {
-            WorkspaceFileKind::Dmk => self.compile_dmk_source(&source, true),
+            WorkspaceFileKind::Dmk => {
+                if self.active_file != self.active_dmk
+                    && self.active_dmk < self.files.len()
+                    && is_dmk_library_source(&source)
+                {
+                    let lib_rel = self.current_file().rel_path.clone();
+                    if self.validate_dmk_library(&source, &lib_rel) {
+                        let active_src = self.files[self.active_dmk].content.clone();
+                        self.compile_dmk_source(&active_src, false);
+                    }
+                } else {
+                    self.compile_dmk_source(&source, true);
+                }
+            }
             WorkspaceFileKind::World => self.compile_world_source(&source, true),
             WorkspaceFileKind::Wgsl => {
                 self.active_shader = Some(self.active_file);
@@ -811,6 +833,35 @@ impl StudioSession {
                 .into_iter()
                 .map(CompileDiagnostic::from)
                 .collect();
+        }
+    }
+
+    /// Validates a library `.dmk` file (without `main`) and updates editor diagnostics.
+    /// Returns `true` when the library parses cleanly so the active spell preview can be rebuilt.
+    fn validate_dmk_library(&mut self, source: &str, rel_path: &str) -> bool {
+        let mut mem_resolver = MemoryModuleResolver::new();
+        for f in &self.files {
+            if f.kind == WorkspaceFileKind::Dmk {
+                mem_resolver.insert(f.rel_path.clone(), f.content.clone());
+            }
+        }
+        let resolver = StudioModuleResolver {
+            memory: mem_resolver,
+            #[cfg(not(target_arch = "wasm32"))]
+            workspace_dir: self.has_workspace.then(|| self.workspace_dir.clone()),
+        };
+        let empty = std::collections::HashMap::new();
+        match kiseki_dsl::parse_dmk_with_resolver(source, rel_path, &empty, &resolver) {
+            Ok(_) => {
+                self.diagnostics.clear();
+                self.recovery_error = None;
+                true
+            }
+            Err(error) => {
+                self.diagnostics = vec![dmk_diagnostic(source, &error).into()];
+                self.recovery_error = Some(error);
+                false
+            }
         }
     }
 
@@ -1415,6 +1466,14 @@ fn extract_named_f64(args: &str, key: &str) -> Option<f64> {
         .split(|c: char| c == ',' || c == ')' || c.is_whitespace())
         .next()?;
     token.parse::<f64>().ok()
+}
+
+/// Returns `true` if a `.dmk` source defines reusable declarations without a `main` block.
+fn is_dmk_library_source(source: &str) -> bool {
+    !source.lines().any(|raw| {
+        let t = raw.split("//").next().unwrap_or(raw).trim();
+        t == "main {" || t.starts_with("main(") || t.starts_with("main ")
+    })
 }
 
 /// Resolves relative `.dmk` module imports against open Studio buffers first (reflecting unsaved

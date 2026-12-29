@@ -5,7 +5,7 @@ use std::sync::RwLock;
 
 use kiseki_lsp::{
     complete_dmk, complete_world, diagnose_dmk_with_path, diagnose_world, goto_definition_dmk,
-    hover_dmk, hover_world, signature_help_dmk,
+    hover_dmk_with_path, hover_world, signature_help_dmk,
 };
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
@@ -161,7 +161,11 @@ impl LanguageServer for KisekiLspBackend {
         if uri.path().ends_with(".world") {
             Ok(hover_world(&text, pos))
         } else {
-            Ok(hover_dmk(&text, pos))
+            let file_path = uri
+                .to_file_path()
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"));
+            Ok(hover_dmk_with_path(&text, pos, file_path.as_deref()))
         }
     }
 

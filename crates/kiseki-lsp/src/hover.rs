@@ -48,6 +48,16 @@ impl RichHoverDoc {
 
 /// Computes structured rich hover documentation for `.dmk` at `position`.
 pub fn rich_hover_dmk(source: &str, position: Position) -> Option<RichHoverDoc> {
+    rich_hover_dmk_with_path(source, position, None)
+}
+
+/// Computes structured rich hover documentation for `.dmk` at `position`, resolving imported
+/// `use ... from "./..."` symbols against `file_path` on disk when provided.
+pub fn rich_hover_dmk_with_path(
+    source: &str,
+    position: Position,
+    file_path: Option<&str>,
+) -> Option<RichHoverDoc> {
     if let Some((call_name, param_name)) = enclosing_call_param(source, position)
         && let Some(spec) = find_call(LanguageKind::Dmk, &call_name)
         && let Some(param) = spec.find_param(&param_name)
@@ -192,7 +202,60 @@ pub fn rich_hover_dmk(source: &str, position: Position) -> Option<RichHoverDoc> 
     if let Some(spec) = find_call(LanguageKind::Dmk, &word) {
         return Some(spec.to_rich_hover());
     }
-    find_keyword(LanguageKind::Dmk, &word).map(|kw| kw.to_rich_hover())
+    if let Some(kw) = find_keyword(LanguageKind::Dmk, &word) {
+        return Some(kw.to_rich_hover());
+    }
+    // Cross-file hover lookup for symbols imported via `use ... from "./..."`.
+    if let Some(cur_path) = file_path {
+        for (syms, import_spec) in crate::navigation::extract_use_imports(source) {
+            let matches = match &syms {
+                None => true,
+                Some(list) => list.iter().any(|s| s == &word),
+            };
+            if !matches {
+                continue;
+            }
+            let Ok(resolved) = kiseki_dsl::normalize_import_path(cur_path, &import_spec) else {
+                continue;
+            };
+            let Ok(mod_src) = std::fs::read_to_string(&resolved) else {
+                continue;
+            };
+            for (kw, badge) in [
+                ("let", "Imported Binding"),
+                ("fn", "Imported Function"),
+                ("shot", "Imported Shot"),
+                ("behavior", "Imported Behavior"),
+                ("emitter", "Imported Emitter"),
+            ] {
+                if let Some(header) = find_dmk_decl_header(&mod_src, kw, &word) {
+                    return Some(RichHoverDoc {
+                        badge: badge.to_owned(),
+                        signature: header,
+                        summary: format!("Imported from `\"{import_spec}\"`."),
+                        params: Vec::new(),
+                        example: None,
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Computes LSP Markdown hover for `.dmk` with optional file path for cross-file imports.
+pub fn hover_dmk_with_path(
+    source: &str,
+    position: Position,
+    file_path: Option<&str>,
+) -> Option<Hover> {
+    rich_hover_dmk_with_path(source, position, file_path).map(|doc| Hover {
+        contents: HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: doc.to_markdown(),
+        }),
+        range: None,
+    })
 }
 
 /// Computes structured rich hover documentation for `.world` at `position`.
