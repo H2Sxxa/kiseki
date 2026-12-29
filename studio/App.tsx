@@ -1,3 +1,4 @@
+import { HoverCardHost } from "./ui/HoverCardHost";
 import { M3_MOTION } from "./ui/motion";
 import { ToastHost } from "./ui/Toast";
 import { resolveUiTypography } from "./ui/typography";
@@ -99,6 +100,7 @@ function App() {
           );
         }}
         <ToastHost />
+        <HoverCardHost />
       </ThemeProvider>
     </ThemeReveal>
   );

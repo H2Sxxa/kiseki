@@ -461,7 +461,7 @@ fn collect_declared_symbols(
 ) -> std::collections::HashSet<String> {
     let mut set = std::collections::HashSet::new();
     let prefixes: &[&str] = match lang {
-        LanguageKind::Dmk => &["let ", "fn ", "shot ", "behavior ", "emitter "],
+        LanguageKind::Dmk => &["let ", "fn ", "shot ", "behavior ", "emitter ", "for "],
         LanguageKind::World => &["solid ", "entity "],
     };
     for raw in source.lines() {
@@ -567,7 +567,7 @@ fn is_decl_head(word: &str, lang: LanguageKind) -> bool {
     match lang {
         LanguageKind::Dmk => matches!(
             word,
-            "let" | "fn" | "shot" | "behavior" | "emitter" | "phase"
+            "let" | "fn" | "shot" | "behavior" | "emitter" | "phase" | "for"
         ),
         LanguageKind::World => matches!(word, "world" | "entity" | "solid"),
     }
