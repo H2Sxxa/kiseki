@@ -62,6 +62,14 @@ pub struct SemanticTokenSpan {
 pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpan> {
     let mut out = Vec::new();
     let mut extern_brace_depth = 0usize;
+    let mut in_use_stmt = false;
+    let mut use_brace_depth = 0usize;
+    let mut after_list_dot = false;
+    let declared_consts = if lang == LanguageKind::Dmk {
+        collect_dmk_const_and_import_names(source)
+    } else {
+        std::collections::HashSet::new()
+    };
 
     for (line_idx, line) in source.lines().enumerate() {
         let line0 = line_idx as u32;
@@ -207,6 +215,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 }
                 let followed_by_colon = look < len && bytes[look] == b':';
                 let followed_by_open_brace = look < len && bytes[look] == b'{';
+                let followed_by_dot = i < len && bytes[i] == b'.';
 
                 if expect_decl_title {
                     push_span(&mut out, start, i, SemanticTokenKind::Title);
@@ -214,15 +223,32 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
+                    after_list_dot = false;
+                } else if after_list_dot
+                    && lang == LanguageKind::Dmk
+                    && matches!(word, "rev" | "slice" | "range" | "fill" | "len")
+                {
+                    push_span(&mut out, start, i, SemanticTokenKind::Built);
+                    after_list_dot = false;
+                } else if in_use_stmt && lang == LanguageKind::Dmk {
+                    if word == "from" {
+                        push_span(&mut out, start, i, SemanticTokenKind::Keyword);
+                        in_use_stmt = false;
+                    } else {
+                        push_span(&mut out, start, i, SemanticTokenKind::Title);
+                    }
+                    after_list_dot = false;
                 } else if in_decl_params && !decl_param_in_default {
                     push_span(&mut out, start, i, SemanticTokenKind::Attr);
                     expect_import_kind = false;
                     after_on = false;
+                    after_list_dot = false;
                 } else if in_pose_parens
                     && lang == LanguageKind::Dmk
                     && matches!(word, "look" | "horizontal" | "world")
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
+                    after_list_dot = false;
                 } else if (expect_import_kind || (extern_brace_depth > 0 && followed_by_open_brace))
                     && lang == LanguageKind::Dmk
                     && is_dmk_import_kind(word)
@@ -230,12 +256,14 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                     expect_import_kind = false;
                     after_on = false;
+                    after_list_dot = false;
                 } else if after_on
                     && lang == LanguageKind::Dmk
-                    && matches!(word, "wall_hit" | "spawn")
+                    && matches!(word, "wall_hit" | "spawn" | "expire")
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     after_on = false;
+                    after_list_dot = false;
                 } else if expect_enum_value
                     && lang == LanguageKind::Dmk
                     && matches!(
@@ -245,18 +273,31 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     expect_enum_value = false;
+                    after_list_dot = false;
                 } else if followed_by_colon {
                     push_span(&mut out, start, i, SemanticTokenKind::Attr);
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value =
                         lang == LanguageKind::Dmk && matches!(word, "hit" | "attach" | "mode");
+                    after_list_dot = false;
+                } else if lang == LanguageKind::Dmk && word == "list" && followed_by_dot {
+                    push_span(&mut out, start, i, SemanticTokenKind::Built);
+                    expect_import_kind = false;
+                    after_on = false;
+                    expect_enum_value = false;
+                    after_list_dot = false;
                 } else if is_keyword(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Keyword);
                     expect_decl_title = is_decl_head(word, lang);
                     expect_import_kind = lang == LanguageKind::Dmk && word == "extern";
                     after_on = lang == LanguageKind::Dmk && word == "on";
                     if lang == LanguageKind::Dmk {
+                        if word == "use" {
+                            in_use_stmt = true;
+                        } else if word == "from" {
+                            in_use_stmt = false;
+                        }
                         if word == "shot" {
                             in_shot_header = true;
                         }
@@ -264,27 +305,59 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                             matches!(word, "shot" | "behavior" | "emitter" | "main" | "fn");
                     }
                     expect_enum_value = false;
+                    after_list_dot = false;
                 } else if is_builtin(word, lang) {
                     push_span(&mut out, start, i, SemanticTokenKind::Built);
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
+                    after_list_dot = false;
+                } else if lang == LanguageKind::Dmk
+                    && matches!(word, "pi" | "PI" | "tau" | "TAU" | "e" | "E")
+                {
+                    push_span(&mut out, start, i, SemanticTokenKind::Number);
+                    expect_import_kind = false;
+                    after_on = false;
+                    expect_enum_value = false;
+                    after_list_dot = false;
+                } else if lang == LanguageKind::Dmk
+                    && (is_all_caps_const(word) || declared_consts.contains(word))
+                {
+                    push_span(&mut out, start, i, SemanticTokenKind::Title);
+                    expect_import_kind = false;
+                    after_on = false;
+                    expect_enum_value = false;
+                    after_list_dot = false;
                 } else {
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
+                    after_list_dot = false;
                 }
                 continue;
+            }
+
+            if b == b'.' && lang == LanguageKind::Dmk {
+                let prev_is_list = i >= 4
+                    && &line[i - 4..i] == "list"
+                    && (i == 4 || !(bytes[i - 5].is_ascii_alphanumeric() || bytes[i - 5] == b'_'));
+                after_list_dot = prev_is_list;
+            } else {
+                after_list_dot = false;
             }
 
             if b == b'{' {
                 if extern_brace_depth > 0 || expect_import_kind {
                     extern_brace_depth += 1;
                 }
+                if in_use_stmt {
+                    use_brace_depth += 1;
+                }
                 in_shot_header = false;
                 can_open_decl_params = false;
             } else if b == b'}' {
                 extern_brace_depth = extern_brace_depth.saturating_sub(1);
+                use_brace_depth = use_brace_depth.saturating_sub(1);
             } else if b == b'(' {
                 if in_decl_params {
                     decl_param_depth += 1;
@@ -323,8 +396,43 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
             }
             i += line[i..].chars().next().map_or(1, char::len_utf8);
         }
+        if use_brace_depth == 0 {
+            in_use_stmt = false;
+        }
     }
     out
+}
+
+fn collect_dmk_const_and_import_names(source: &str) -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::new();
+    for raw in source.lines() {
+        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
+        if let Some(rest) = trimmed.strip_prefix("let ") {
+            let ident = rest
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("");
+            if !ident.is_empty() {
+                set.insert(ident.to_owned());
+            }
+        }
+    }
+    for (syms, _) in crate::navigation::extract_use_imports(source) {
+        if let Some(list) = syms {
+            for sym in list {
+                set.insert(sym);
+            }
+        }
+    }
+    set
+}
+
+fn is_all_caps_const(word: &str) -> bool {
+    word.len() >= 2
+        && word.bytes().any(|b| b.is_ascii_uppercase())
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
 fn byte_to_utf16_col(line: &str, byte_idx: usize) -> usize {
