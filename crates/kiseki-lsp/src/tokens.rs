@@ -67,6 +67,11 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
     let mut after_list_dot = false;
     let mut after_dot = false;
     let declared_syms = collect_declared_symbols(source, lang);
+    let declared_params = if lang == LanguageKind::Dmk {
+        collect_dmk_param_names(source)
+    } else {
+        std::collections::HashSet::new()
+    };
 
     for (line_idx, line) in source.lines().enumerate() {
         let line0 = line_idx as u32;
@@ -361,6 +366,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                 } else if lang == LanguageKind::Dmk
                     && matches!(word, "pi" | "PI" | "tau" | "TAU" | "e" | "E")
                     && !declared_syms.contains(word)
+                    && !declared_params.contains(word)
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Number);
                     expect_import_kind = false;
@@ -372,6 +378,13 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     || (lang == LanguageKind::Dmk && is_all_caps_const(word))
                 {
                     push_span(&mut out, start, i, SemanticTokenKind::Title);
+                    expect_import_kind = false;
+                    after_on = false;
+                    expect_enum_value = false;
+                    after_list_dot = false;
+                    after_dot = false;
+                } else if declared_params.contains(word) {
+                    push_span(&mut out, start, i, SemanticTokenKind::Attr);
                     expect_import_kind = false;
                     after_on = false;
                     expect_enum_value = false;
@@ -489,6 +502,70 @@ fn collect_declared_symbols(
         }
     }
     set
+}
+
+fn collect_dmk_param_names(source: &str) -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::new();
+    for raw in source.lines() {
+        let trimmed = raw.split("//").next().unwrap_or(raw).trim();
+        let is_param_header = trimmed.starts_with("shot ")
+            || trimmed.starts_with("behavior ")
+            || trimmed.starts_with("emitter ")
+            || trimmed.starts_with("fn ")
+            || trimmed.starts_with("main(");
+        if !is_param_header {
+            continue;
+        }
+        let Some(open) = trimmed.find('(') else {
+            continue;
+        };
+        // Find matching ')' for the declaration parameter list.
+        let mut depth = 0usize;
+        let mut close_rel = None;
+        for (rel, ch) in trimmed[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        close_rel = Some(rel);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(rel) = close_rel else {
+            continue;
+        };
+        let params_inner = &trimmed[open + 1..open + rel];
+        // Split top-level comma-separated parameters (ignoring commas inside default expressions).
+        let mut p_depth = 0usize;
+        let mut seg_start = 0usize;
+        for (idx, ch) in params_inner.char_indices() {
+            match ch {
+                '(' | '[' | '{' => p_depth += 1,
+                ')' | ']' | '}' => p_depth = p_depth.saturating_sub(1),
+                ',' if p_depth == 0 => {
+                    insert_param_ident(&params_inner[seg_start..idx], &mut set);
+                    seg_start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        insert_param_ident(&params_inner[seg_start..], &mut set);
+    }
+    set
+}
+
+fn insert_param_ident(segment: &str, out: &mut std::collections::HashSet<String>) {
+    let name = segment.split('=').next().unwrap_or(segment).trim();
+    if !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        out.insert(name.to_owned());
+    }
 }
 
 fn is_all_caps_const(word: &str) -> bool {
