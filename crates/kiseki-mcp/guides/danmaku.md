@@ -1,29 +1,29 @@
-# Kiseki Danmaku Shapes, Visual Craft & Complete Pattern Recipes
+# Kiseki Danmaku Shapes, Visual Craft & Pattern Recipes
 
 Great 3D danmaku is **readable, volumetric, rhythmic, and layered** — not just a flat horizontal ring of identical white spheres.
 
 ---
 
-## 1. Built-in `@atlas` Asset Catalog (0..=13)
+## 1. Built-in 3D Asset Catalog (0..=13)
 
-Declare any of these in `extern { asset { ... } }` (Studio resolves them automatically):
+Declare any of these in `extern { asset { ... } }` (Studio and `kiseki-mc` resolve them automatically):
 
-| Atlas ID | Symbol | 3D Mesh (`mesh3d`) | 2D SDF (`billboard`) | Best Used For |
-| :--- | :--- | :--- | :--- | :--- |
-| `0` | `orb` | UV Sphere | Crisp orb | Classic small/medium round bullets |
-| `1` | `orb_glow` | UV Sphere | Soft glowing orb | Energy spheres, multi-color waves |
-| `2` | `star_5` | 3D 5-point Star | 5-point SDF star | Marisa-style star barrages |
-| `3` | `diamond` | 3D Faceted Diamond | Diamond crystal | Ice shards, crystal needles |
-| `4` | `energy_ring` | 3D Ring billboard | Glowing halo ring | Charge telegraph / magic circles |
-| `5` | `sparkle_4` | 3D Faceted Diamond | 4-point sparkle | Secondary dust / glitter |
-| `6` | `beam_rainbow` | 3D Capsule Beam | Rainbow spectral beam | Master Spark / prismatic beams |
-| `7` | `beam_laser` | 3D Capsule Beam | Bright core laser | Standard straight/sweeping lasers |
-| `8` | `beam_solid` | 3D Capsule Beam | Monochrome solid beam | Clean single-color geometric beams |
-| `9` | `rice` | 3D Teardrop Rice | Directional rice pellet | Fast dense streams, fireworks |
-| `10` | `amulet` | 3D Beveled Ofuda | Rectangular talisman | Reimu/Sakuya cards, time-stop knives |
-| `11` | `butterfly` | 3D Swept-wing Butterfly | Twin-wing butterfly | Yuyuko-style graceful aimed fans |
-| `12` | `heart` | 3D Sculpted Heart | Heart silhouette | Parent burst shells, slow heavy orbs |
-| `13` | `crescent` | 3D Curved Crescent | Crescent moon blade | Sweeping arcs, secondary burst rings |
+| Atlas ID | Symbol | 3D Geometry | Best Used For |
+| :--- | :--- | :--- | :--- |
+| `0` | `orb` | UV Sphere | Classic small/medium round bullets |
+| `1` | `orb_glow` | Glowing UV Sphere | Energy spheres, multi-color waves |
+| `2` | `star_5` | 3D 5-point Star | Marisa-style star barrages |
+| `3` | `diamond` | 3D Faceted Diamond | Ice shards, crystal needles |
+| `4` | `energy_ring` | Luminous Halo Ring | Charge telegraph / magic circles |
+| `5` | `sparkle_4` | 3D 4-point Sparkle | Secondary dust / glitter |
+| `6` | `beam_rainbow` | 3D Volumetric Beam | Master Spark / prismatic beams |
+| `7` | `beam_laser` | 3D Core Laser | Straight / sweeping lasers |
+| `8` | `beam_solid` | 3D Solid Beam | Clean single-color geometric beams |
+| `9` | `rice` | 3D Teardrop Rice | Fast dense streams, fireworks |
+| `10` | `amulet` | 3D Beveled Ofuda | Reimu/Sakuya cards, time-stop knives |
+| `11` | `butterfly` | 3D Sphere Core + Twin Wings | Yuyuko-style graceful aimed fans |
+| `12` | `heart` | 3D Sculpted Heart | Parent burst shells, slow heavy orbs |
+| `13` | `crescent` | 3D Curved Crescent | Sweeping arcs, secondary burst rings |
 
 **Directional Alignment**: `rice`, `amulet`, `butterfly`, `heart`, `crescent` automatically orient nose-first along each bullet's instantaneous 3D velocity tangent.
 
@@ -35,24 +35,108 @@ Declare any of these in `extern { asset { ... } }` (Studio resolves them automat
    - Pair counter-tilted rings (`tilt: 55.0` and `tilt: -55.0`) to form an intersecting 3D gyro cage.
    - Use `arc(radius: ..., omega: ..., vy: ...)` for ascending/descending double helices.
    - Use `sphere(radius: ...)` for true 3D Fibonacci shells and spherical `burst(...)` fireworks.
-   - Use 3D `spline([...], duration: ...)` with alternating `+Z` / `-Z` and `+Y` arcs for blooming lotus petals or butterfly wings.
+   - Use 3D `spline(waypoints, duration: ...)` with shared waypoint lists (`[...go, ...list.rev(go)]`) for blooming lotus petals or boomerang waves.
 2. **Layer Visual Hierarchy (3 Roles)**:
-   - **Primary threat / centerpiece** (high `emissive: 2.6..3.6`, large `sdf` or `capsule` beam, `beam_rainbow` / `heart` / `star_5`).
+   - **Primary threat / centerpiece** (high `emissive: 2.6..3.6`, large `sdf` or `beam(...)`, `beam_rainbow` / `heart` / `star_5`).
    - **Rhythmic backdrop / weaving curtain** (medium `emissive: 1.8..2.2`, `alt(...)` contrasting 2 colors, `phase_step: 11.25..18.0` so waves weave cleanly).
-   - **Telegraph / accent dust** (`energy_ring` charge-up, thin `warning_beam` before a main cannon, `sparkle_4` trailing debris).
-3. **Color & Emissive Harmony**:
-   - Pick 2–3 cohesive hues (`hex("#1FE0FF")` cyan + `hex("#FA52D1")` magenta + `hex("#FFDB40")` gold).
-   - Reserve `color(cycle([...], freq: 12.0, mode: step))` + `emissive(3.0)` for **danger/warning transitions** (e.g. `on enter` proximity slowdown).
+   - **Telegraph / accent dust** (`energy_ring` charge-up, `lifetime: envelope(...)` beam telegraph, `sparkle_4` trailing debris).
+3. **Share Hitboxes & Palettes Cleanly**:
+   - Put shared `let sdf_orb = sphere(0.22)` and color lists in `../lib/common.dmk` and import them with `use { sdf_orb, palette } from "../lib/common"`.
+   - Use inline `shot` overrides (`base_orb { color: c, scale: 1.4 }`) inside `for c in palette` loops instead of duplicating `shot` blocks.
 4. **Multi-Act Pacing (`main` -> `phase`)**:
    - Structure a 10–15s loop into **3–4 overlapping acts**: Telegraph/Charge -> Opening -> Escalation -> Climax/Finale.
-   - Use `let` constants for shared speeds/counts and `shot variant : base` inheritance to keep `.dmk` concise and tunable.
    - Parametric `EmitOp` supports up to **1,000,000** instances; for smooth 60 FPS live preview in Studio, aim for **500–15,000** simultaneously active units.
 
 ---
 
 ## 3. Ready-to-Use Pattern Recipes
 
-### Recipe A: Sakuya Time-Stop & Color-Shift Gyro Rings
+### Recipe A: Palette Sweep, Spread & Inline `shot` Overrides
+```dmk
+extern {
+    asset { orb_glow, star_5 }
+}
+
+let warm = [hex("#FF4B6E"), hex("#FFB84D")]
+let cool = [hex("#4DA6FF"), hex("#B870FF")]
+let palette = [...warm, ...cool]
+let angles = list.range(-60, 61, 30)
+let orb_sdf = sphere(0.22)
+
+shot base_jewel {
+    trajectory: linear(8.0)
+    sdf: orb_sdf
+    lifetime: 4.0
+    color: palette[0]
+    emissive: 2.2
+    asset: orb_glow
+}
+
+main {
+    for i in 0..list.len(angles) {
+        let c = palette[i % list.len(palette)]
+        emit(base_jewel { color: c, scale: 1.15 }, at: i * 0.08, yaw: angles[i])
+    }
+    for c in list.rev(palette) {
+        emit(base_jewel { color: c, asset: star_5 }, at: 0.6)
+    }
+}
+```
+
+### Recipe B: 3D Spherical Fireworks with `on expire` & `on every`
+```dmk
+extern {
+    asset { heart, rice, crescent }
+}
+
+let rice_sdf = sphere(0.18)
+
+shot bloom_rice {
+    trajectory: linear(6.2)
+    sdf: rice_sdf
+    lifetime: 3.2
+    color: hex("#59F2FF")
+    emissive: 2.0
+    asset: rice
+}
+
+emitter sphere_bloom {
+    let bloom_crescent = bloom_rice {
+        trajectory: linear(4.8),
+        sdf: sphere(0.24),
+        color: hex("#FFD147"),
+        emissive: 2.3,
+        asset: crescent
+    }
+    repeat 24 sphere(radius: 0.18): alt(bloom_rice, bloom_crescent)
+}
+
+shot burst_heart {
+    trajectory: linear(4.8)
+    sdf: sphere(0.32)
+    lifetime: 1.2
+    color: hex("#FF478C")
+    emissive: 2.5
+    asset: heart
+}
+
+behavior pulse_and_bloom {
+    on every(0.35) {
+        turn(18.0)
+    }
+    on expire {
+        burst(sphere_bloom)
+    }
+}
+
+main {
+    emit(burst_heart with pulse_and_bloom, at: 0.0)
+    // Inline lifetime override automatically shifts `on expire` to 1.8s:
+    emit(burst_heart { lifetime: 1.8 } with pulse_and_bloom, at: 0.6, yaw: 45.0)
+}
+```
+
+### Recipe C: Sakuya Time-Stop & Counter-Tilted 3D Gyro Cage
 ```dmk
 extern {
     asset { amulet }
@@ -91,65 +175,21 @@ main {
 }
 ```
 
-### Recipe B: 1-to-N 3D Spherical Fireworks (`burst`)
+### Recipe D: Proximity Slowdown + Warning Strobe + `reset`
 ```dmk
 extern {
-    asset { heart, rice, crescent }
-}
-
-shot bloom_rice {
-    trajectory: linear(6.2)
-    sdf: sphere(0.18)
-    lifetime: 3.4
-    color: hex("#59F2FF")
-    emissive: 2.0
-    asset: rice
-}
-
-shot bloom_crescent : bloom_rice {
-    trajectory: linear(4.8)
-    sdf: sphere(0.24)
-    color: hex("#FFD147")
-    emissive: 2.3
-    asset: crescent
-}
-
-emitter sphere_bloom {
-    repeat 24 sphere(radius: 0.18): alt(bloom_rice, bloom_crescent)
-}
-
-shot burst_heart {
-    trajectory: linear(4.8)
-    sdf: sphere(0.32)
-    lifetime: 3.0
-    color: hex("#FF478C")
-    emissive: 2.5
-    asset: heart
-}
-
-behavior burst_at(delay, sub) {
-    on time(delay) {
-        burst(sub)
-    }
-}
-
-main {
-    emit(burst_heart with burst_at(0.95, sphere_bloom), at: 0.0)
-}
-```
-
-### Recipe C: Proximity Slowdown + Warning Strobe + `reset`
-```dmk
-extern {
-    asset { orb_glow, star_5 }
+    asset { orb_glow }
     tag { living, caster }
 }
+
+let prism_cycle = [rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)]
+let warn_cycle = [hex("#FF1F1F"), hex("#FFF52E")]
 
 shot sentinel_orb {
     trajectory: linear(7.5)
     sdf: sphere(0.22)
     lifetime: 6.0
-    color: cycle([rgb(46, 224, 255), rgb(250, 82, 209), rgb(255, 219, 64)], freq: 1.2, mode: smooth)
+    color: cycle(prism_cycle, freq: 1.2, mode: smooth)
     emissive: 1.9
     asset: orb_glow
 }
@@ -157,7 +197,7 @@ shot sentinel_orb {
 behavior proximity_slow(radius = 2.8) {
     on enter(living & !caster, radius) {
         speed_scale(0.24)
-        color(cycle([hex("#FF1F1F"), hex("#FFF52E")], freq: 12.0, mode: step))
+        color(cycle(warn_cycle, freq: 12.0, mode: step))
         emissive(3.0)
     }
     on exit(living & !caster, radius) {
@@ -170,84 +210,65 @@ main {
 }
 ```
 
-### Recipe D: Volumetric Beam with Telegraph (`capsule` + direct `emit`)
+### Recipe E: Volumetric Beam with Telegraph Envelope (`beam` + `envelope`)
 ```dmk
 extern {
-    asset { orb_glow, beam_rainbow }
-}
-
-shot warning_line {
-    trajectory: static()
-    sdf: capsule((0, 0, 0), (40, 0, 0), radius: 0.12)
-    lifetime: 1.2
-    color: rgba(255, 245, 184, 0.85)
-    emissive: 2.8
-    asset: orb_glow
-    hit: none
+    asset { beam_rainbow, energy_ring }
 }
 
 shot main_cannon {
     trajectory: static()
-    sdf: capsule((0, 0, 0), (40, 0, 0), radius: 1.6)
-    lifetime: 4.0
+    sdf: beam(length: 42.0, radius: 1.65)
+    lifetime: envelope(6.0, telegraph: 1.2, expand: 0.18, collapse: 0.35)
     color: rgb(255, 250, 240)
     emissive: 3.6
     asset: beam_rainbow
     hit: pierce
 }
 
-main {
-    phase blast {
-        emit(warning_line, at: 0.0)
-        emit(main_cannon, at: 1.2)
-    }
-}
-```
-
-### Recipe E: Star Sigil, Helix Column & Serpentine Wave (`star`, `helix`, `wave`, `hsv`)
-```dmk
-extern {
-    asset { star_5, rice, energy_ring }
-}
-
-let BASE_HUE = 200.0
-let WAVE_SPEED = lerp(7.0, 11.0, 0.5)
-
-shot star_sigil_orb {
-    trajectory: linear(5.5)
-    sdf: sphere(0.22)
-    lifetime: 4.0
-    color: hsv(BASE_HUE, 0.85, 1.0)
-    emissive: 2.2
-    asset: star_5
-}
-
-shot serpentine_rice {
-    trajectory: wave(speed: WAVE_SPEED, amp: 1.1, freq: 1.6, duration: 3.2)
-    sdf: sphere(0.18)
-    lifetime: 3.2
-    color: hsv((BASE_HUE + 140.0) % 360.0, 0.9, 1.0)
-    emissive: 2.0
-    asset: rice
-}
-
-shot halo_deco {
-    trajectory: linear(3.0)
-    sdf: sphere(0.25)
-    lifetime: 2.5
-    color: hsva(BASE_HUE + 45.0, 0.7, 1.0, 0.8)
-    emissive: 2.0
+shot shock_ring {
+    trajectory: linear(18.0)
+    sdf: ring(2.2)
+    lifetime: 1.6
+    color: hsva(192.0, 0.75, 1.0, 0.85)
+    emissive: 2.3
     asset: energy_ring
     hit: none
 }
 
-emitter star_and_helix {
-    repeat 40 star(points: 5, outer: 2.6, inner: 1.05, tilt: 20.0): star_sigil_orb
-    repeat 24 helix(radius: 1.6, height: 4.0, turns: 2.0, dt: 0.03): serpentine_rice
-    repeat 12 polygon(sides: 6, radius: 1.8): halo_deco
+main {
+    phase blast {
+        emit(main_cannon, at: 0.0)
+        emit(shock_ring, at: 1.25, repeat: 10, every: 0.38)
+    }
+}
+```
+
+### Recipe F: Cross-File Shared Hitboxes & Palettes (`use ... from`)
+```dmk
+// ../lib/common.dmk
+let sdf_rice = sphere(0.18)
+let rainbow = [hex("#FF4B6E"), hex("#FFB84D"), hex("#4DE0A8"), hex("#4DA6FF")]
+```
+
+```dmk
+// ./my_spell.dmk
+use { sdf_rice, rainbow } from "../lib/common"
+
+extern {
+    asset { rice }
+}
+
+shot petal {
+    trajectory: wave(speed: 9.0, amp: 1.1, freq: 1.5, duration: 3.0, axis: z)
+    sdf: sdf_rice
+    lifetime: 3.0
+    color: cycle(rainbow, freq: 1.5, mode: smooth)
+    emissive: 2.1
+    asset: rice
 }
 
 main {
-    emit(star_and_helix, at: 0.0)
+    emit(petal, at: 0.0, repeat: 16, every: 0.12, phase_step: 22.5)
 }
 ```
