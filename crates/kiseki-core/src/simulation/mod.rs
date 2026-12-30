@@ -4,6 +4,13 @@ mod loader;
 mod triggers;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_WORLD_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_world_id() -> u64 {
+    NEXT_WORLD_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 use kiseki_ir::{TrajectoryPrimitive, TriggerRule, Vec3};
 
@@ -14,7 +21,7 @@ pub use triggers::eval_trajectory_velocity;
 
 use rayon::prelude::*;
 
-use crate::appearance::{AppearanceProgram, AppearanceState, eval_appearance};
+use crate::appearance::{AppearanceState, eval_appearance};
 use crate::columns::{
     ChunkEvalContext, ChunkPositionScratch, ColumnChunkRef, ColumnarSample, ColumnarStore,
 };
@@ -22,8 +29,8 @@ use crate::error::CoreError;
 use crate::math::SimTime;
 use crate::replay::EntitySnapshot;
 use crate::storage::{
-    AnchorId, AnchorTable, AppearanceTable, ColdPayload, ColdSideTable, SegmentHeader, SegmentId,
-    SegmentPool, SegmentRecord, UnitId, UnitTable,
+    AnchorId, AnchorTable, AppearanceId, AppearanceTable, ColdPayload, ColdSideTable,
+    SegmentHeader, SegmentId, SegmentPool, SegmentRecord, UnitId, UnitTable,
 };
 
 /// Parameters required to spawn a new analytical simulation unit.
@@ -108,10 +115,21 @@ pub struct ActiveUnitSample<'a> {
     pub world_position: Vec3,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UnitTriggerMeta {
+    pub(crate) program_id: u32,
+    pub(crate) base_appearance_id: AppearanceId,
+    pub(crate) base_speed: f64,
+    pub(crate) base_dir: Vec3,
+    pub(crate) base_omega: Option<f64>,
+}
+
 /// Core analytical simulation world owning hot SoA control tables, append-only segments,
 /// bounded anchors, and isolated cold side-tables.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct SimulationWorld {
+    world_id: u64,
+    mutation_gen: u64,
     units: UnitTable,
     segments: SegmentPool,
     anchors: AnchorTable,
@@ -126,19 +144,81 @@ pub struct SimulationWorld {
     shot_units_by_name: HashMap<String, Vec<UnitId>>,
     entity_snapshots: HashMap<String, Vec<(SimTime, EntitySnapshot)>>,
     tag_bits_registry: HashMap<String, u64>,
-    unit_triggers: HashMap<UnitId, Vec<TriggerRule>>,
-    unit_base_appearance: HashMap<UnitId, AppearanceProgram>,
-    unit_base_speed: HashMap<UnitId, f64>,
-    unit_base_dir: HashMap<UnitId, Vec3>,
-    unit_base_omega: HashMap<UnitId, f64>,
-    unit_in_zone: HashMap<UnitId, bool>,
-    fired_rules: HashSet<(UnitId, usize)>,
+    /// Shared immutable trigger rule programs referenced by `UnitTriggerMeta::program_id`.
+    trigger_programs: Vec<Vec<TriggerRule>>,
+    /// Sorted list of units carrying declarative triggers (avoids per-call HashMap scan + sort).
+    trigger_units: Vec<UnitId>,
+    /// Sparse `UnitId` -> dense trigger slot index (`u32::MAX` = no triggers; 4 B/slot worst-case).
+    unit_trigger_slot: Vec<u32>,
+    /// Dense per-triggered-unit metadata aligned 1:1 with `trigger_units`.
+    unit_trigger_meta: Vec<UnitTriggerMeta>,
+    /// Dense 1-bit-per-triggered-unit proximity zone bitset indexed by dense trigger slot.
+    unit_in_zone_mask: Vec<u64>,
+    /// Dense 64-bit-per-triggered-unit fired-rule bitset indexed by dense trigger slot.
+    fired_rules_mask: Vec<u64>,
+    fired_rules_overflow: HashSet<(UnitId, usize)>,
+}
+
+impl Default for SimulationWorld {
+    fn default() -> Self {
+        Self {
+            world_id: next_world_id(),
+            mutation_gen: 0,
+            units: UnitTable::default(),
+            segments: SegmentPool::default(),
+            anchors: AnchorTable::default(),
+            appearances: AppearanceTable::default(),
+            columns: ColumnarStore::default(),
+            fallback_units: Vec::new(),
+            has_kills: false,
+            has_splits: false,
+            cold: ColdSideTable::default(),
+            pose: kiseki_ir::PoseMode::default(),
+            shot_names: Vec::new(),
+            shot_units_by_name: HashMap::new(),
+            entity_snapshots: HashMap::new(),
+            tag_bits_registry: HashMap::new(),
+            trigger_programs: Vec::new(),
+            trigger_units: Vec::new(),
+            unit_trigger_slot: Vec::new(),
+            unit_trigger_meta: Vec::new(),
+            unit_in_zone_mask: Vec::new(),
+            fired_rules_mask: Vec::new(),
+            fired_rules_overflow: HashSet::new(),
+        }
+    }
 }
 
 impl SimulationWorld {
     /// Creates an empty simulation world.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[inline]
+    pub(crate) fn trigger_slot(&self, unit: UnitId) -> Option<usize> {
+        let &slot = self.unit_trigger_slot.get(unit.0 as usize)?;
+        if slot == u32::MAX {
+            None
+        } else {
+            Some(slot as usize)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn trigger_meta(&self, unit: UnitId) -> Option<UnitTriggerMeta> {
+        let slot = self.trigger_slot(unit)?;
+        self.unit_trigger_meta.get(slot).copied()
+    }
+
+    #[inline]
+    pub(crate) fn world_id(&self) -> u64 {
+        self.world_id
+    }
+
+    #[inline]
+    pub(crate) fn mutation_gen(&self) -> u64 {
+        self.mutation_gen
     }
 
     /// Returns read-only access to the hot SoA unit control table.
@@ -226,7 +306,9 @@ impl SimulationWorld {
         t_origin: SimTime,
         trajectory: TrajectoryPrimitive,
     ) -> Result<(), CoreError> {
-        self.anchors.update_trajectory(anchor, t_origin, trajectory)
+        self.anchors.update_trajectory(anchor, t_origin, trajectory)?;
+        self.mutation_gen = self.mutation_gen.wrapping_add(1);
+        Ok(())
     }
 
     /// Updates a host-driven dynamic anchor's position trajectory and live orientation `(yaw_rad, pitch_rad)`.
@@ -239,7 +321,9 @@ impl SimulationWorld {
         pitch_rad: f64,
     ) -> Result<(), CoreError> {
         self.anchors
-            .update_pose(anchor, t_origin, trajectory, yaw_rad, pitch_rad)
+            .update_pose(anchor, t_origin, trajectory, yaw_rad, pitch_rad)?;
+        self.mutation_gen = self.mutation_gen.wrapping_add(1);
+        Ok(())
     }
 
     /// Spawns a unit with an initial immutable trajectory segment.
@@ -296,6 +380,7 @@ impl SimulationWorld {
         self.units.collision_mask.push(spec.collision_mask);
         self.units.hit_policy.push(kiseki_ir::HitPolicy::Despawn);
         self.cold.push(spec.cold_payload);
+        self.mutation_gen = self.mutation_gen.wrapping_add(1);
 
         Ok(unit_id)
     }
@@ -313,6 +398,7 @@ impl SimulationWorld {
         let idx = self.units.index(unit)?;
         self.units.t_kill[idx] = self.units.t_kill[idx].min(t_kill);
         self.has_kills = true;
+        self.mutation_gen = self.mutation_gen.wrapping_add(1);
         Ok(())
     }
 
@@ -339,42 +425,61 @@ impl SimulationWorld {
             return Err(CoreError::EmptySegmentSlice(unit));
         }
 
-        let existing = if count == 1 && SegmentId(offset).is_columnar() {
-            let rec = self
+        let (new_offset, new_count) = if count == 1 && SegmentId(offset).is_columnar() {
+            // Fast path: zero heap allocation for the common first split of a columnar unit.
+            let mut rec = self
                 .columns
                 .reconstruct_record(SegmentId(offset), &self.appearances)
                 .ok_or(CoreError::EmptySegmentSlice(unit))?;
-            vec![rec]
+            if t_transition <= rec.t_start || t_transition >= rec.t_end {
+                return Err(CoreError::InvalidSplitTime {
+                    unit,
+                    t_split: t_transition,
+                    seg_start: rec.t_start,
+                    seg_end: rec.t_end,
+                });
+            }
+            let _appearance_id = self.appearances.intern(next_header.appearance);
+            let original_end = rec.t_end;
+            rec.t_end = t_transition;
+            let next_rec = SegmentRecord {
+                t_start: t_transition,
+                t_end: original_end,
+                trajectory: next_trajectory,
+                header: next_header,
+            };
+            self.segments.extend_slice(&[rec, next_rec])
         } else {
-            self.segments.slice(offset, count).to_vec()
-        };
-        let tail = existing[existing.len() - 1];
-        if t_transition <= tail.t_start || t_transition >= tail.t_end {
-            return Err(CoreError::InvalidSplitTime {
-                unit,
-                t_split: t_transition,
-                seg_start: tail.t_start,
-                seg_end: tail.t_end,
+            let slice = self.segments.slice(offset, count);
+            let tail = slice[slice.len() - 1];
+            if t_transition <= tail.t_start || t_transition >= tail.t_end {
+                return Err(CoreError::InvalidSplitTime {
+                    unit,
+                    t_split: t_transition,
+                    seg_start: tail.t_start,
+                    seg_end: tail.t_end,
+                });
+            }
+            let _appearance_id = self.appearances.intern(next_header.appearance);
+            // Copy-on-Time-Split: never mutate existing SegmentPool entries in place.
+            let mut updated = Vec::with_capacity(slice.len() + 1);
+            updated.extend_from_slice(slice);
+            let last_idx = updated.len() - 1;
+            let original_end = updated[last_idx].t_end;
+            updated[last_idx].t_end = t_transition;
+            updated.push(SegmentRecord {
+                t_start: t_transition,
+                t_end: original_end,
+                trajectory: next_trajectory,
+                header: next_header,
             });
-        }
+            self.segments.extend_slice(&updated)
+        };
 
-        let _appearance_id = self.appearances.intern(next_header.appearance);
-        // Copy-on-Time-Split: never mutate existing SegmentPool entries in place.
-        let mut updated = existing;
-        let last_idx = updated.len() - 1;
-        let original_end = updated[last_idx].t_end;
-        updated[last_idx].t_end = t_transition;
-        updated.push(SegmentRecord {
-            t_start: t_transition,
-            t_end: original_end,
-            trajectory: next_trajectory,
-            header: next_header,
-        });
-
-        let (new_offset, new_count) = self.segments.extend_slice(&updated);
         self.units.seg_offset[idx] = new_offset;
         self.units.seg_count[idx] = new_count;
         self.has_splits = true;
+        self.mutation_gen = self.mutation_gen.wrapping_add(1);
         if count == 1 && self.units.anchor[idx].is_none() {
             self.fallback_units.push(unit);
         }
@@ -623,9 +728,9 @@ impl SimulationWorld {
                     }
                 }
                 if raw_len_sq <= 1e-12
-                    && let Some(&base_dir) = self.unit_base_dir.get(&unit)
+                    && let Some(meta) = self.trigger_meta(unit)
                 {
-                    raw_vel = base_dir;
+                    raw_vel = meta.base_dir;
                 }
             }
             let vel = match unit_anchor {
@@ -964,13 +1069,16 @@ impl SimulationWorld {
 
     /// Returns `true` if any unit in this world has declarative trigger rules.
     pub fn has_triggers(&self) -> bool {
-        !self.unit_triggers.is_empty()
+        !self.trigger_units.is_empty()
     }
 
     /// Returns the declarative [`TriggerRule`] slice attached to `unit`, if any.
     pub fn unit_triggers(&self, unit: UnitId) -> &[TriggerRule] {
-        self.unit_triggers
-            .get(&unit)
+        let Some(meta) = self.trigger_meta(unit) else {
+            return &[];
+        };
+        self.trigger_programs
+            .get(meta.program_id as usize)
             .map_or(&[], Vec::as_slice)
     }
 

@@ -119,6 +119,16 @@ impl SpatialQueryScratch {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct SpatialWindowCache {
+    world_id: u64,
+    mutation_gen: u64,
+    last_t_now: SimTime,
+    min_pending_birth: SimTime,
+    min_active_death: SimTime,
+    min_active_window_end: SimTime,
+}
+
 /// Sliding-window hierarchical multi-scale spatial hash.
 ///
 /// - Broad-phase queries scale with local cell density rather than global unit count.
@@ -130,6 +140,7 @@ pub struct SlidingSpatialHash {
     entries: Vec<Option<SpatialIndexEntry>>,
     active_count: usize,
     max_cells_per_axis_before_promote: f64,
+    window_cache: Option<SpatialWindowCache>,
 }
 
 impl SlidingSpatialHash {
@@ -159,6 +170,7 @@ impl SlidingSpatialHash {
             entries: Vec::new(),
             active_count: 0,
             max_cells_per_axis_before_promote: 2.0,
+            window_cache: None,
         })
     }
 
@@ -185,9 +197,20 @@ impl SlidingSpatialHash {
         aabb: Aabb3,
         window: TimeInterval,
     ) -> SpatialIndexEntry {
+        self.window_cache = None;
+        self.upsert_inner(unit, segment, aabb, window)
+    }
+
+    fn upsert_inner(
+        &mut self,
+        unit: UnitId,
+        segment: SegmentId,
+        aabb: Aabb3,
+        window: TimeInterval,
+    ) -> SpatialIndexEntry {
         let idx = unit.0 as usize;
         if idx < self.entries.len() && self.entries[idx].is_some() {
-            self.evict(unit);
+            self.evict_inner(unit);
         }
 
         let tier_idx = self.select_tier(aabb);
@@ -226,6 +249,11 @@ impl SlidingSpatialHash {
     /// Deterministically evicts `unit` by replaying its preserved cell range with `swap_remove`
     /// (`O(k)` per touched cell, where `k` is local cell density).
     pub fn evict(&mut self, unit: UnitId) -> bool {
+        self.window_cache = None;
+        self.evict_inner(unit)
+    }
+
+    fn evict_inner(&mut self, unit: UnitId) -> bool {
         let idx = unit.0 as usize;
         let Some(entry) = self.entries.get_mut(idx).and_then(Option::take) else {
             return false;
@@ -269,41 +297,141 @@ impl SlidingSpatialHash {
             });
         }
         let window_end = t_now + lookahead_dw;
+        let world_id = world.world_id();
+        let mutation_gen = world.mutation_gen();
 
-        for raw_idx in 0..world.units().len() {
+        // O(1) fast path: when sliding forward inside the already-indexed lookahead horizon
+        // with no world mutations, no pending births, and no expirations, every indexed entry
+        // already covers `[t_now, window_end]` identically.
+        if let Some(cache) = self.window_cache
+            && cache.world_id == world_id
+            && cache.mutation_gen == mutation_gen
+            && t_now >= cache.last_t_now
+            && t_now < cache.min_pending_birth
+            && t_now < cache.min_active_death
+            && window_end <= cache.min_active_window_end
+        {
+            return Ok(());
+        }
+
+        let units = world.units();
+        let unit_count = units.len();
+        let mut min_pending_birth = f64::INFINITY;
+        let mut min_active_death = f64::INFINITY;
+        let mut min_active_window_end = f64::INFINITY;
+
+        for raw_idx in 0..unit_count {
             let unit = UnitId(raw_idx as u32);
-            let Some(seg_id) = world.locate_segment_random(unit, t_now)? else {
-                self.evict(unit);
+            let t_birth = units.t_birth[raw_idx];
+            if t_now < t_birth {
+                if t_birth < min_pending_birth {
+                    min_pending_birth = t_birth;
+                }
+                if self.entries.get(raw_idx).is_some_and(Option::is_some) {
+                    self.evict_inner(unit);
+                }
                 continue;
-            };
-            let Some(seg) = world.segment_record(seg_id) else {
-                self.evict(unit);
-                continue;
-            };
-
-            let clipped_end = window_end
-                .min(seg.t_end)
-                .min(world.units().t_raw_death[raw_idx])
-                .min(world.units().t_kill[raw_idx]);
-            if clipped_end < t_now {
-                self.evict(unit);
+            }
+            let t_death = units.t_raw_death[raw_idx].min(units.t_kill[raw_idx]);
+            if t_now >= t_death {
+                if self.entries.get(raw_idx).is_some_and(Option::is_some) {
+                    self.evict_inner(unit);
+                }
                 continue;
             }
 
-            // Incremental fast-path: if this unit's preserved index entry still covers
-            // `[t_now, clipped_end]` on the same segment, skip eviction + AABB rebuild + re-insert.
+            // Fast path for unsplit single-segment units before reconstructing SegmentRecord.
+            let seg_offset = units.seg_offset[raw_idx];
+            let seg_count = units.seg_count[raw_idx];
+            let is_single_columnar = seg_count == 1 && SegmentId(seg_offset).is_columnar();
+            let seg_id = if is_single_columnar {
+                SegmentId(seg_offset)
+            } else {
+                let Some(id) = world.locate_segment_random(unit, t_now)? else {
+                    if self.entries.get(raw_idx).is_some_and(Option::is_some) {
+                        self.evict_inner(unit);
+                    }
+                    continue;
+                };
+                id
+            };
+
+            if is_single_columnar {
+                let clipped_end = window_end.min(t_death);
+                if let Some(existing) = self.entries.get(raw_idx).and_then(|e| *e)
+                    && existing.segment == seg_id
+                    && existing.indexed_window.start() <= t_now
+                    && existing.indexed_window.end() >= clipped_end
+                {
+                    if t_death < min_active_death {
+                        min_active_death = t_death;
+                    }
+                    if existing.indexed_window.end() < min_active_window_end {
+                        min_active_window_end = existing.indexed_window.end();
+                    }
+                    continue;
+                }
+            }
+
+            let Some(seg) = world.segment_record(seg_id) else {
+                if self.entries.get(raw_idx).is_some_and(Option::is_some) {
+                    self.evict_inner(unit);
+                }
+                continue;
+            };
+
+            let seg_death = seg.t_end.min(t_death);
+            let clipped_end = window_end.min(seg_death);
+            if clipped_end < t_now {
+                if self.entries.get(raw_idx).is_some_and(Option::is_some) {
+                    self.evict_inner(unit);
+                }
+                continue;
+            }
+
+            // Incremental fast-path for multi-segment or anchored units.
             if let Some(existing) = self.entries.get(raw_idx).and_then(|e| *e)
                 && existing.segment == seg_id
                 && existing.indexed_window.start() <= t_now
                 && existing.indexed_window.end() >= clipped_end
             {
+                if seg_death < min_active_death {
+                    min_active_death = seg_death;
+                }
+                if existing.indexed_window.end() < min_active_window_end {
+                    min_active_window_end = existing.indexed_window.end();
+                }
                 continue;
             }
 
             let global_window = TimeInterval::new(t_now, clipped_end)?;
             let swept = world.eval_segment_swept_aabb(unit, &seg, global_window)?;
-            self.upsert(unit, seg_id, swept, global_window);
+            self.upsert_inner(unit, seg_id, swept, global_window);
+            if seg_death < min_active_death {
+                min_active_death = seg_death;
+            }
+            if clipped_end < min_active_window_end {
+                min_active_window_end = clipped_end;
+            }
         }
+
+        // Evict stale entries if `world` has fewer units than a previously indexed world.
+        if self.entries.len() > unit_count {
+            for raw_idx in unit_count..self.entries.len() {
+                if self.entries[raw_idx].is_some() {
+                    self.evict_inner(UnitId(raw_idx as u32));
+                }
+            }
+        }
+
+        self.window_cache = Some(SpatialWindowCache {
+            world_id,
+            mutation_gen,
+            last_t_now: t_now,
+            min_pending_birth,
+            min_active_death,
+            min_active_window_end,
+        });
         Ok(())
     }
 

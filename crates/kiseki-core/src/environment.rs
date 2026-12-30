@@ -642,11 +642,16 @@ impl AnalyticSolid {
                 (dx * dx + dy * dy + dz * dz).sqrt() - radius.max(0.0)
             }
             Self::Plane { normal, offset } => {
-                let len = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
+                let len_sq = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
+                let dot = point.x * normal.x + point.y * normal.y + point.z * normal.z;
+                if (len_sq - 1.0).abs() <= 1e-12 {
+                    return dot - offset;
+                }
+                let len = len_sq.sqrt();
                 if len <= 1e-12 {
                     return f64::INFINITY;
                 }
-                (point.x * normal.x + point.y * normal.y + point.z * normal.z) / len - offset
+                dot / len - offset
             }
         }
     }

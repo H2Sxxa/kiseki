@@ -134,24 +134,23 @@ impl SimulationWorld {
                 context: "SimulationWorld::evaluate_triggers_up_to",
             });
         }
-        if self.unit_triggers.is_empty() {
+        if self.trigger_units.is_empty() {
             return Ok(0);
         }
 
-        let mut trigger_units: Vec<UnitId> = self.unit_triggers.keys().copied().collect();
-        trigger_units.sort_unstable();
-
         // Populate min-heap with each unit's earliest candidate event: O(U log U) total
-        // instead of re-scanning all units after every single event (O(U * E)).
-        let mut heap: BinaryHeap<MinPendingEvent> = BinaryHeap::with_capacity(trigger_units.len());
-        for &unit in &trigger_units {
+        // with zero HashMap iteration or sorting (`trigger_units` is maintained in ascending `UnitId` order).
+        let mut heap: BinaryHeap<MinPendingEvent> =
+            BinaryHeap::with_capacity(self.trigger_units.len());
+        for i in 0..self.trigger_units.len() {
+            let unit = self.trigger_units[i];
             if let Some(ev) = self.earliest_event_for_unit(unit, t_horizon, env, barrier, cfg)? {
                 heap.push(MinPendingEvent(ev));
             }
         }
 
         let mut total_fired = 0usize;
-        let max_passes = trigger_units.len().saturating_mul(16).max(16);
+        let max_passes = self.trigger_units.len().saturating_mul(16).max(16);
 
         while total_fired < max_passes {
             let Some(MinPendingEvent(ev)) = heap.pop() else {
@@ -182,13 +181,14 @@ impl SimulationWorld {
         let Some(win) = self.unit_tail_window(unit, t_horizon)? else {
             return Ok(None);
         };
-        let Some(rules) = self.unit_triggers.get(&unit) else {
+        let rules = self.unit_triggers(unit);
+        if rules.is_empty() {
             return Ok(None);
-        };
+        }
         let mut best: Option<PendingTriggerEvent> = None;
         for (rule_idx, rule) in rules.iter().enumerate() {
             let candidate =
-                self.evaluate_single_rule(&win, rule_idx, rule.clone(), env, barrier, cfg)?;
+                self.evaluate_single_rule(&win, rule_idx, rule, env, barrier, cfg)?;
             if let Some(ev) = candidate
                 && best
                     .as_ref()
@@ -241,7 +241,7 @@ impl SimulationWorld {
         &self,
         win: &UnitEvalWindow,
         rule_idx: usize,
-        rule: TriggerRule,
+        rule: &TriggerRule,
         env: &E,
         barrier: &mut WallBarrier,
         cfg: &AdvancementConfig,
@@ -250,21 +250,21 @@ impl SimulationWorld {
             TriggerRule::WallReflect {
                 restitution,
                 max_bounces,
-            } => self.eval_wall_reflect(win, restitution, max_bounces, env, barrier, cfg),
+            } => self.eval_wall_reflect(win, *restitution, *max_bounces, env, barrier, cfg),
             TriggerRule::Homing {
                 at_local_t,
                 target_tag,
                 speed,
-            } => self.eval_homing(win, rule_idx, at_local_t, &target_tag, speed),
+            } => self.eval_homing(win, rule_idx, *at_local_t, target_tag, *speed),
             TriggerRule::TimedPatch { at_local_t, patch } => {
-                self.eval_timed_patch(win, rule_idx, at_local_t, &patch)
+                self.eval_timed_patch(win, rule_idx, *at_local_t, patch)
             }
             TriggerRule::Proximity {
                 kind,
                 filter,
                 radius,
                 patch,
-            } => self.eval_proximity(win, kind, &filter, radius, &patch),
+            } => self.eval_proximity(win, *kind, filter, *radius, patch),
         }
     }
 
@@ -288,12 +288,12 @@ impl SimulationWorld {
         } else {
             win.seg.t_start + 12.0
         };
-        let Some(hit) = barrier.resolve_wall_hit(
-            self,
+        let Some(hit) = barrier.resolve_wall_hit_for_segment(
             env,
             win.unit,
-            win.seg.t_start,
-            cache_horizon,
+            win.tail_seg_id,
+            &win.seg,
+            (win.seg.t_start, cache_horizon),
             cfg,
         )?
         else {
@@ -335,6 +335,35 @@ impl SimulationWorld {
         }))
     }
 
+    #[inline]
+    fn is_rule_fired(&self, unit: UnitId, rule_idx: usize) -> bool {
+        if rule_idx < 64 {
+            let Some(slot) = self.trigger_slot(unit) else {
+                return false;
+            };
+            self.fired_rules_mask
+                .get(slot)
+                .is_some_and(|&mask| (mask & (1u64 << rule_idx)) != 0)
+        } else {
+            self.fired_rules_overflow.contains(&(unit, rule_idx))
+        }
+    }
+
+    #[inline]
+    fn mark_rule_fired(&mut self, unit: UnitId, rule_idx: usize) {
+        if rule_idx < 64 {
+            let Some(slot) = self.trigger_slot(unit) else {
+                return;
+            };
+            if slot >= self.fired_rules_mask.len() {
+                self.fired_rules_mask.resize(slot + 1, 0);
+            }
+            self.fired_rules_mask[slot] |= 1u64 << rule_idx;
+        } else {
+            self.fired_rules_overflow.insert((unit, rule_idx));
+        }
+    }
+
     fn eval_homing(
         &self,
         win: &UnitEvalWindow,
@@ -343,7 +372,7 @@ impl SimulationWorld {
         target_tag: &str,
         speed: f64,
     ) -> Result<Option<PendingTriggerEvent>, CoreError> {
-        if self.fired_rules.contains(&(win.unit, rule_idx)) {
+        if self.is_rule_fired(win.unit, rule_idx) {
             return Ok(None);
         }
         let is_birth_aim = at_local_t <= 1e-9;
@@ -373,8 +402,10 @@ impl SimulationWorld {
             return Ok(None);
         }
         let mut aim_dir = Vec3::new(delta.x / len, delta.y / len, delta.z / len);
-        if is_birth_aim && let Some(&base_dir) = self.unit_base_dir.get(&win.unit) {
-            let spread_yaw = base_dir.z.atan2(base_dir.x);
+        if is_birth_aim
+            && let Some(meta) = self.trigger_meta(win.unit)
+        {
+            let spread_yaw = meta.base_dir.z.atan2(meta.base_dir.x);
             if spread_yaw.abs() > 1e-6 {
                 aim_dir = rotate_yaw(aim_dir, spread_yaw);
             }
@@ -398,7 +429,7 @@ impl SimulationWorld {
         at_local_t: f64,
         patch: &TriggerPatch,
     ) -> Result<Option<PendingTriggerEvent>, CoreError> {
-        if self.fired_rules.contains(&(win.unit, rule_idx)) {
+        if self.is_rule_fired(win.unit, rule_idx) {
             return Ok(None);
         }
         let raw_split = win.t_birth + at_local_t;
@@ -425,6 +456,38 @@ impl SimulationWorld {
         }))
     }
 
+    #[inline]
+    fn is_unit_in_zone(&self, unit: UnitId) -> bool {
+        let Some(slot) = self.trigger_slot(unit) else {
+            return false;
+        };
+        let word = slot >> 6;
+        let bit = 1u64 << (slot & 63);
+        self.unit_in_zone_mask
+            .get(word)
+            .is_some_and(|&w| (w & bit) != 0)
+    }
+
+    #[inline]
+    fn set_unit_in_zone(&mut self, unit: UnitId, in_zone: bool) {
+        let Some(slot) = self.trigger_slot(unit) else {
+            return;
+        };
+        let word = slot >> 6;
+        let bit = 1u64 << (slot & 63);
+        if word >= self.unit_in_zone_mask.len() {
+            if !in_zone {
+                return;
+            }
+            self.unit_in_zone_mask.resize(word + 1, 0);
+        }
+        if in_zone {
+            self.unit_in_zone_mask[word] |= bit;
+        } else {
+            self.unit_in_zone_mask[word] &= !bit;
+        }
+    }
+
     fn eval_proximity(
         &self,
         win: &UnitEvalWindow,
@@ -436,17 +499,13 @@ impl SimulationWorld {
         if win.seg.header.trigger_generation >= MAX_PROXIMITY_TRANSITIONS {
             return Ok(None);
         }
-        let currently_in = self.unit_in_zone.get(&win.unit).copied().unwrap_or(false);
+        let currently_in = self.is_unit_in_zone(win.unit);
         let want_enter = kind == ProximityKind::Enter;
         if want_enter == currently_in {
             return Ok(None);
         }
-        let shot_targets: Vec<&str> = filter
-            .include
-            .iter()
-            .filter_map(|t| t.strip_prefix("shot:"))
-            .collect();
-        let entity_masks = if shot_targets.is_empty() {
+        let has_shot_targets = filter.include.iter().any(|t| t.starts_with("shot:"));
+        let entity_masks = if !has_shot_targets {
             let Some(masks) = self.resolve_tag_filter(filter) else {
                 return Ok(None);
             };
@@ -465,8 +524,8 @@ impl SimulationWorld {
         let mut found_t: Option<SimTime> = None;
         while probe_t < win.seg_end {
             let up = self.eval_segment_position(win.unit, win.tail_seg_id, probe_t)?;
-            let any_near = if !shot_targets.is_empty() {
-                self.any_matching_shot_within_sq(&shot_targets, win.unit, up, probe_t, thresh_sq)?
+            let any_near = if has_shot_targets {
+                self.any_matching_shot_within_sq(filter, win.unit, up, probe_t, thresh_sq)?
             } else if let Some((inc_mask, exc_mask)) = entity_masks {
                 self.any_matching_entity_within_sq(inc_mask, exc_mask, up, probe_t, thresh_sq)
             } else {
@@ -511,10 +570,10 @@ impl SimulationWorld {
         };
         replay.apply_and_record(host_ev, self, env)?;
         if let Some(in_zone) = ev.zone_update {
-            self.unit_in_zone.insert(ev.unit, in_zone);
+            self.set_unit_in_zone(ev.unit, in_zone);
         }
         if let Some(r_idx) = ev.fired_rule {
-            self.fired_rules.insert((ev.unit, r_idx));
+            self.mark_rule_fired(ev.unit, r_idx);
         }
         Ok(())
     }
@@ -553,9 +612,8 @@ impl SimulationWorld {
             && patch.turn_pitch_rad.is_none()
         {
             let base_w = self
-                .unit_base_omega
-                .get(&unit)
-                .copied()
+                .trigger_meta(unit)
+                .and_then(|meta| meta.base_omega)
                 .unwrap_or(angular_velocity);
             let new_omega = if let Some(explicit_w) = patch.angular_velocity_rad {
                 explicit_w
@@ -578,12 +636,9 @@ impl SimulationWorld {
 
         let cur_vel = eval_trajectory_velocity(traj, tau_split);
         let cur_speed = (cur_vel.x * cur_vel.x + cur_vel.y * cur_vel.y + cur_vel.z * cur_vel.z).sqrt();
-        let base_speed = self.unit_base_speed.get(&unit).copied().unwrap_or(cur_speed);
-        let base_dir = self
-            .unit_base_dir
-            .get(&unit)
-            .copied()
-            .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
+        let meta = self.trigger_meta(unit);
+        let base_speed = meta.map_or(cur_speed, |m| m.base_speed);
+        let base_dir = meta.map_or(Vec3::new(1.0, 0.0, 0.0), |m| m.base_dir);
         let base_vel = if let Some(explicit_speed) = patch.set_speed {
             if explicit_speed <= 1e-9 {
                 Vec3::ZERO
@@ -650,8 +705,10 @@ impl SimulationWorld {
                 next_header.appearance.color_cycle = Some(cycle);
             }
             AppearancePatch::RestoreBase => {
-                if let Some(&base_app) = self.unit_base_appearance.get(&unit) {
-                    next_header.appearance = base_app;
+                if let Some(meta) = self.trigger_meta(unit)
+                    && let Some(base_app) = self.appearances.get(meta.base_appearance_id)
+                {
+                    next_header.appearance = *base_app;
                 }
             }
         }
@@ -684,13 +741,13 @@ impl SimulationWorld {
 
     fn any_matching_shot_within_sq(
         &self,
-        shot_targets: &[&str],
+        filter: &TagFilter,
         self_unit: UnitId,
         pos: Vec3,
         t: SimTime,
         radius_sq: f64,
     ) -> Result<bool, CoreError> {
-        for &target_name in shot_targets {
+        for target_name in filter.include.iter().filter_map(|s| s.strip_prefix("shot:")) {
             let Some(units) = self.shot_units_by_name.get(target_name) else {
                 continue;
             };

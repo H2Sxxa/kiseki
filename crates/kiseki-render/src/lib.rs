@@ -17,7 +17,7 @@ pub use culling::{LodThresholds, LodTier, ViewFrustum};
 pub use engine::{KisekiEngine, TerrainBarrierContext};
 pub use export::{
     ExportBatch, ExportInstanceAbi, GpuSegmentAbi, GpuSegmentBatch, LodExportBatches,
-    ParallelExtractScratch,
+    LodExtractScratch, ParallelExtractScratch,
 };
 
 /// Continuous simulation timestamp accepted by render extraction.

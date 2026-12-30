@@ -4,10 +4,9 @@
 mod entity_contact;
 
 pub use entity_contact::{
-    EntityContact, EntityVolume, query_entity_contacts, query_entity_contacts_direct,
+    EntityContact, EntityContactScratch, EntityVolume, query_entity_contacts,
+    query_entity_contacts_direct, query_entity_contacts_into,
 };
-
-use std::collections::{HashMap, HashSet};
 
 use kiseki_ir::{Aabb3, TimeInterval, TrajectoryPrimitive, Vec3};
 
@@ -394,7 +393,10 @@ pub struct WallHitCacheEntry {
 /// - Falls back to on-demand queries when a region exceeds its dirty-rate budget.
 #[derive(Clone, Debug, Default)]
 pub struct WallBarrier {
-    entries: HashMap<UnitId, WallHitCacheEntry>,
+    /// Sparse `UnitId` -> dense slot index (`u32::MAX` = absent; 4 B/slot worst-case).
+    slot_index: Vec<u32>,
+    /// Packed cache entries storing `(owner_unit, entry)` for `O(1)` `swap_remove` eviction.
+    entries: Vec<(UnitId, WallHitCacheEntry)>,
     recompute_count: u64,
     stamp_forward_count: u64,
     on_demand_fallback_count: u64,
@@ -423,7 +425,47 @@ impl WallBarrier {
 
     /// Returns a read-only view of the cached entry for `unit`, if present.
     pub fn cached_entry(&self, unit: UnitId) -> Option<&WallHitCacheEntry> {
-        self.entries.get(&unit)
+        let &slot = self.slot_index.get(unit.0 as usize)?;
+        if slot == u32::MAX {
+            None
+        } else {
+            self.entries.get(slot as usize).map(|(_, entry)| entry)
+        }
+    }
+
+    #[inline]
+    fn clear_entry(&mut self, unit: UnitId) {
+        let idx = unit.0 as usize;
+        let Some(&slot) = self.slot_index.get(idx) else {
+            return;
+        };
+        if slot == u32::MAX {
+            return;
+        }
+        self.slot_index[idx] = u32::MAX;
+        let slot_usize = slot as usize;
+        let last_idx = self.entries.len() - 1;
+        self.entries.swap_remove(slot_usize);
+        if slot_usize < last_idx {
+            let moved_unit = self.entries[slot_usize].0;
+            self.slot_index[moved_unit.0 as usize] = slot;
+        }
+    }
+
+    #[inline]
+    fn insert_entry(&mut self, unit: UnitId, entry: WallHitCacheEntry) {
+        let idx = unit.0 as usize;
+        if idx >= self.slot_index.len() {
+            self.slot_index.resize(idx + 1, u32::MAX);
+        }
+        let slot = self.slot_index[idx];
+        if slot != u32::MAX {
+            self.entries[slot as usize].1 = entry;
+        } else {
+            let new_slot = self.entries.len() as u32;
+            self.slot_index[idx] = new_slot;
+            self.entries.push((unit, entry));
+        }
     }
 
     /// Resolves the up-to-date first wall hit for `unit` over `[t_now, horizon_end]`,
@@ -438,35 +480,49 @@ impl WallBarrier {
         cfg: &AdvancementConfig,
     ) -> Result<Option<ContactHit>, CoreError> {
         let Some(seg_id) = world.locate_segment_random(unit, t_now)? else {
-            self.entries.remove(&unit);
+            self.clear_entry(unit);
             return Ok(None);
         };
         let Some(seg) = world.segment_record(seg_id) else {
-            self.entries.remove(&unit);
+            self.clear_entry(unit);
             return Ok(None);
         };
+        self.resolve_wall_hit_for_segment(env, unit, seg_id, &seg, (t_now, horizon_end), cfg)
+    }
 
+    /// Resolves the up-to-date first wall hit for a pre-fetched segment without re-running
+    /// `locate_segment_random` or `segment_record`.
+    pub(crate) fn resolve_wall_hit_for_segment<E: EnvironmentField>(
+        &mut self,
+        env: &E,
+        unit: UnitId,
+        seg_id: SegmentId,
+        seg: &crate::storage::SegmentRecord,
+        (t_now, horizon_end): (SimTime, SimTime),
+        cfg: &AdvancementConfig,
+    ) -> Result<Option<ContactHit>, CoreError> {
         let clamped_end = horizon_end.min(seg.t_end);
         if clamped_end < t_now {
             return Ok(None);
         }
 
+        let unit_idx = unit.0 as usize;
         let current_epoch = env.world_epoch();
-        if let Some(entry) = self.entries.get_mut(&unit)
-            && entry.segment == seg_id
-            && entry.horizon_end >= clamped_end
+        if let Some(&slot) = self.slot_index.get(unit_idx)
+            && slot != u32::MAX
         {
-            if entry.checked_epoch == current_epoch {
-                return Ok(entry.hit);
-            }
-            // Localized dirty-region check: stamp forward if unaffected!
-            if !env
-                .dirty_regions()
-                .intersects_since(entry.swept_aabb, entry.checked_epoch)
-            {
-                entry.checked_epoch = current_epoch;
-                self.stamp_forward_count += 1;
-                return Ok(entry.hit);
+            let entry = &mut self.entries[slot as usize].1;
+            if entry.segment == seg_id && entry.horizon_end >= clamped_end {
+                if entry.checked_epoch == current_epoch {
+                    return Ok(entry.hit);
+                }
+                // Localized dirty-region check: stamp forward if unaffected!
+                let dirty = env.dirty_regions();
+                if dirty.is_empty() || !dirty.intersects_since(entry.swept_aabb, entry.checked_epoch) {
+                    entry.checked_epoch = current_epoch;
+                    self.stamp_forward_count += 1;
+                    return Ok(entry.hit);
+                }
             }
         }
 
@@ -485,14 +541,15 @@ impl WallBarrier {
         }
 
         // Dirty-rate budget overflow: use on-demand result without caching stale prebake.
-        if env.dirty_regions().exceeds_budget_for_aabb(swept_aabb) {
-            self.entries.remove(&unit);
+        let dirty = env.dirty_regions();
+        if !dirty.is_empty() && dirty.exceeds_budget_for_aabb(swept_aabb) {
+            self.clear_entry(unit);
             self.on_demand_fallback_count += 1;
             return Ok(hit);
         }
 
         self.recompute_count += 1;
-        self.entries.insert(
+        self.insert_entry(
             unit,
             WallHitCacheEntry {
                 segment: seg_id,
@@ -540,7 +597,6 @@ pub fn resolve_pair_interactions(
     window: TimeInterval,
     cfg: &AdvancementConfig,
 ) -> Result<Vec<PairContact>, CoreError> {
-    let mut visited_pairs: HashSet<(UnitId, UnitId)> = HashSet::new();
     let mut scratch = SpatialQueryScratch::with_unit_capacity(world.units().len());
     let mut candidates: Vec<UnitId> = Vec::new();
     let mut contacts = Vec::new();
@@ -564,7 +620,9 @@ pub fn resolve_pair_interactions(
 
         spatial.query_aabb_into(aabb_a, &mut scratch, &mut candidates);
         for &unit_b in &candidates {
-            if unit_a == unit_b {
+            // Canonical ordering `unit_a < unit_b` guarantees each overlapping pair is visited
+            // once without allocating or hashing a `visited_pairs` set.
+            if unit_b <= unit_a {
                 continue;
             }
 
@@ -572,17 +630,8 @@ pub fn resolve_pair_interactions(
             let group_b = world.units().collision_group[idx_b];
             let mask_b = world.units().collision_mask[idx_b];
 
-            // Asymmetric bitmask stratification: skip non-interactive groups before pair dedup.
+            // Asymmetric bitmask stratification: skip non-interactive groups before narrow-phase.
             if (group_a & mask_b) == 0 && (group_b & mask_a) == 0 {
-                continue;
-            }
-
-            let pair = if unit_a < unit_b {
-                (unit_a, unit_b)
-            } else {
-                (unit_b, unit_a)
-            };
-            if !visited_pairs.insert(pair) {
                 continue;
             }
 
@@ -599,17 +648,11 @@ pub fn resolve_pair_interactions(
                 continue;
             }
 
-            let (seg_first, seg_second) = if unit_a < unit_b {
-                (entry_a.segment, entry_b.segment)
-            } else {
-                (entry_b.segment, entry_a.segment)
-            };
-
             let target = PairSweepTarget {
-                unit_a: pair.0,
-                seg_a: seg_first,
-                unit_b: pair.1,
-                seg_b: seg_second,
+                unit_a,
+                seg_a: entry_a.segment,
+                unit_b,
+                seg_b: entry_b.segment,
             };
             if let Some(hit_t) = find_relative_sphere_contact(
                 world,
@@ -617,11 +660,11 @@ pub fn resolve_pair_interactions(
                 TimeInterval::new(shared_start, shared_end)?,
                 cfg,
             )? {
-                let pa = world.eval_segment_position(pair.0, seg_first, hit_t)?;
-                let pb = world.eval_segment_position(pair.1, seg_second, hit_t)?;
+                let pa = world.eval_segment_position(unit_a, entry_a.segment, hit_t)?;
+                let pb = world.eval_segment_position(unit_b, entry_b.segment, hit_t)?;
                 contacts.push(PairContact {
-                    unit_a: pair.0,
-                    unit_b: pair.1,
+                    unit_a,
+                    unit_b,
                     t_hit: hit_t,
                     position: (pa + pb).scale(0.5),
                 });

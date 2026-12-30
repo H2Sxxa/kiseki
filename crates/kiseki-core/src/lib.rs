@@ -17,9 +17,9 @@ pub mod storage;
 
 pub use appearance::{AppearanceProgram, AppearanceState, eval_appearance, eval_appearance_program};
 pub use collision::{
-    AdvancementConfig, ContactHit, EntityContact, EntityVolume, PairContact, WallBarrier,
-    WallHitCacheEntry, query_entity_contacts, query_entity_contacts_direct,
-    resolve_pair_interactions, sweep_environment,
+    AdvancementConfig, ContactHit, EntityContact, EntityContactScratch, EntityVolume, PairContact,
+    WallBarrier, WallHitCacheEntry, query_entity_contacts, query_entity_contacts_direct,
+    query_entity_contacts_into, resolve_pair_interactions, sweep_environment,
 };
 pub use columns::{
     COLUMN_CHUNK_CAPACITY, ChunkEvalContext, ChunkMeta, ChunkPositionScratch, ColumnChunkRef,

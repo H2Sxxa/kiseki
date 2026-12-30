@@ -79,7 +79,8 @@ struct PreparedTemplate {
     pre_interned_appearance: Option<AppearanceId>,
     /// Optional local capsule geometry `(mid, half_vec, radius)` extracted once per template.
     capsule: Option<(Vec3, Vec3, f64)>,
-    has_triggers: bool,
+    /// Shared index into `SimulationWorld::trigger_programs` if this template declares triggers.
+    trigger_program_id: Option<u32>,
     /// 1-based index into `SimulationWorld::shot_names` (`0` = unnamed).
     shot_name_id: u64,
 }
@@ -193,12 +194,19 @@ impl SimulationWorld {
                 }
                 _ => 0,
             };
+            let trigger_program_id = if tpl.triggers.is_empty() {
+                None
+            } else {
+                let id = self.trigger_programs.len() as u32;
+                self.trigger_programs.push(tpl.triggers.clone());
+                Some(id)
+            };
             prepared.push(PreparedTemplate {
                 effective_anchor: resolved_anchors[tpl_idx].or(origin_anchor),
                 base_appearance,
                 pre_interned_appearance,
                 capsule,
-                has_triggers: !tpl.triggers.is_empty(),
+                trigger_program_id,
                 shot_name_id,
             });
         }
@@ -320,7 +328,7 @@ impl SimulationWorld {
                     .push(unit_id);
             }
 
-            if prep.has_triggers {
+            if let Some(program_id) = prep.trigger_program_id {
                 let base_vel = eval_trajectory_velocity(&trajectory, 0.0);
                 let base_speed = (base_vel.x * base_vel.x
                     + base_vel.y * base_vel.y
@@ -335,16 +343,26 @@ impl SimulationWorld {
                 } else {
                     Vec3::new(1.0, 0.0, 0.0)
                 };
-                self.unit_triggers.insert(unit_id, tpl.triggers.clone());
-                self.unit_base_appearance.insert(unit_id, appearance);
-                self.unit_base_speed.insert(unit_id, base_speed);
-                self.unit_base_dir.insert(unit_id, base_dir);
-                if let TrajectoryPrimitive::CircularArc {
-                    angular_velocity, ..
-                } = trajectory
-                {
-                    self.unit_base_omega.insert(unit_id, angular_velocity);
+                let base_omega = match trajectory {
+                    TrajectoryPrimitive::CircularArc {
+                        angular_velocity, ..
+                    } => Some(angular_velocity),
+                    _ => None,
+                };
+                let uid_idx = unit_id.0 as usize;
+                if uid_idx >= self.unit_trigger_slot.len() {
+                    self.unit_trigger_slot.resize(uid_idx + 1, u32::MAX);
                 }
+                let slot = self.unit_trigger_meta.len() as u32;
+                self.unit_trigger_slot[uid_idx] = slot;
+                self.unit_trigger_meta.push(crate::simulation::UnitTriggerMeta {
+                    program_id,
+                    base_appearance_id: appearance_id,
+                    base_speed,
+                    base_dir,
+                    base_omega,
+                });
+                self.trigger_units.push(unit_id);
             }
 
             spawned.push(unit_id);

@@ -12,7 +12,8 @@ use crate::batch::{SemanticInstance, SemanticRenderFrame};
 use crate::camera::CameraSnapshot;
 use crate::culling::{LodThresholds, LodTier, ViewFrustum};
 use crate::export::{
-    ExportBatch, ExportInstanceAbi, GpuSegmentBatch, LodExportBatches, ParallelExtractScratch,
+    ExportBatch, ExportInstanceAbi, GpuSegmentBatch, LodExportBatches, LodExtractScratch,
+    ParallelExtractScratch,
 };
 
 /// Borrowed terrain environment and `t_wall` barrier passed to terrain-coupled render extraction.
@@ -458,6 +459,28 @@ impl KisekiEngine {
         timestamp: SimTime,
         out: &mut LodExportBatches,
     ) -> Result<(), CoreError> {
+        let mut scratch = LodExtractScratch::new();
+        self.extract_lod_export_batches_parallel_with_scratch(
+            world,
+            camera,
+            lod_thresholds,
+            timestamp,
+            &mut scratch,
+            out,
+        )
+    }
+
+    /// Extracts visible units into caller-owned [`LodExportBatches`] while reusing per-chunk
+    /// [`LodExtractScratch`] buffers across frames (zero per-frame heap allocations).
+    pub fn extract_lod_export_batches_parallel_with_scratch(
+        &self,
+        world: &SimulationWorld,
+        camera: &CameraSnapshot,
+        lod_thresholds: &LodThresholds,
+        timestamp: SimTime,
+        scratch: &mut LodExtractScratch,
+        out: &mut LodExportBatches,
+    ) -> Result<(), CoreError> {
         out.clear();
         let frustum = ViewFrustum::from_camera(camera);
         let appearances = world.appearances();
@@ -478,36 +501,60 @@ impl KisekiEngine {
             return Ok(());
         }
 
-        let per_chunk = world.par_map_chunks(timestamp, |chunk, ctx, scratch| {
-            let mut local = LodExportBatches::default();
-            chunk.for_each_alive(ctx, scratch, |sample| {
-                if let Some((lod, abi)) = Self::cull_and_project_columnar(
-                    sample,
-                    appearances,
-                    &frustum,
-                    camera,
-                    lod_thresholds,
-                    timestamp,
-                ) {
-                    local.push(lod, abi);
-                }
-            });
-            local
-        })?;
+        let ctx = world.chunk_eval_context(timestamp)?;
+        let chunks = world.columns().all_chunks();
+        scratch
+            .chunk_batches
+            .resize_with(chunks.len(), LodExportBatches::default);
 
-        let high_len: usize = per_chunk.iter().map(|b| b.high.instances.len()).sum();
-        let med_len: usize = per_chunk.iter().map(|b| b.medium.instances.len()).sum();
-        let low_len: usize = per_chunk.iter().map(|b| b.low.instances.len()).sum();
+        chunks
+            .par_iter()
+            .zip(scratch.chunk_batches.par_iter_mut())
+            .for_each_init(ChunkPositionScratch::new, |pos_scratch, (chunk, local)| {
+                local.clear();
+                chunk.for_each_alive(ctx, pos_scratch, |sample| {
+                    if let Some((lod, abi)) = Self::cull_and_project_columnar(
+                        sample,
+                        appearances,
+                        &frustum,
+                        camera,
+                        lod_thresholds,
+                        timestamp,
+                    ) {
+                        local.push(lod, abi);
+                    }
+                });
+            });
+
+        let high_len: usize = scratch
+            .chunk_batches
+            .iter()
+            .map(|b| b.high.instances.len())
+            .sum();
+        let med_len: usize = scratch
+            .chunk_batches
+            .iter()
+            .map(|b| b.medium.instances.len())
+            .sum();
+        let low_len: usize = scratch
+            .chunk_batches
+            .iter()
+            .map(|b| b.low.instances.len())
+            .sum();
         out.high.instances.reserve(high_len);
         out.medium.instances.reserve(med_len);
         out.low.instances.reserve(low_len);
 
-        for chunk_buf in per_chunk {
-            out.high.instances.extend_from_slice(&chunk_buf.high.instances);
+        for chunk_buf in &scratch.chunk_batches {
+            out.high
+                .instances
+                .extend_from_slice(&chunk_buf.high.instances);
             out.medium
                 .instances
                 .extend_from_slice(&chunk_buf.medium.instances);
-            out.low.instances.extend_from_slice(&chunk_buf.low.instances);
+            out.low
+                .instances
+                .extend_from_slice(&chunk_buf.low.instances);
         }
 
         world.for_each_alive_fallback(timestamp, |sample| {

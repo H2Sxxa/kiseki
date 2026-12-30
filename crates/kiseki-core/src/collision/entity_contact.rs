@@ -4,7 +4,7 @@ use kiseki_ir::{Aabb3, HitPolicy, TimeInterval, Vec3};
 use rayon::prelude::*;
 
 use crate::collision::{AdvancementConfig, max_speed_bound, vec3_len};
-use crate::columns::COLUMN_CHUNK_CAPACITY;
+use crate::columns::ColumnChunkRef;
 use crate::environment::AnalyticSolid;
 use crate::error::CoreError;
 use crate::math::SimTime;
@@ -50,6 +50,30 @@ pub struct EntityContact {
     pub hit_policy: HitPolicy,
 }
 
+/// Reusable scratch buffers for zero-allocation per-frame [`query_entity_contacts_into`] calls.
+#[derive(Clone, Debug, Default)]
+pub struct EntityContactScratch {
+    /// Generation-stamped spatial broad-phase deduplication scratch.
+    pub spatial: SpatialQueryScratch,
+    /// Reusable broad-phase candidate unit buffer.
+    pub candidates: Vec<UnitId>,
+}
+
+impl EntityContactScratch {
+    /// Creates an empty reusable entity-contact scratch buffer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a scratch buffer pre-sized for `unit_capacity` units.
+    pub fn with_unit_capacity(unit_capacity: usize) -> Self {
+        Self {
+            spatial: SpatialQueryScratch::with_unit_capacity(unit_capacity),
+            candidates: Vec::new(),
+        }
+    }
+}
+
 /// Performs universal continuous-time hit detection between active simulation units (both sphere
 /// projectiles and 3D capsule beams) and arbitrary external host [`EntityVolume`]s over `window`.
 pub fn query_entity_contacts(
@@ -59,19 +83,42 @@ pub fn query_entity_contacts(
     window: TimeInterval,
     cfg: &AdvancementConfig,
 ) -> Result<Vec<EntityContact>, CoreError> {
+    let mut scratch = EntityContactScratch::new();
     let mut contacts = Vec::new();
-    let mut scratch = SpatialQueryScratch::new();
-    let mut candidates = Vec::new();
+    query_entity_contacts_into(
+        world,
+        spatial,
+        entities,
+        window,
+        cfg,
+        &mut scratch,
+        &mut contacts,
+    )?;
+    Ok(contacts)
+}
+
+/// Zero-allocation variant of [`query_entity_contacts`] reusing caller-owned scratch and output
+/// buffers across frames.
+pub fn query_entity_contacts_into(
+    world: &SimulationWorld,
+    spatial: &SlidingSpatialHash,
+    entities: &[EntityVolume],
+    window: TimeInterval,
+    cfg: &AdvancementConfig,
+    scratch: &mut EntityContactScratch,
+    out: &mut Vec<EntityContact>,
+) -> Result<(), CoreError> {
+    out.clear();
     let window_dt = window.duration();
 
     for entity in entities {
         let Some(swept) = entity_swept_aabb(entity, window_dt)? else {
             continue;
         };
-        spatial.query_aabb_into(swept, &mut scratch, &mut candidates);
+        spatial.query_aabb_into(swept, &mut scratch.spatial, &mut scratch.candidates);
         let entity_speed = vec3_len(entity.velocity);
 
-        for &unit in &candidates {
+        for &unit in &scratch.candidates {
             let Some(entry) = spatial.entry(unit) else {
                 continue;
             };
@@ -84,18 +131,18 @@ pub fn query_entity_contacts(
                 window,
                 cfg,
             )? {
-                contacts.push(contact);
+                out.push(contact);
             }
         }
     }
 
-    contacts.sort_by(|a, b| {
+    out.sort_by(|a, b| {
         a.t_hit
             .total_cmp(&b.t_hit)
             .then_with(|| a.entity_id.cmp(&b.entity_id))
             .then_with(|| a.unit.cmp(&b.unit))
     });
-    Ok(contacts)
+    Ok(())
 }
 
 /// Performs player-centric continuous-time hit detection directly against `world` in parallel
@@ -139,19 +186,34 @@ pub fn query_entity_contacts_direct(
     };
 
     let units = world.units();
-    let unit_count = units.len();
-    let chunk_count = unit_count.div_ceil(COLUMN_CHUNK_CAPACITY);
+    let appearances = world.appearances();
     let window_start = window.start();
     let window_end = window.end();
+    let u_min = union_aabb.min();
+    let u_max = union_aabb.max();
 
-    let per_chunk: Result<Vec<Vec<EntityContact>>, CoreError> = (0..chunk_count)
-        .into_par_iter()
-        .map(|chunk_idx| {
-            let start_idx = chunk_idx * COLUMN_CHUNK_CAPACITY;
-            let end_idx = (start_idx + COLUMN_CHUNK_CAPACITY).min(unit_count);
+    let chunks = world.columns().all_chunks();
+    let per_chunk: Result<Vec<Vec<EntityContact>>, CoreError> = chunks
+        .par_iter()
+        .map(|chunk| {
+            let meta = chunk.meta();
+            if meta.is_empty() || meta.max_t_end < window_start || meta.min_t_start > window_end {
+                return Ok(Vec::new());
+            }
             let mut local_hits = Vec::new();
+            let n = meta.len();
+            let uid_slice = &meta.unit_id[..n];
+            let t_start_slice = &meta.t_start[..n];
+            let t_end_slice = &meta.t_end[..n];
+            let rad_slice = &meta.radius[..n];
+            let app_slice = &meta.appearance_id[..n];
 
-            for raw_idx in start_idx..end_idx {
+            for i in 0..n {
+                let raw_idx = uid_slice[i] as usize;
+                // Split units are evaluated via `fallback_units` below.
+                if units.seg_count[raw_idx] != 1 {
+                    continue;
+                }
                 if units.hit_policy[raw_idx] == HitPolicy::None {
                     continue;
                 }
@@ -161,48 +223,124 @@ pub fn query_entity_contacts_direct(
                     continue;
                 }
 
-                let t_birth = units.t_birth[raw_idx];
-                let t_death = units.t_raw_death[raw_idx].min(units.t_kill[raw_idx]);
-                if t_birth > window_end || t_death < window_start {
+                let t_start = t_start_slice[i];
+                let t_death = t_end_slice[i].min(units.t_kill[raw_idx]);
+                if t_start > window_end || t_death < window_start {
                     continue;
                 }
 
-                let unit = UnitId(raw_idx as u32);
-                let seg_offset = units.seg_offset[raw_idx];
-                let seg_count = units.seg_count[raw_idx];
+                let seg_start = window_start.max(t_start);
+                let seg_end = window_end.min(t_death);
+                let tau0 = (seg_start - t_start).max(0.0);
+                let tau1 = (seg_end - t_start).max(0.0);
 
-                for k in 0..seg_count {
-                    let seg_id = SegmentId(seg_offset.wrapping_add(k));
-                    let Some(seg) = world.segment_record(seg_id) else {
-                        continue;
-                    };
-                    let seg_start = window_start.max(seg.t_start).max(t_birth);
-                    let seg_end = window_end.min(seg.t_end).min(t_death);
-                    if seg_start > seg_end {
-                        continue;
+                let max_r = match appearances.get(app_slice[i]) {
+                    Some(prog) => rad_slice[i] * prog.scale.max_over(tau1),
+                    None => rad_slice[i],
+                };
+
+                // Direct SoA broad-phase AABB rejection without constructing `SegmentRecord` or `Aabb3`.
+                let unit = UnitId(uid_slice[i]);
+                let seg_id = SegmentId(units.seg_offset[raw_idx]);
+                let (min_x, max_x, min_y, max_y, min_z, max_z) = match *chunk {
+                    ColumnChunkRef::Static(c) => {
+                        let ox = c.ox[i];
+                        let oy = c.oy[i];
+                        let oz = c.oz[i];
+                        (ox - max_r, ox + max_r, oy - max_r, oy + max_r, oz - max_r, oz + max_r)
                     }
-
-                    let seg_window = TimeInterval::new(seg_start, seg_end)?;
-                    let swept = world.eval_segment_swept_aabb(unit, &seg, seg_window)?;
-                    if !swept.intersects(union_aabb) {
-                        continue;
+                    ColumnChunkRef::Linear(c) => {
+                        let ox = c.ox[i];
+                        let oy = c.oy[i];
+                        let oz = c.oz[i];
+                        let vx = c.vx[i];
+                        let vy = c.vy[i];
+                        let vz = c.vz[i];
+                        let x0 = ox + vx * tau0;
+                        let x1 = ox + vx * tau1;
+                        let y0 = oy + vy * tau0;
+                        let y1 = oy + vy * tau1;
+                        let z0 = oz + vz * tau0;
+                        let z1 = oz + vz * tau1;
+                        (
+                            x0.min(x1) - max_r,
+                            x0.max(x1) + max_r,
+                            y0.min(y1) - max_r,
+                            y0.max(y1) + max_r,
+                            z0.min(z1) - max_r,
+                            z0.max(z1) + max_r,
+                        )
                     }
-
-                    for &(entity, entity_aabb, entity_speed) in &prepared {
-                        if !swept.intersects(entity_aabb) {
+                    ColumnChunkRef::Accel(c) => {
+                        let (lx, hx) = accel_axis_bounds(c.ox[i], c.vx[i], c.ax[i], tau0, tau1);
+                        let (ly, hy) = accel_axis_bounds(c.oy[i], c.vy[i], c.ay[i], tau0, tau1);
+                        let (lz, hz) = accel_axis_bounds(c.oz[i], c.vz[i], c.az[i], tau0, tau1);
+                        (
+                            lx - max_r,
+                            hx + max_r,
+                            ly - max_r,
+                            hy + max_r,
+                            lz - max_r,
+                            hz + max_r,
+                        )
+                    }
+                    ColumnChunkRef::Arc(c) => {
+                        let r_tot = c.orbit_radius[i].abs() + max_r;
+                        let y0 = c.cy[i] + c.axial_velocity[i] * tau0;
+                        let y1 = c.cy[i] + c.axial_velocity[i] * tau1;
+                        (
+                            c.cx[i] - r_tot,
+                            c.cx[i] + r_tot,
+                            y0.min(y1) - max_r,
+                            y0.max(y1) + max_r,
+                            c.cz[i] - r_tot,
+                            c.cz[i] + r_tot,
+                        )
+                    }
+                    ColumnChunkRef::Hermite(_) => {
+                        let Some(seg) = world.segment_record(seg_id) else {
                             continue;
-                        }
-                        if let Some(contact) = sweep_unit_segment_against_entity(
-                            world,
-                            unit,
-                            seg_id,
-                            entity,
-                            entity_speed,
-                            window,
-                            cfg,
-                        )? {
-                            local_hits.push(contact);
-                        }
+                        };
+                        let seg_window = TimeInterval::new(seg_start, seg_end)?;
+                        let swept = world.eval_segment_swept_aabb(unit, &seg, seg_window)?;
+                        let mn = swept.min();
+                        let mx = swept.max();
+                        (mn.x, mx.x, mn.y, mx.y, mn.z, mx.z)
+                    }
+                };
+
+                if max_x < u_min.x
+                    || min_x > u_max.x
+                    || max_y < u_min.y
+                    || min_y > u_max.y
+                    || max_z < u_min.z
+                    || min_z > u_max.z
+                {
+                    continue;
+                }
+
+                for &(entity, entity_aabb, entity_speed) in &prepared {
+                    let emin = entity_aabb.min();
+                    let emax = entity_aabb.max();
+                    if max_x < emin.x
+                        || min_x > emax.x
+                        || max_y < emin.y
+                        || min_y > emax.y
+                        || max_z < emin.z
+                        || min_z > emax.z
+                    {
+                        continue;
+                    }
+                    if let Some(contact) = sweep_unit_segment_against_entity(
+                        world,
+                        unit,
+                        seg_id,
+                        entity,
+                        entity_speed,
+                        window,
+                        cfg,
+                    )? {
+                        local_hits.push(contact);
                     }
                 }
             }
@@ -212,6 +350,64 @@ pub fn query_entity_contacts_direct(
         .collect();
 
     let mut contacts: Vec<EntityContact> = per_chunk?.into_iter().flatten().collect();
+
+    // Evaluate anchored and split units stored in `SegmentPool`.
+    for &unit in world.fallback_units() {
+        let raw_idx = unit.0 as usize;
+        if units.hit_policy[raw_idx] == HitPolicy::None {
+            continue;
+        }
+        let u_group = units.collision_group[raw_idx];
+        let u_mask = units.collision_mask[raw_idx];
+        if (u_group & union_mask) == 0 && (union_group & u_mask) == 0 {
+            continue;
+        }
+
+        let t_birth = units.t_birth[raw_idx];
+        let t_death = units.t_raw_death[raw_idx].min(units.t_kill[raw_idx]);
+        if t_birth > window_end || t_death < window_start {
+            continue;
+        }
+
+        let seg_offset = units.seg_offset[raw_idx];
+        let seg_count = units.seg_count[raw_idx];
+
+        for k in 0..seg_count {
+            let seg_id = SegmentId(seg_offset.wrapping_add(k));
+            let Some(seg) = world.segment_record(seg_id) else {
+                continue;
+            };
+            let seg_start = window_start.max(seg.t_start).max(t_birth);
+            let seg_end = window_end.min(seg.t_end).min(t_death);
+            if seg_start > seg_end {
+                continue;
+            }
+
+            let seg_window = TimeInterval::new(seg_start, seg_end)?;
+            let swept = world.eval_segment_swept_aabb(unit, &seg, seg_window)?;
+            if !swept.intersects(union_aabb) {
+                continue;
+            }
+
+            for &(entity, entity_aabb, entity_speed) in &prepared {
+                if !swept.intersects(entity_aabb) {
+                    continue;
+                }
+                if let Some(contact) = sweep_unit_segment_against_entity(
+                    world,
+                    unit,
+                    seg_id,
+                    entity,
+                    entity_speed,
+                    window,
+                    cfg,
+                )? {
+                    contacts.push(contact);
+                }
+            }
+        }
+    }
+
     contacts.sort_by(|a, b| {
         a.t_hit
             .total_cmp(&b.t_hit)
@@ -219,6 +415,23 @@ pub fn query_entity_contacts_direct(
             .then_with(|| a.unit.cmp(&b.unit))
     });
     Ok(contacts)
+}
+
+#[inline]
+fn accel_axis_bounds(o: f64, v: f64, a: f64, tau0: f64, tau1: f64) -> (f64, f64) {
+    let p0 = o + v * tau0 + 0.5 * a * tau0 * tau0;
+    let p1 = o + v * tau1 + 0.5 * a * tau1 * tau1;
+    let mut lo = p0.min(p1);
+    let mut hi = p0.max(p1);
+    if a != 0.0 {
+        let tv = -v / a;
+        if tv > tau0 && tv < tau1 {
+            let pv = o + v * tv + 0.5 * a * tv * tv;
+            lo = lo.min(pv);
+            hi = hi.max(pv);
+        }
+    }
+    (lo, hi)
 }
 
 fn entity_swept_aabb(entity: &EntityVolume, window_dt: f64) -> Result<Option<Aabb3>, CoreError> {

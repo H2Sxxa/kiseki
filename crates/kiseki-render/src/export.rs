@@ -140,6 +140,20 @@ impl ParallelExtractScratch {
     }
 }
 
+/// Reusable per-chunk LOD export buffers enabling zero-allocation parallel multi-tier LOD
+/// render extraction across frames.
+#[derive(Clone, Debug, Default)]
+pub struct LodExtractScratch {
+    pub(crate) chunk_batches: Vec<LodExportBatches>,
+}
+
+impl LodExtractScratch {
+    /// Creates an empty reusable parallel LOD extraction scratch buffer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// Fixed-layout 176-byte (`11 x vec4<f32>`) GPU-resident immutable closed-form trajectory segment.
 ///
 /// Designed for upload-once GPU-driven rendering backends (wgpu, Vulkan, DX12, Metal, WebGPU)

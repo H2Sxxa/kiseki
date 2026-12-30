@@ -316,11 +316,14 @@ impl<'a> ColumnChunkRef<'a> {
                 let vx = &c.vx[base..end];
                 let vy = &c.vy[base..end];
                 let vz = &c.vz[base..end];
+                let ox_out = &mut out_x[..len];
+                let oy_out = &mut out_y[..len];
+                let oz_out = &mut out_z[..len];
                 for i in 0..len {
                     let tau = t - t_start[i];
-                    out_x[i] = ox[i] + vx[i] * tau;
-                    out_y[i] = oy[i] + vy[i] * tau;
-                    out_z[i] = oz[i] + vz[i] * tau;
+                    ox_out[i] = ox[i] + vx[i] * tau;
+                    oy_out[i] = oy[i] + vy[i] * tau;
+                    oz_out[i] = oz[i] + vz[i] * tau;
                 }
             }
             Self::Accel(c) => {
@@ -334,33 +337,60 @@ impl<'a> ColumnChunkRef<'a> {
                 let ax = &c.ax[base..end];
                 let ay = &c.ay[base..end];
                 let az = &c.az[base..end];
+                let ox_out = &mut out_x[..len];
+                let oy_out = &mut out_y[..len];
+                let oz_out = &mut out_z[..len];
                 for i in 0..len {
                     let tau = t - t_start[i];
                     let half_t2 = 0.5 * tau * tau;
-                    out_x[i] = ox[i] + vx[i] * tau + ax[i] * half_t2;
-                    out_y[i] = oy[i] + vy[i] * tau + ay[i] * half_t2;
-                    out_z[i] = oz[i] + vz[i] * tau + az[i] * half_t2;
+                    ox_out[i] = ox[i] + vx[i] * tau + ax[i] * half_t2;
+                    oy_out[i] = oy[i] + vy[i] * tau + ay[i] * half_t2;
+                    oz_out[i] = oz[i] + vz[i] * tau + az[i] * half_t2;
                 }
             }
             Self::Arc(c) => {
                 let t_start = &c.meta.t_start[base..end];
+                let cx = &c.cx[base..end];
+                let cy = &c.cy[base..end];
+                let cz = &c.cz[base..end];
+                let orbit_radius = &c.orbit_radius[base..end];
+                let initial_angle = &c.initial_angle[base..end];
+                let angular_velocity = &c.angular_velocity[base..end];
+                let axial_velocity = &c.axial_velocity[base..end];
+                let ox_out = &mut out_x[..len];
+                let oy_out = &mut out_y[..len];
+                let oz_out = &mut out_z[..len];
                 for i in 0..len {
-                    let src = base + i;
                     let tau = t - t_start[i];
-                    let theta = c.initial_angle[src] + c.angular_velocity[src] * tau;
+                    let theta = initial_angle[i] + angular_velocity[i] * tau;
                     let (sin_t, cos_t) = theta.sin_cos();
-                    let r = c.orbit_radius[src];
-                    out_x[i] = c.cx[src] + r * cos_t;
-                    out_y[i] = c.cy[src] + c.axial_velocity[src] * tau;
-                    out_z[i] = c.cz[src] + r * sin_t;
+                    let r = orbit_radius[i];
+                    ox_out[i] = cx[i] + r * cos_t;
+                    oy_out[i] = cy[i] + axial_velocity[i] * tau;
+                    oz_out[i] = cz[i] + r * sin_t;
                 }
             }
             Self::Hermite(c) => {
                 let t_start = &c.meta.t_start[base..end];
+                let duration = &c.duration[base..end];
+                let p0x = &c.p0x[base..end];
+                let p0y = &c.p0y[base..end];
+                let p0z = &c.p0z[base..end];
+                let v0x = &c.v0x[base..end];
+                let v0y = &c.v0y[base..end];
+                let v0z = &c.v0z[base..end];
+                let p1x = &c.p1x[base..end];
+                let p1y = &c.p1y[base..end];
+                let p1z = &c.p1z[base..end];
+                let v1x = &c.v1x[base..end];
+                let v1y = &c.v1y[base..end];
+                let v1z = &c.v1z[base..end];
+                let ox_out = &mut out_x[..len];
+                let oy_out = &mut out_y[..len];
+                let oz_out = &mut out_z[..len];
                 for i in 0..len {
-                    let src = base + i;
                     let tau = t - t_start[i];
-                    let dur = c.duration[src];
+                    let dur = duration[i];
                     let u = tau / dur;
                     let u2 = u * u;
                     let u3 = u2 * u;
@@ -368,12 +398,9 @@ impl<'a> ColumnChunkRef<'a> {
                     let h10 = (u3 - 2.0 * u2 + u) * dur;
                     let h01 = -2.0 * u3 + 3.0 * u2;
                     let h11 = (u3 - u2) * dur;
-                    out_x[i] =
-                        c.p0x[src] * h00 + c.v0x[src] * h10 + c.p1x[src] * h01 + c.v1x[src] * h11;
-                    out_y[i] =
-                        c.p0y[src] * h00 + c.v0y[src] * h10 + c.p1y[src] * h01 + c.v1y[src] * h11;
-                    out_z[i] =
-                        c.p0z[src] * h00 + c.v0z[src] * h10 + c.p1z[src] * h01 + c.v1z[src] * h11;
+                    ox_out[i] = p0x[i] * h00 + v0x[i] * h10 + p1x[i] * h01 + v1x[i] * h11;
+                    oy_out[i] = p0y[i] * h00 + v0y[i] * h10 + p1y[i] * h01 + v1y[i] * h11;
+                    oz_out[i] = p0z[i] * h00 + v0z[i] * h10 + p1z[i] * h01 + v1z[i] * h11;
                 }
             }
         }
