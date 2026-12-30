@@ -87,6 +87,17 @@ pub(crate) struct ActiveCall {
     pub in_color_field: bool,
 }
 
+/// Scope of a type annotation slot (`param: <cursor>`, `let x: <cursor>`, `fn ... -> <cursor>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TypeSlotScope {
+    /// Any `.dmk` type (`shot`, `behavior`, `emitter`, `let`, or inside `list<...>`).
+    General,
+    /// Pure formula `fn` parameter or return type (`num`, `vec3`, `any`).
+    FnOnly,
+    /// `main(...)` load-time scalar parameter (`num`, `any`).
+    MainOnly,
+}
+
 /// Precise syntactic slot at the cursor position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CursorContext {
@@ -96,6 +107,8 @@ pub(crate) enum CursorContext {
     Comment,
     /// Inside `@pose(<cursor>)`.
     PoseAnnotation,
+    /// Inside a type annotation slot (`name: <cursor>`, `-> <cursor>`, or `list<<cursor>>`).
+    TypeAnnotation(TypeSlotScope),
     /// Member access `<expr>.<cursor>` (e.g. `v.x`, `list.rev`).
     MemberAccess {
         /// Identifier immediately before `.`, if any (e.g. `"list"`).
@@ -224,7 +237,17 @@ pub(crate) fn analyze_dmk_cursor(source: &str, position: Position) -> CursorAnal
         };
     }
 
-    // 7. Shot inheritance header: `shot name[(...)] : <cursor>` (before `{`).
+    // 7. Type annotation slot: `shot/behavior/emitter/fn/main(... name: <cursor>)`,
+    //    `fn ... -> <cursor>`, or `let name: <cursor>` (before `=`).
+    if let Some(slot_scope) = detect_type_annotation_slot(line_trimmed) {
+        return CursorAnalysis {
+            context: CursorContext::TypeAnnotation(slot_scope),
+            scope,
+            pad,
+        };
+    }
+
+    // 8. Shot inheritance header: `shot name[(...)] : <cursor>` (before `{`).
     if block == BlockKind::TopLevel
         && line_trimmed.starts_with("shot ")
         && !line_trimmed.contains('{')
@@ -544,13 +567,28 @@ fn extract_header_params(rest: &str, out: &mut Vec<ScopedVar>) {
     let Some(open) = rest.find('(') else {
         return;
     };
-    let Some(rel_close) = rest[open + 1..].find(')') else {
+    let mut depth = 0usize;
+    let mut close_rel = None;
+    for (rel, ch) in rest[open..].char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close_rel = Some(rel);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(rel_close) = close_rel else {
         return;
     };
-    let params_str = &rest[open + 1..open + 1 + rel_close];
-    for item in params_str.split(',') {
-        let item = item.trim();
-        let name = item.split('=').next().unwrap_or(item).trim();
+    let params_str = &rest[open + 1..open + rel_close];
+    for item in split_top_level_csv(params_str) {
+        let before_eq = item.split('=').next().unwrap_or(item);
+        let name = before_eq.split(':').next().unwrap_or(before_eq).trim();
         if is_valid_ident(name) {
             out.push(ScopedVar {
                 name: name.to_owned(),
@@ -558,6 +596,99 @@ fn extract_header_params(rest: &str, out: &mut Vec<ScopedVar>) {
                 detail: format!("param ({item})"),
             });
         }
+    }
+}
+
+pub(crate) fn split_top_level_csv(input: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in input.char_indices() {
+        match ch {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let part = input[start..idx].trim();
+                if !part.is_empty() {
+                    out.push(part);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = input[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
+fn detect_type_annotation_slot(line_trimmed: &str) -> Option<TypeSlotScope> {
+    // 1. `let name: <cursor>` (before `=`)
+    if let Some(rest) = line_trimmed.strip_prefix("let ")
+        && !rest.contains('=')
+        && let Some((lhs, _rhs)) = rest.split_once(':')
+        && is_valid_ident(lhs.trim())
+    {
+        return Some(TypeSlotScope::General);
+    }
+
+    // 2. `fn name(...) -> <cursor>` (before `=`)
+    if let Some(rest) = line_trimmed.strip_prefix("fn ")
+        && !rest.contains('=')
+        && let Some((_, after_arrow)) = rest.rsplit_once("->")
+        && !after_arrow.contains('(')
+    {
+        return Some(TypeSlotScope::FnOnly);
+    }
+
+    // 3. Inside declaration parameter list `shot/behavior/emitter/fn/main(... name: <cursor>`
+    let scope_kind = if line_trimmed.starts_with("fn ") {
+        Some(TypeSlotScope::FnOnly)
+    } else if line_trimmed.starts_with("main(") {
+        Some(TypeSlotScope::MainOnly)
+    } else if line_trimmed.starts_with("shot ")
+        || line_trimmed.starts_with("behavior ")
+        || line_trimmed.starts_with("emitter ")
+    {
+        Some(TypeSlotScope::General)
+    } else {
+        None
+    }?;
+
+    let open = line_trimmed.find('(')?;
+    let inside = &line_trimmed[open + 1..];
+    // Ensure we are still inside the declaration's parameter list (depth == 1).
+    let mut depth = 1usize;
+    let mut last_comma = 0usize;
+    for (idx, ch) in inside.char_indices() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return None;
+                }
+            }
+            ',' if depth == 1 => {
+                last_comma = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 1 {
+        return None;
+    }
+    let current_param = &inside[last_comma..];
+    if current_param.contains('=') {
+        return None;
+    }
+    let (lhs, _rhs) = current_param.split_once(':')?;
+    if is_valid_ident(lhs.trim()) {
+        Some(scope_kind)
+    } else {
+        None
     }
 }
 
@@ -580,7 +711,7 @@ fn collect_use_scoped_vars(stmt: &str, out: &mut Vec<ScopedVar>) {
 fn parse_let_binding(stmt: &str, is_global: bool) -> Option<ScopedVar> {
     let rest = stmt.strip_prefix("let ")?;
     let (lhs, rhs) = rest.split_once('=')?;
-    let name = lhs.trim();
+    let name = lhs.split(':').next().unwrap_or(lhs).trim();
     if !is_valid_ident(name) {
         return None;
     }
@@ -699,12 +830,13 @@ fn push_extern_csv(table: &mut ScopeTable, kind: ExternKind, csv: &str) {
 fn parse_decl_sig(line: &str, keyword_prefix: &str) -> Option<DeclSig> {
     let rest = line.strip_prefix(keyword_prefix)?;
     let header_body = rest.trim_end_matches('{').trim();
-    let before_colon = header_body.split(':').next().unwrap_or(header_body).trim();
+    let before_colon = split_top_level_colon(header_body)
+        .map_or(header_body, |(lhs, _)| lhs)
+        .trim();
     let (name, params) = if let Some(open) = before_colon.find('(') {
         let name = before_colon[..open].trim();
-        let params = before_colon[open + 1..]
-            .find(')')
-            .map(|close| before_colon[open + 1..open + 1 + close].trim().to_owned());
+        let params = find_matching_paren(before_colon, open)
+            .map(|close| before_colon[open + 1..close].trim().to_owned());
         (name, params)
     } else {
         (before_colon, None)
@@ -717,6 +849,36 @@ fn parse_decl_sig(line: &str, keyword_prefix: &str) -> Option<DeclSig> {
         params,
         header: line.trim_end_matches('{').trim().to_owned(),
     })
+}
+
+fn split_top_level_colon(input: &str) -> Option<(&str, &str)> {
+    let mut depth = 0usize;
+    for (idx, ch) in input.char_indices() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => return Some((&input[..idx], &input[idx + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_matching_paren(input: &str, open_idx: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (rel, ch) in input[open_idx..].char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(open_idx + rel);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn parse_fn_sig(line: &str) -> Option<DeclSig> {

@@ -1019,3 +1019,140 @@ fn on_expire_and_on_every_events_compile_cleanly() {
     let err = compile_dmk_to_program(bad).expect_err("burst in on every must fail");
     assert!(err.to_string().contains("cannot be used inside 'on every"), "got: {err}");
 }
+
+#[test]
+fn typed_parameters_and_let_bindings_compile_and_reject_mismatches() {
+    let valid = r##"
+        extern {
+            asset { orb, knife }
+            tag { living, caster }
+        }
+
+        let PALETTE: list<color> = [hsv(200.0, 0.9, 1.0), hex("#FF4080")]
+        let BASE_SDF: sdf = sphere(0.22)
+        let BASE_TRAJ: trajectory = linear(6.5)
+
+        fn orbit_dir(deg: num, lift: num = 0.0) -> vec3 = (cos_deg(deg), lift, sin_deg(deg))
+        fn scaled_speed(base: num, k: num = 1.5) -> num = base * k
+
+        shot orb {
+            trajectory: BASE_TRAJ
+            sdf: BASE_SDF
+            lifetime: 2.0
+            color: PALETTE[0]
+            asset: orb
+        }
+
+        shot styled_bullet(
+            col: color = PALETTE[1],
+            mesh: asset = orb,
+            shape: sdf = BASE_SDF,
+            spd: num = 7.0,
+        ) {
+            trajectory: linear(spd)
+            sdf: shape
+            lifetime: 2.5
+            color: col
+            asset: mesh
+        }
+
+        behavior seek_target(delay: num, target: tag = living, spd: num = 10.0) {
+            on time(delay) {
+                homing(target, spd)
+            }
+        }
+
+        emitter typed_ring(s: shot, b: behavior, count: num = 8, palette: list<color> = PALETTE) {
+            let accent: color = palette[0]
+            let s2: shot = s { color: accent }
+            repeat count ring(radius: 1.0): s2 with b
+        }
+
+        main(intensity: num = 1.0) {
+            let dir: vec3 = orbit_dir(45.0)
+            let b: behavior = seek_target(0.6, target: living, spd: scaled_speed(8.0) * intensity)
+            let s: shot = styled_bullet(mesh: knife, spd: 8.0)
+            emit(typed_ring(s, b, count: 6), at: 0.0, origin: dir)
+        }
+    "##;
+    let prog = compile_dmk_to_program(valid).expect("typed parameters should compile cleanly");
+    assert_eq!(prog.spawns.len(), 6);
+
+    // Passing a color where `num` is expected fails at the call site.
+    let bad_num = r#"
+        shot p(spd: num) {
+            trajectory: linear(spd)
+            sdf: sphere(0.2)
+            lifetime: 2.0
+        }
+        main { emit(p(hsv(120.0, 1.0, 1.0)), at: 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad_num).expect_err("color for num must fail");
+    assert!(err.to_string().contains("expected 'num', found 'color'"), "got: {err}");
+
+    // Typo identifier passed to `shot` parameter fails immediately instead of becoming a Symbol.
+    let bad_typo = r#"
+        emitter ring_of(s: shot) {
+            repeat 4 ring(1.0): s
+        }
+        main { emit(ring_of(nonexistent_shot), at: 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad_typo).expect_err("typo for shot must fail");
+    assert!(
+        err.to_string().contains("expected 'shot', found unknown identifier 'nonexistent_shot'"),
+        "got: {err}"
+    );
+
+    // Undeclared asset symbol rejected at call site when parameter is typed `asset`.
+    let bad_asset = r#"
+        extern { asset { knife } }
+        shot p(mesh: asset) {
+            trajectory: linear(5.0)
+            sdf: sphere(0.2)
+            lifetime: 2.0
+            asset: mesh
+        }
+        main { emit(p(missing_mesh), at: 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad_asset).expect_err("undeclared asset must fail");
+    assert!(err.to_string().contains("undeclared asset binding 'missing_mesh'"), "got: {err}");
+
+    // Typed list element mismatch rejected.
+    let bad_list = r#"
+        let colors: list<color> = [hsv(0.0, 1.0, 1.0), 42.0]
+        shot p { trajectory: linear(5.0) sdf: sphere(0.2) lifetime: 2.0 }
+        main { emit(p, at: 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad_list).expect_err("num inside list<color> must fail");
+    assert!(err.to_string().contains("expected 'color', found 'num'"), "got: {err}");
+
+    // `fn` return type mismatch rejected.
+    let bad_fn_ret = r#"
+        fn dir(a: num) -> vec3 = (cos_deg(a), 0.0, sin_deg(a))
+        let x: num = dir(0.0)
+        shot p {
+            trajectory: linear(5.0)
+            sdf: sphere(0.2)
+            lifetime: 2.0
+        }
+        main { emit(p, at: 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad_fn_ret).expect_err("vec3 fn in num context must fail");
+    assert!(
+        err.to_string().contains("expected 'num', found 'vec3'")
+            || err.to_string().contains("returns 'vec3'"),
+        "got: {err}"
+    );
+
+    // Non-num type on `main(...)` parameter rejected.
+    let bad_main = r#"
+        shot p {
+            trajectory: linear(5.0)
+            sdf: sphere(0.2)
+            lifetime: 2.0
+        }
+        main(col: color) { emit(p, at: 0.0) }
+    "#;
+    let err = compile_dmk_to_program(bad_main).expect_err("non-num main param must fail");
+    assert!(err.to_string().contains("only supports type 'num'"), "got: {err}");
+}

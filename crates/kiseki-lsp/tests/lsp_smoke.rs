@@ -308,3 +308,93 @@ main(seed = 0.0) {
     // `strip_lsp_snippet` handles choice placeholders `${1|look,horizontal,world|}`.
     assert_eq!(strip_lsp_snippet("@pose(${1|look,horizontal,world|})"), "@pose(look)");
 }
+
+#[test]
+fn typed_parameter_lsp_tokens_completions_and_signature_help() {
+    use kiseki_lsp::{LanguageKind, SemanticTokenKind, semantic_tokens, signature_help_dmk};
+
+    let src = "\
+extern {
+    asset { knife, orb }
+    tag { living }
+}
+let PALETTE: list<color> = [hsv(200.0, 0.9, 1.0)]
+fn orbit(r: num) -> vec3 = (r, 0.0, 0.0)
+shot bullet(mesh: asset = orb, col: color = hsv(200.0, 0.9, 1.0)) {
+    trajectory: linear(6.0)
+    sdf: sphere(0.2)
+    lifetime: 2.0
+    color: col
+    asset: mesh
+}
+behavior slow(target: tag = living) {
+    on time(0.5) { homing(target, 8.0) }
+}
+emitter wave(s: shot, b: behavior) {
+    repeat 4 ring(1.0): s with b
+}
+main(intensity: num = 1.0) {
+    emit(wave(bullet(mesh: ), slow(target: )), at: 0.0)
+}
+";
+    // Type annotations in `fn`, `shot`, `let` are tokenized as `Title` (mapped to LSP TYPE).
+    let toks = semantic_tokens(src, LanguageKind::Dmk);
+    let line_has_type = |line: u32, text: &str| {
+        let src_line = src.lines().nth(line as usize).unwrap();
+        toks.iter().any(|t| {
+            t.line == line
+                && t.kind == SemanticTokenKind::Title
+                && &src_line[t.start_col as usize..t.end_col as usize] == text
+        })
+    };
+    assert!(line_has_type(4, "list"));
+    assert!(line_has_type(4, "color"));
+    assert!(line_has_type(5, "num"));
+    assert!(line_has_type(5, "vec3"));
+    assert!(line_has_type(6, "asset"));
+    assert!(line_has_type(6, "color"));
+
+    // Type-aware call-site completions for `mesh: ` (asset) and `target: ` (tag).
+    let mesh_labels: Vec<String> = complete_dmk(src, Position::new(20, 27))
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(mesh_labels.contains(&"knife".to_owned()));
+    assert!(mesh_labels.contains(&"orb".to_owned()));
+    assert!(!mesh_labels.contains(&"living".to_owned()));
+
+    let tag_labels: Vec<String> = complete_dmk(src, Position::new(20, 43))
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(tag_labels.contains(&"living".to_owned()));
+    assert!(!tag_labels.contains(&"knife".to_owned()));
+
+    // Signature help resolves named argument `col` on typed `bullet(mesh: asset = orb, col: color = hsv(...))`.
+    let sig = signature_help_dmk(src, Position::new(20, 27)).expect("signature help for bullet");
+    assert_eq!(sig.active_parameter, Some(0));
+    assert!(sig.signatures[0].label.contains("mesh: asset = orb"));
+
+    // Type annotation completion slots.
+    let type_slot_src = "shot s(a: \nfn f(x: \nfn g(x: num) -> \nmain(seed: \n";
+    let shot_types: Vec<String> = complete_dmk(type_slot_src, Position::new(0, 10))
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(shot_types.contains(&"color".to_owned()));
+    assert!(shot_types.contains(&"list<T>".to_owned()));
+
+    let fn_types: Vec<String> = complete_dmk(type_slot_src, Position::new(2, 16))
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(fn_types.contains(&"vec3".to_owned()));
+    assert!(!fn_types.contains(&"shot".to_owned()));
+
+    let main_types: Vec<String> = complete_dmk(type_slot_src, Position::new(3, 11))
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert!(main_types.contains(&"num".to_owned()));
+    assert!(!main_types.contains(&"vec3".to_owned()));
+}

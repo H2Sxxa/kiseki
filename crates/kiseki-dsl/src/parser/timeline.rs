@@ -313,6 +313,17 @@ pub(crate) fn parse_main_block(
             })?;
         let params = parse_param_list(params_str, header_line)?;
         for p in params {
+            if let Some(ref ty) = p.ty
+                && !matches!(ty, crate::parser::TypeSpec::Num | crate::parser::TypeSpec::Any)
+            {
+                return Err(DslError::Parse {
+                    line: header_line,
+                    message: format!(
+                        "main(...) parameter '{}' only supports type 'num' (or untyped), found '{ty}'",
+                        p.name
+                    ),
+                });
+            }
             let default_value = match p.default_expr {
                 Some(ref expr) => Some(parse_f64(expr, header_line, &local_consts)?),
                 None => None,

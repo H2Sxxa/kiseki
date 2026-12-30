@@ -7,6 +7,7 @@
     { "include": "#strings" },
     { "include": "#annotations" },
     { "include": "#declarations" },
+    { "include": "#type-annotations" },
     { "include": "#trigger-events" },
     { "include": "#fields" },
     { "include": "#keywords" },
@@ -98,6 +99,25 @@
           "captures": {
             "1": { "name": "keyword.declaration.dmk" },
             "2": { "name": "entity.name.type.dmk" }
+          }
+        }
+      ]
+    },
+    "type-annotations": {
+      "patterns": [
+        {
+          "match": "(->)\\s*(num|vec3|any)\\b",
+          "captures": {
+            "1": { "name": "punctuation.separator.return-type.dmk" },
+            "2": { "name": "support.type.dmk" }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(list\\s*<[^>=,)]+>|(?:num|vec3|color|shot|behavior|emitter|sdf|trajectory|asset|anchor|material|tag|list|any)\\b)",
+          "captures": {
+            "1": { "name": "variable.parameter.dmk" },
+            "2": { "name": "punctuation.separator.type.dmk" },
+            "3": { "name": "support.type.dmk" }
           }
         }
       ]

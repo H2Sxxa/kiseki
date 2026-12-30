@@ -14,16 +14,18 @@ use crate::parser::const_expr::{
 };
 use crate::parser::lexer::{split_call_expr, split_top_level, split_top_level_word};
 use crate::parser::timeline::instantiate_emitter_call;
+use crate::parser::types::{TypeSpec, validate_val_type};
 use crate::parser::shot::{apply_inline_shot_override, instantiate_shot_call};
 
-/// Single template parameter definition with optional default value expression.
-#[derive(Clone, Debug)]
+/// Single template or function parameter definition with optional type annotation and default value.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ParamDef {
     pub(crate) name: String,
+    pub(crate) ty: Option<TypeSpec>,
     pub(crate) default_expr: Option<String>,
 }
 
-/// Parses a comma-separated parameter list `p1, p2 = default_expr, ...`.
+/// Parses a comma-separated parameter list `p1[: Type], p2[: Type] = default_expr, ...`.
 pub(crate) fn parse_param_list(params_str: &str, line: usize) -> Result<Vec<ParamDef>, DslError> {
     let mut params = Vec::new();
     for raw in split_top_level(params_str, ',') {
@@ -31,9 +33,13 @@ pub(crate) fn parse_param_list(params_str: &str, line: usize) -> Result<Vec<Para
         if item.is_empty() {
             continue;
         }
-        let (name_raw, default_expr) = match split_top_level_eq(item) {
+        let (lhs_raw, default_expr) = match split_top_level_eq(item) {
             Some((n, d)) => (n.trim(), Some(d.trim().to_owned())),
             None => (item, None),
+        };
+        let (name_raw, ty) = match lhs_raw.split_once(':') {
+            Some((n, t)) => (n.trim(), Some(TypeSpec::parse(t, line)?)),
+            None => (lhs_raw, None),
         };
         if name_raw.is_empty()
             || !name_raw.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -52,6 +58,7 @@ pub(crate) fn parse_param_list(params_str: &str, line: usize) -> Result<Vec<Para
         }
         params.push(ParamDef {
             name: name_raw.to_owned(),
+            ty,
             default_expr,
         });
     }
@@ -135,8 +142,10 @@ pub(crate) fn bind_template_args(
             });
         }
         bound[param_idx] = true;
-        let val = eval_any_val(val_expr, consts, env, line_no)?;
-        local_consts.insert(params[param_idx].name.clone(), val);
+        let param = &params[param_idx];
+        let ctx = format!("parameter '{}' in {kind} template '{tmpl_name}'", param.name);
+        let val = eval_typed_val(val_expr, param.ty.as_ref(), &ctx, consts, env, line_no)?;
+        local_consts.insert(param.name.clone(), val);
     }
 
     for (idx, param) in params.iter().enumerate() {
@@ -150,12 +159,64 @@ pub(crate) fn bind_template_args(
                     ),
                 });
             };
-            let val = eval_any_val(default_expr, &local_consts, env, line_no)?;
+            let ctx = format!(
+                "default value of parameter '{}' in {kind} template '{tmpl_name}'",
+                param.name
+            );
+            let val = eval_typed_val(
+                default_expr,
+                param.ty.as_ref(),
+                &ctx,
+                &local_consts,
+                env,
+                line_no,
+            )?;
             local_consts.insert(param.name.clone(), val);
         }
     }
 
     Ok(local_consts)
+}
+
+/// Evaluates `expr` and validates it against an optional expected [`TypeSpec`].
+///
+/// When `expected` is an `extern` symbol type (`asset`, `anchor`, `material`, `tag`), bare
+/// identifiers resolve directly as symbols (avoiding collisions with same-named `shot`/`emitter`
+/// templates) and are checked against declared `extern` contracts.
+pub(crate) fn eval_typed_val(
+    expr: &str,
+    expected: Option<&TypeSpec>,
+    context: &str,
+    consts: &ConstEnv,
+    env: &mut EvalEnv<'_>,
+    line_no: usize,
+) -> Result<ConstVal, DslError> {
+    let trimmed = expr.trim();
+    if let Some(ty) = expected
+        && ty.is_extern_symbol()
+    {
+        if let Some(existing) = consts.get(trimmed) {
+            validate_val_type(existing, ty, context, env, line_no)?;
+            return Ok(existing.clone());
+        }
+        if is_bare_symbol(trimmed) {
+            let sym = ConstVal::Symbol(trimmed.to_owned());
+            validate_val_type(&sym, ty, context, env, line_no)?;
+            return Ok(sym);
+        }
+    }
+    let val = eval_any_val(trimmed, consts, env, line_no)?;
+    if let Some(ty) = expected {
+        validate_val_type(&val, ty, context, env, line_no)?;
+    }
+    Ok(val)
+}
+
+fn is_bare_symbol(s: &str) -> bool {
+    !s.is_empty()
+        && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn split_top_level_colon(input: &str) -> Option<(&str, &str)> {
@@ -644,22 +705,26 @@ pub(crate) fn parse_local_let_decl(
     consts: &mut ConstEnv,
     env: &mut EvalEnv<'_>,
 ) -> Result<(), DslError> {
-    let (name_raw, expr_raw) = rest.split_once('=').ok_or_else(|| DslError::Parse {
+    let (lhs_raw, expr_raw) = split_top_level_eq(rest).ok_or_else(|| DslError::Parse {
         line: line_no,
-        message: format!("expected 'let <name> = <expr>', found 'let {rest}'"),
+        message: format!("expected 'let <name>[: <type>] = <expr>', found 'let {rest}'"),
     })?;
-    let name = name_raw.trim();
-    if name.is_empty()
-        || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let (name_raw, ty) = match lhs_raw.trim().split_once(':') {
+        Some((n, t)) => (n.trim(), Some(TypeSpec::parse(t, line_no)?)),
+        None => (lhs_raw.trim(), None),
+    };
+    if name_raw.is_empty()
+        || !name_raw.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name_raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         return Err(DslError::Parse {
             line: line_no,
-            message: format!("invalid local constant identifier '{name}'"),
+            message: format!("invalid local constant identifier '{name_raw}'"),
         });
     }
-    let val = eval_any_val(expr_raw.trim(), consts, env, line_no)?;
-    consts.insert(name.to_owned(), val);
+    let ctx = format!("let binding '{name_raw}'");
+    let val = eval_typed_val(expr_raw.trim(), ty.as_ref(), &ctx, consts, env, line_no)?;
+    consts.insert(name_raw.to_owned(), val);
     Ok(())
 }
 
@@ -669,32 +734,36 @@ pub(crate) fn parse_top_let_decl(
     consts: &mut ConstEnv,
     env: &mut EvalEnv<'_>,
 ) -> Result<(), DslError> {
-    let (name_raw, expr_raw) = rest.split_once('=').ok_or_else(|| DslError::Parse {
+    let (lhs_raw, expr_raw) = split_top_level_eq(rest).ok_or_else(|| DslError::Parse {
         line: line_no,
-        message: format!("expected 'let <name> = <expr>', found 'let {rest}'"),
+        message: format!("expected 'let <name>[: <type>] = <expr>', found 'let {rest}'"),
     })?;
-    let name = name_raw.trim();
-    if name.is_empty()
-        || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let (name_raw, ty) = match lhs_raw.trim().split_once(':') {
+        Some((n, t)) => (n.trim(), Some(TypeSpec::parse(t, line_no)?)),
+        None => (lhs_raw.trim(), None),
+    };
+    if name_raw.is_empty()
+        || !name_raw.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name_raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         return Err(DslError::Parse {
             line: line_no,
-            message: format!("invalid constant identifier '{name}'"),
+            message: format!("invalid constant identifier '{name_raw}'"),
         });
     }
-    if consts.contains_key(name) {
+    if consts.contains_key(name_raw) {
         return Err(DslError::Parse {
             line: line_no,
-            message: format!("duplicate constant '{name}'"),
+            message: format!("duplicate constant '{name_raw}'"),
         });
     }
-    let val = eval_any_val(expr_raw.trim(), consts, env, line_no)?;
-    consts.insert(name.to_owned(), val);
+    let ctx = format!("let binding '{name_raw}'");
+    let val = eval_typed_val(expr_raw.trim(), ty.as_ref(), &ctx, consts, env, line_no)?;
+    consts.insert(name_raw.to_owned(), val);
     Ok(())
 }
 
-/// Parses a top-level pure formula function `fn <name>(p1, p2) = <expr>`.
+/// Parses a top-level pure formula function `fn <name>(p1[: type], ...) [-> type] = <expr>`.
 pub(crate) fn parse_fn_decl(
     rest: &str,
     line_no: usize,
@@ -702,11 +771,26 @@ pub(crate) fn parse_fn_decl(
 ) -> Result<(), DslError> {
     let (sig_raw, body_raw) = split_top_level_eq(rest).ok_or_else(|| DslError::Parse {
         line: line_no,
-        message: format!("expected 'fn <name>(p1, ...) = <expr>', found 'fn {rest}'"),
+        message: format!("expected 'fn <name>(p1, ...) [-> type] = <expr>', found 'fn {rest}'"),
     })?;
-    let (name, params_str) = split_call_expr(sig_raw.trim()).ok_or_else(|| DslError::Parse {
+    let (call_sig, return_type) = match split_top_level_arrow(sig_raw.trim()) {
+        Some((lhs, rhs)) => {
+            let ret_ty = TypeSpec::parse(rhs, line_no)?;
+            if !ret_ty.is_fn_compatible() {
+                return Err(DslError::Parse {
+                    line: line_no,
+                    message: format!(
+                        "pure formula 'fn' only supports 'num', 'vec3', or 'any' return types, found '{ret_ty}'"
+                    ),
+                });
+            }
+            (lhs.trim(), Some(ret_ty))
+        }
+        None => (sig_raw.trim(), None),
+    };
+    let (name, params_str) = split_call_expr(call_sig).ok_or_else(|| DslError::Parse {
         line: line_no,
-        message: format!("expected 'fn <name>(p1, ...) = <expr>', found 'fn {rest}'"),
+        message: format!("expected 'fn <name>(p1, ...) [-> type] = <expr>', found 'fn {rest}'"),
     })?;
     if consts.contains_key(name) {
         return Err(DslError::Parse {
@@ -714,27 +798,19 @@ pub(crate) fn parse_fn_decl(
             message: format!("duplicate constant or function '{name}'"),
         });
     }
-    let mut params = Vec::new();
-    for raw in split_top_level(params_str, ',') {
-        let p = raw.trim();
-        if p.is_empty() {
-            continue;
-        }
-        if !p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            || !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    let params = parse_param_list(params_str, line_no)?;
+    for p in &params {
+        if let Some(ref ty) = p.ty
+            && !ty.is_fn_compatible()
         {
             return Err(DslError::Parse {
                 line: line_no,
-                message: format!("invalid parameter name '{p}' in 'fn {name}(...)'"),
+                message: format!(
+                    "pure formula 'fn {name}' only supports 'num', 'vec3', or 'any' parameter types, found '{ty}' on parameter '{}'",
+                    p.name
+                ),
             });
         }
-        if params.iter().any(|existing: &String| existing == p) {
-            return Err(DslError::Parse {
-                line: line_no,
-                message: format!("duplicate parameter '{p}' in 'fn {name}(...)'"),
-            });
-        }
-        params.push(p.to_owned());
     }
     let body = body_raw.trim();
     if body.is_empty() {
@@ -747,8 +823,27 @@ pub(crate) fn parse_fn_decl(
         name.to_owned(),
         ConstVal::Fn(FnDef {
             params,
+            return_type,
             body: body.to_owned(),
         }),
     );
     Ok(())
+}
+
+fn split_top_level_arrow(input: &str) -> Option<(&str, &str)> {
+    let bytes = input.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'-' if depth == 0 && bytes[i + 1] == b'>' => {
+                return Some((&input[..i], &input[i + 2..]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }

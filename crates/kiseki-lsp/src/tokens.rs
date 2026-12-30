@@ -85,8 +85,11 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
         let mut in_pose_parens = false;
         let mut can_open_decl_params = false;
         let mut in_decl_params = false;
+        let mut decl_param_in_type = false;
         let mut decl_param_in_default = false;
         let mut decl_param_depth = 0usize;
+        let mut in_type_annotation = false;
+        let mut in_let_lhs = false;
         let mut expect_enum_value = false;
         let push_span = |out: &mut Vec<SemanticTokenSpan>,
                          start_b: usize,
@@ -265,7 +268,16 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     }
                     after_list_dot = false;
                     after_dot = false;
-                } else if in_decl_params && !decl_param_in_default {
+                } else if (in_type_annotation || (in_decl_params && decl_param_in_type))
+                    && lang == LanguageKind::Dmk
+                    && is_dmk_type_name(word)
+                {
+                    push_span(&mut out, start, i, SemanticTokenKind::Title);
+                    expect_import_kind = false;
+                    after_on = false;
+                    after_list_dot = false;
+                    after_dot = false;
+                } else if in_decl_params && !decl_param_in_default && !decl_param_in_type {
                     push_span(&mut out, start, i, SemanticTokenKind::Attr);
                     expect_import_kind = false;
                     after_on = false;
@@ -345,6 +357,9 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                         }
                         if word == "shot" {
                             in_shot_header = true;
+                        }
+                        if word == "let" {
+                            in_let_lhs = true;
                         }
                         can_open_decl_params =
                             matches!(word, "shot" | "behavior" | "emitter" | "main" | "fn");
@@ -428,6 +443,7 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     decl_param_depth += 1;
                 } else if can_open_decl_params {
                     in_decl_params = true;
+                    decl_param_in_type = false;
                     decl_param_in_default = false;
                     decl_param_depth = 1;
                     can_open_decl_params = false;
@@ -438,12 +454,32 @@ pub fn semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticTokenSpa
                     decl_param_depth = decl_param_depth.saturating_sub(1);
                     if decl_param_depth == 0 {
                         in_decl_params = false;
+                        decl_param_in_type = false;
                         decl_param_in_default = false;
                     }
                 }
-            } else if b == b'=' && in_decl_params && decl_param_depth == 1 {
-                decl_param_in_default = true;
+            } else if b == b'-'
+                && lang == LanguageKind::Dmk
+                && bytes.get(i + 1) == Some(&b'>')
+                && !in_decl_params
+            {
+                in_type_annotation = true;
+                i += 2;
+                continue;
+            } else if b == b':' && in_decl_params && decl_param_depth == 1 && !decl_param_in_default {
+                decl_param_in_type = true;
+            } else if b == b':' && in_let_lhs && lang == LanguageKind::Dmk {
+                in_type_annotation = true;
+                in_let_lhs = false;
+            } else if b == b'=' {
+                in_type_annotation = false;
+                in_let_lhs = false;
+                if in_decl_params && decl_param_depth == 1 {
+                    decl_param_in_type = false;
+                    decl_param_in_default = true;
+                }
             } else if b == b',' && in_decl_params && decl_param_depth == 1 {
+                decl_param_in_type = false;
                 decl_param_in_default = false;
             } else if b == b':' && in_shot_header && !in_decl_params {
                 expect_decl_title = true;
@@ -559,13 +595,34 @@ fn collect_dmk_param_names(source: &str) -> std::collections::HashSet<String> {
 }
 
 fn insert_param_ident(segment: &str, out: &mut std::collections::HashSet<String>) {
-    let name = segment.split('=').next().unwrap_or(segment).trim();
+    let before_eq = segment.split('=').next().unwrap_or(segment);
+    let name = before_eq.split(':').next().unwrap_or(before_eq).trim();
     if !name.is_empty()
         && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         out.insert(name.to_owned());
     }
+}
+
+fn is_dmk_type_name(word: &str) -> bool {
+    matches!(
+        word,
+        "num"
+            | "vec3"
+            | "color"
+            | "shot"
+            | "behavior"
+            | "emitter"
+            | "sdf"
+            | "trajectory"
+            | "asset"
+            | "anchor"
+            | "material"
+            | "tag"
+            | "list"
+            | "any"
+    )
 }
 
 fn is_all_caps_const(word: &str) -> bool {

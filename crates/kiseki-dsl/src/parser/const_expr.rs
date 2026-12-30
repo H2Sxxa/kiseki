@@ -7,11 +7,14 @@ use kiseki_ir::Vec3;
 use crate::ast::{SdfExpr, TrajectoryExpr};
 use crate::error::DslError;
 use crate::parser::behavior::BehaviorVal;
+use crate::parser::types::TypeSpec;
+use crate::parser::values::ParamDef;
 
-/// Pure single-expression compile-time formula function `fn name(p1, p2) = <expr>`.
+/// Pure single-expression compile-time formula function `fn name(p1[: type], ...) [-> type] = <expr>`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FnDef {
-    pub(crate) params: Vec<String>,
+    pub(crate) params: Vec<ParamDef>,
+    pub(crate) return_type: Option<TypeSpec>,
     pub(crate) body: String,
 }
 
@@ -393,6 +396,14 @@ impl<'a> ExprParser<'a> {
                     }
 
                     if let Some(ConstVal::Fn(fn_def)) = self.consts.get(ident) {
+                        if matches!(fn_def.return_type, Some(TypeSpec::Vec3)) {
+                            return Err(DslError::Parse {
+                                line: self.line,
+                                message: format!(
+                                    "function '{ident}' returns 'vec3', cannot be used as 'num'"
+                                ),
+                            });
+                        }
                         let local_consts = bind_fn_args(
                             ident,
                             fn_def,
@@ -1035,24 +1046,78 @@ fn bind_fn_args(
     depth: usize,
 ) -> Result<ConstEnv, DslError> {
     let raw_args = split_call_args(args_str);
-    if raw_args.len() != fn_def.params.len() {
+    if raw_args.len() > fn_def.params.len() {
         return Err(DslError::Parse {
             line,
             message: format!(
-                "function '{name}' expects {} argument(s), found {}",
+                "function '{name}' accepts at most {} argument(s), found {}",
                 fn_def.params.len(),
                 raw_args.len()
             ),
         });
     }
     let mut local_consts = consts.clone();
-    for (param, arg_expr) in fn_def.params.iter().zip(raw_args.iter()) {
-        let val = if let Ok(v) = eval_vec3_expr_depth(arg_expr, consts, line, depth) {
-            ConstVal::Vec3(v)
+    let eval_fn_arg = |param: &ParamDef,
+                       expr: &str,
+                       env: &ConstEnv|
+     -> Result<ConstVal, DslError> {
+        match param.ty.as_ref() {
+            Some(TypeSpec::Num) => {
+                if eval_vec3_expr_depth(expr, env, line, depth).is_ok() {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!(
+                            "type mismatch for parameter '{}' in fn '{name}': expected 'num', found 'vec3'",
+                            param.name
+                        ),
+                    });
+                }
+                eval_f64_expr_depth(expr, env, line, depth).map(ConstVal::Scalar)
+            }
+            Some(TypeSpec::Vec3) => {
+                if eval_f64_expr_depth(expr, env, line, depth).is_ok() {
+                    return Err(DslError::Parse {
+                        line,
+                        message: format!(
+                            "type mismatch for parameter '{}' in fn '{name}': expected 'vec3', found 'num'",
+                            param.name
+                        ),
+                    });
+                }
+                eval_vec3_expr_depth(expr, env, line, depth).map(ConstVal::Vec3)
+            }
+            None | Some(TypeSpec::Any) => {
+                if let Ok(v) = eval_vec3_expr_depth(expr, env, line, depth) {
+                    Ok(ConstVal::Vec3(v))
+                } else {
+                    eval_f64_expr_depth(expr, env, line, depth).map(ConstVal::Scalar)
+                }
+            }
+            Some(other) => Err(DslError::Parse {
+                line,
+                message: format!(
+                    "unsupported parameter type '{other}' on '{}' in fn '{name}'",
+                    param.name
+                ),
+            }),
+        }
+    };
+
+    for (idx, param) in fn_def.params.iter().enumerate() {
+        let val = if let Some(arg_expr) = raw_args.get(idx) {
+            eval_fn_arg(param, arg_expr, consts)?
+        } else if let Some(ref default_expr) = param.default_expr {
+            eval_fn_arg(param, default_expr, &local_consts)?
         } else {
-            ConstVal::Scalar(eval_f64_expr_depth(arg_expr, consts, line, depth)?)
+            return Err(DslError::Parse {
+                line,
+                message: format!(
+                    "missing required argument '{}' for function '{name}'",
+                    param.name
+                ),
+            });
         };
-        local_consts.insert(param.clone(), val);
+        local_consts.insert(param.name.clone(), val);
     }
     Ok(local_consts)
 }
@@ -1247,6 +1312,14 @@ fn eval_vec3_primary(
             ));
         }
         if let Some(ConstVal::Fn(fn_def)) = consts.get(call_name) {
+            if matches!(fn_def.return_type, Some(TypeSpec::Num)) {
+                return Err(DslError::Parse {
+                    line,
+                    message: format!(
+                        "function '{call_name}' returns 'num', cannot be used as 'vec3'"
+                    ),
+                });
+            }
             let local_consts = bind_fn_args(call_name, fn_def, args_str, consts, line, depth)?;
             return eval_vec3_expr_depth(&fn_def.body, &local_consts, line, depth + 1);
         }

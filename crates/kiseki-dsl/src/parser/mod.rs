@@ -9,6 +9,7 @@ mod lexer;
 mod shapes;
 mod shot;
 mod timeline;
+mod types;
 mod values;
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ pub(crate) use lexer::{
     collect_logical_lines, parse_named_block_header, split_top_level, split_top_level_once,
     strip_call,
 };
+pub(crate) use types::TypeSpec;
 pub(crate) use values::{
     ParamDef, bind_template_args, parse_fn_decl, parse_local_let_decl, parse_param_list,
     parse_top_let_decl, resolve_emit_target, resolve_emitter_ref, resolve_shot_expr,
@@ -42,6 +44,8 @@ pub(crate) struct EvalEnv<'a> {
     pub(crate) shot_templates: &'a HashMap<String, ShotTemplate>,
     pub(crate) behavior_templates: &'a HashMap<String, BehaviorTemplate>,
     pub(crate) emitter_templates: &'a HashMap<String, EmitterTemplate>,
+    pub(crate) bindings: &'a [BindingDecl],
+    pub(crate) required_tags: &'a [String],
 }
 
 /// Exported compile-time declarations produced by parsing an imported library `.dmk` module.
@@ -406,6 +410,8 @@ fn parse_dmk_inner(
                 shot_templates: &shot_templates,
                 behavior_templates: &behavior_templates,
                 emitter_templates: &emitter_templates,
+                bindings: &bindings,
+                required_tags: &required_tags,
             };
             parse_top_let_decl(rest.trim(), line_no, &mut consts, &mut env)?;
             idx += 1;
@@ -426,6 +432,8 @@ fn parse_dmk_inner(
                     shot_templates: &shot_templates,
                     behavior_templates: &behavior_templates,
                     emitter_templates: &emitter_templates,
+                    bindings: &bindings,
+                    required_tags: &required_tags,
                 };
                 let (parsed, next_idx) =
                     parse_shot_block(&lines, idx, None, &consts, &mut env)?;
@@ -459,6 +467,8 @@ fn parse_dmk_inner(
                     shot_templates: &shot_templates,
                     behavior_templates: &behavior_templates,
                     emitter_templates: &emitter_templates,
+                    bindings: &bindings,
+                    required_tags: &required_tags,
                 };
                 let (parsed, next_idx) =
                     parse_emitter_block(&lines, idx, None, &consts, &mut env)?;
@@ -483,6 +493,8 @@ fn parse_dmk_inner(
                 shot_templates: &shot_templates,
                 behavior_templates: &behavior_templates,
                 emitter_templates: &emitter_templates,
+                bindings: &bindings,
+                required_tags: &required_tags,
             };
             let (parsed_main, param_bindings, next_idx) =
                 parse_main_block(&lines, idx, pose, &consts, param_overrides, &mut env)?;

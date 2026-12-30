@@ -43,15 +43,18 @@ pub(crate) fn collect_logical_lines(source: &str) -> Vec<(usize, String)> {
             buf.push(' ');
             buf.push_str(trimmed);
         }
-        let track_braces = inline_brace_depth > 0 || starting_inline_brace || paren_depth > 0;
         for ch in trimmed.chars() {
             match ch {
                 '(' => paren_depth += 1,
                 ')' => paren_depth = paren_depth.saturating_sub(1),
                 '[' => bracket_depth += 1,
                 ']' => bracket_depth = bracket_depth.saturating_sub(1),
-                '{' if track_braces => inline_brace_depth += 1,
-                '}' if track_braces => inline_brace_depth = inline_brace_depth.saturating_sub(1),
+                '{' if inline_brace_depth > 0 || starting_inline_brace || paren_depth > 0 => {
+                    inline_brace_depth += 1;
+                }
+                '}' if inline_brace_depth > 0 => {
+                    inline_brace_depth = inline_brace_depth.saturating_sub(1);
+                }
                 _ => {}
             }
         }

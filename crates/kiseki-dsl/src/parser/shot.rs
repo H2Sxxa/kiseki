@@ -205,7 +205,7 @@ impl ShotFieldState {
                 self.spin_rad = deg.to_radians();
             }
             "emissive" => self.emissive = parse_f32(value, line_no, consts)?,
-            "asset" => self.asset_symbol = Some(parse_symbol(value, "asset", line_no)?),
+            "asset" => self.asset_symbol = Some(parse_symbol(value, "asset", line_no, consts)?),
             "attach" => {
                 let parsed = parse_attach_mode(value, line_no)?;
                 if parsed == AttachMode::World && self.anchor_symbol.is_some() {
@@ -218,7 +218,7 @@ impl ShotFieldState {
                 self.explicit_attach = true;
             }
             "anchor" | "spawn_origin" => {
-                let sym = parse_symbol(value, key, line_no)?;
+                let sym = parse_symbol(value, key, line_no, consts)?;
                 if self.anchor_symbol.is_some() && !self.allow_anchor_override {
                     return Err(DslError::Parse {
                         line: line_no,
@@ -539,18 +539,27 @@ fn split_header_inheritance(rest: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn parse_symbol(value: &str, field: &str, line_no: usize) -> Result<String, DslError> {
-    if value.is_empty()
-        || !value
+fn parse_symbol(
+    value: &str,
+    field: &str,
+    line_no: usize,
+    consts: &ConstEnv,
+) -> Result<String, DslError> {
+    let resolved = match consts.get(value) {
+        Some(ConstVal::Symbol(sym)) => sym.as_str(),
+        _ => value,
+    };
+    if resolved.is_empty()
+        || !resolved
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
         return Err(DslError::Parse {
             line: line_no,
-            message: format!("invalid {field} symbol '{value}'"),
+            message: format!("invalid {field} symbol '{resolved}'"),
         });
     }
-    Ok(value.to_string())
+    Ok(resolved.to_owned())
 }
 
 fn parse_attach_mode(value: &str, line_no: usize) -> Result<AttachMode, DslError> {

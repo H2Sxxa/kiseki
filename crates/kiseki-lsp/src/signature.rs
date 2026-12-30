@@ -76,22 +76,21 @@ pub fn signature_help_dmk(source: &str, position: Position) -> Option<SignatureH
         .chain(scope.emitters.iter())
         .find(|d| d.name == active.callee)?;
 
-    let params: Vec<ParameterInformation> = user_decl
-        .params
-        .as_deref()
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|p| ParameterInformation {
-            label: ParameterLabel::Simple(p.to_owned()),
-            documentation: None,
-        })
-        .collect();
+    let params: Vec<ParameterInformation> =
+        split_top_level_params(user_decl.params.as_deref().unwrap_or(""))
+            .into_iter()
+            .map(|p| ParameterInformation {
+                label: ParameterLabel::Simple(p.to_owned()),
+                documentation: None,
+            })
+            .collect();
 
     let active_param = if let Some(ref key) = active.current_key {
         params.iter().position(|p| match &p.label {
-            ParameterLabel::Simple(s) => s.split('=').next().unwrap_or(s).trim() == key,
+            ParameterLabel::Simple(s) => {
+                let lhs = s.split('=').next().unwrap_or(s);
+                lhs.split(':').next().unwrap_or(lhs).trim() == key
+            }
             ParameterLabel::LabelOffsets(_) => false,
         })
     } else if !params.is_empty() {
@@ -110,4 +109,29 @@ pub fn signature_help_dmk(source: &str, position: Position) -> Option<SignatureH
         active_signature: Some(0),
         active_parameter: active_param.map(|i| i as u32),
     })
+}
+
+fn split_top_level_params(params: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in params.char_indices() {
+        match ch {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let part = params[start..idx].trim();
+                if !part.is_empty() {
+                    out.push(part);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = params[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
 }

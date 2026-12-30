@@ -10,8 +10,8 @@ use lsp_types::{
 
 use crate::catalog::{calls_by_category, find_call};
 use crate::completion_context::{
-    ActiveCall, BlockKind, CursorContext, DeclSig, ExternKind, ScopeTable, VarKind,
-    analyze_dmk_cursor,
+    ActiveCall, BlockKind, CursorContext, DeclSig, ExternKind, ScopeTable, TypeSlotScope, VarKind,
+    analyze_dmk_cursor, split_top_level_csv,
 };
 use crate::navigation::{
     WorldBlockKind, enclosing_world_block_kind, extract_block_names, extract_solid_names,
@@ -290,6 +290,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
             enum_item("horizontal", "PoseMode::Horizontal", "", "Align spell forward (+X) to caster horizontal yaw only (level XZ plane).", "0"),
             enum_item("world", "PoseMode::World", "", "Ignore caster orientation and use fixed world coordinates.", "0"),
         ],
+        CursorContext::TypeAnnotation(slot_scope) => type_annotation_items(slot_scope, pad),
         CursorContext::MemberAccess { receiver } if receiver == "list" => vec![
             snippet_item("rev", CompletionItemKind::FUNCTION, "list.rev(xs)", "rev(${1:xs})", "Reverse a list at compile time.", "0"),
             snippet_item("slice", CompletionItemKind::FUNCTION, "list.slice(xs, start [, end])", "slice(${1:xs}, ${2:0}, ${3:4})", "Slice elements `[start..end]` from a list.", "0"),
@@ -519,6 +520,10 @@ fn complete_call_arg(call: &ActiveCall, scope: &ScopeTable, pad: &str) -> Vec<Co
                 enum_item("y", "vertical axis", pad, "Oscillate vertically along local Y.", "0"),
             ];
         }
+        // User-defined template named argument value (`callee(param: <cursor>)`).
+        if let Some(expected_ty) = lookup_user_param_type(call, scope) {
+            return complete_for_expected_type(expected_ty, scope, pad);
+        }
         // Any other `key: <cursor>` value position -> expression completions.
         let mut items = Vec::new();
         if call.in_color_field {
@@ -666,21 +671,205 @@ fn complete_call_arg(call: &ActiveCall, scope: &ScopeTable, pad: &str) -> Vec<Co
         .find(|d| d.name == callee)
         && let Some(ref params_str) = decl.params
     {
-        for raw_param in params_str.split(',') {
-            let trimmed = raw_param.trim();
-            let pname = trimmed.split('=').next().unwrap_or(trimmed).trim();
+        for raw_param in split_top_level_csv(params_str) {
+            let lhs = raw_param.split('=').next().unwrap_or(raw_param);
+            let pname = lhs.split(':').next().unwrap_or(lhs).trim();
             if !pname.is_empty() && !call.named_used.iter().any(|k| k == pname) {
                 items.push(named_prop_item(
                     pname,
-                    trimmed,
+                    raw_param,
                     &format!("{pad}{pname}: ${{1:0.0}}"),
                     &format!("Named parameter of `{}`.", decl.name),
                 ));
             }
         }
     }
-    items.extend(expression_items(scope, pad));
+    if let Some(expected_ty) = lookup_user_param_type(call, scope) {
+        items.extend(complete_for_expected_type(expected_ty, scope, pad));
+    } else {
+        items.extend(expression_items(scope, pad));
+    }
     items
+}
+
+fn type_annotation_items(slot_scope: TypeSlotScope, pad: &str) -> Vec<CompletionItem> {
+    let all: &[(&str, &str, &str)] = match slot_scope {
+        TypeSlotScope::MainOnly => &[
+            ("num", "f64 scalar", "Load-time scalar parameter exposed in `.kir` BindingManifest."),
+            ("any", "any value", "Unconstrained scalar parameter."),
+        ],
+        TypeSlotScope::FnOnly => &[
+            ("num", "f64 scalar", "Compile-time floating-point scalar."),
+            ("vec3", "(x, y, z)", "Compile-time 3D vector."),
+            ("any", "any value", "Accepts either `num` or `vec3`."),
+        ],
+        TypeSlotScope::General => &[
+            ("num", "f64 scalar", "Compile-time floating-point scalar."),
+            ("vec3", "(x, y, z)", "Compile-time 3D vector."),
+            ("color", "RGBA color", "Color value (`rgb`, `rgba`, `hsv`, `hsva`, `hex`)."),
+            ("shot", "shot blueprint", "Static projectile blueprint, template call, or `shot with behavior`."),
+            ("behavior", "trigger behavior", "Event-driven behavior template, `b1 + b2`, or `{ on ... }`."),
+            ("emitter", "spawn emitter", "Spatial emission formation template or instance."),
+            ("sdf", "3D SDF hitbox", "Signed distance field expression (`sphere`, `capsule`, `union`, ...)."),
+            ("trajectory", "closed-form curve", "Analytical trajectory expression (`linear`, `accel`, `arc`, `wave`, `spline`)."),
+            ("asset", "extern asset", "Host-resolved asset symbol declared in `extern { asset { ... } }`."),
+            ("anchor", "extern anchor", "Host-resolved anchor symbol declared in `extern { anchor { ... } }`."),
+            ("material", "extern material", "Host-resolved material symbol declared in `extern { material { ... } }`."),
+            ("tag", "extern tag", "Entity tag declared in `extern { tag { ... } }`."),
+            ("list", "list<T>", "Compile-time list (use `list<T>` for element type checking)."),
+            ("any", "any value", "Accepts any compile-time value."),
+        ],
+    };
+    let mut items = Vec::with_capacity(all.len() + 1);
+    for &(name, detail, doc) in all {
+        let mut item = symbol_item(name.to_owned(), CompletionItemKind::TYPE_PARAMETER, detail, doc, "0");
+        if !pad.is_empty() {
+            item.insert_text = Some(format!("{pad}{name}"));
+        }
+        items.push(item);
+    }
+    if slot_scope == TypeSlotScope::General {
+        items.push(snippet_item(
+            "list<T>",
+            CompletionItemKind::TYPE_PARAMETER,
+            "typed list",
+            &format!("{pad}list<${{1:num}}>"),
+            "Typed compile-time list validating every element against `T`.",
+            "0",
+        ));
+    }
+    items
+}
+
+fn lookup_user_param_type<'a>(call: &ActiveCall, scope: &'a ScopeTable) -> Option<&'a str> {
+    let decl = scope
+        .fns
+        .iter()
+        .chain(scope.shots.iter())
+        .chain(scope.behaviors.iter())
+        .chain(scope.emitters.iter())
+        .find(|d| d.name == call.callee)?;
+    let params_str = decl.params.as_deref()?;
+    let params = split_top_level_csv(params_str);
+    let raw_param = if let Some(ref key) = call.current_key {
+        params.into_iter().find(|p| {
+            let lhs = p.split('=').next().unwrap_or(p);
+            lhs.split(':').next().unwrap_or(lhs).trim() == key
+        })?
+    } else {
+        *params.get(call.arg_index)?
+    };
+    let lhs = raw_param.split('=').next().unwrap_or(raw_param);
+    let (_, ty_raw) = lhs.split_once(':')?;
+    Some(ty_raw.trim())
+}
+
+fn complete_for_expected_type(expected_ty: &str, scope: &ScopeTable, pad: &str) -> Vec<CompletionItem> {
+    match expected_ty {
+        "shot" => {
+            let mut items = shot_decl_items(&scope.shots, pad, "0");
+            items.extend(expression_items(scope, pad));
+            items
+        }
+        "behavior" => {
+            let mut items = behavior_compose_items(&scope.behaviors, pad);
+            items.extend(expression_items(scope, pad));
+            items
+        }
+        "emitter" => {
+            let mut items: Vec<CompletionItem> = scope
+                .emitters
+                .iter()
+                .map(|e| decl_call_item(e, CompletionItemKind::FUNCTION, "emitter", pad, "0"))
+                .collect();
+            items.extend(expression_items(scope, pad));
+            items
+        }
+        "asset" => scope
+            .extern_assets
+            .iter()
+            .map(|a| {
+                let mut item = symbol_item(
+                    a.clone(),
+                    CompletionItemKind::VALUE,
+                    "extern asset",
+                    "Asset symbol declared in `extern { asset { ... } }`.",
+                    "0",
+                );
+                if !pad.is_empty() {
+                    item.insert_text = Some(format!("{pad}{a}"));
+                }
+                item
+            })
+            .collect(),
+        "anchor" => scope
+            .extern_anchors
+            .iter()
+            .map(|a| {
+                let mut item = symbol_item(
+                    a.clone(),
+                    CompletionItemKind::VALUE,
+                    "extern anchor",
+                    "Anchor symbol declared in `extern { anchor { ... } }`.",
+                    "0",
+                );
+                if !pad.is_empty() {
+                    item.insert_text = Some(format!("{pad}{a}"));
+                }
+                item
+            })
+            .collect(),
+        "material" => scope
+            .extern_materials
+            .iter()
+            .map(|m| {
+                let mut item = symbol_item(
+                    m.clone(),
+                    CompletionItemKind::VALUE,
+                    "extern material",
+                    "Material symbol declared in `extern { material { ... } }`.",
+                    "0",
+                );
+                if !pad.is_empty() {
+                    item.insert_text = Some(format!("{pad}{m}"));
+                }
+                item
+            })
+            .collect(),
+        "tag" => scope
+            .extern_tags
+            .iter()
+            .map(|t| {
+                let mut item = symbol_item(
+                    t.clone(),
+                    CompletionItemKind::VALUE,
+                    "extern tag",
+                    "Entity tag declared in `extern { tag { ... } }`.",
+                    "0",
+                );
+                if !pad.is_empty() {
+                    item.insert_text = Some(format!("{pad}{t}"));
+                }
+                item
+            })
+            .collect(),
+        "color" => {
+            let mut items = color_constructor_items(pad, "0");
+            items.extend(expression_items(scope, pad));
+            items
+        }
+        "sdf" => {
+            let mut items = catalog_completion_items(LanguageKind::Dmk, "sdf", pad, "0");
+            items.extend(expression_items(scope, pad));
+            items
+        }
+        "trajectory" => {
+            let mut items = catalog_completion_items(LanguageKind::Dmk, "trajectory", pad, "0");
+            items.extend(expression_items(scope, pad));
+            items
+        }
+        _ => expression_items(scope, pad),
+    }
 }
 
 fn complete_field_value(field: &str, scope: &ScopeTable, pad: &str) -> Vec<CompletionItem> {
