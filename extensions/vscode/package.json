@@ -22,7 +22,8 @@
         "id": "dmk",
         "aliases": [
           "Kiseki DMK",
-          "dmk"
+          "dmk",
+          "kiseki"
         ],
         "extensions": [
           ".dmk"
@@ -63,13 +64,19 @@
         "path": "./snippets/world.json"
       }
     ],
+    "commands": [
+      {
+        "command": "kiseki.restartLsp",
+        "title": "Kiseki: Restart Language Server"
+      }
+    ],
     "configuration": {
       "title": "Kiseki DMK",
       "properties": {
         "kiseki.lspPath": {
           "type": "string",
           "default": "",
-          "description": "Optional path to the kiseki-lsp binary. When empty, searches workspace target/{release,debug}/kiseki-lsp and PATH."
+          "description": "Optional path to the kiseki-lsp binary. When empty, searches workspace/repo target/{release,debug}, extension bin/, ~/.cargo/bin, and PATH."
         }
       }
     }

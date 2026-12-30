@@ -4,6 +4,7 @@
   "scopeName": "source.kiseki-world",
   "patterns": [
     { "include": "#comments" },
+    { "include": "#strings" },
     { "include": "#declarations" },
     { "include": "#fields" },
     { "include": "#keywords" },
@@ -18,6 +19,14 @@
         {
           "name": "comment.line.double-slash.kiseki-world",
           "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.kiseki-world",
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\""
         }
       ]
     },
@@ -47,7 +56,7 @@
       "patterns": [
         {
           "name": "keyword.control.kiseki-world",
-          "match": "\\b(world|entity|solid|remove|voxel_box|voxel_clear|at|split|kill)\\b"
+          "match": "\\b(world|entity|solid|remove|voxel_box|voxel_clear|at|split|kill|spawn_origin|anchor)\\b"
         }
       ]
     },
@@ -75,7 +84,7 @@
       "patterns": [
         {
           "name": "constant.numeric.kiseki-world",
-          "match": "-?\\b\\d+(?:\\.\\d+)?\\b"
+          "match": "\\b\\d+(?:\\.\\d+)?\\b"
         }
       ]
     },

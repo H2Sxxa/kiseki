@@ -4,7 +4,8 @@
 //! classifier) and `catalog` (single source of truth for primitive signatures & named parameters).
 
 use lsp_types::{
-    CompletionItem, CompletionItemKind, Documentation, InsertTextFormat, Position,
+    CompletionItem, CompletionItemKind, CompletionTextEdit, Documentation, InsertTextFormat,
+    Position, Range, TextEdit,
 };
 
 use crate::catalog::{calls_by_category, find_call};
@@ -281,7 +282,7 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
     let pad = analysis.pad;
     let scope = &analysis.scope;
 
-    match analysis.context {
+    let mut items = match analysis.context {
         CursorContext::Comment => Vec::new(),
         CursorContext::CommentDirective => comment_directive_items(),
         CursorContext::PoseAnnotation => vec![
@@ -309,14 +310,49 @@ pub fn complete_dmk(source: &str, position: Position) -> Vec<CompletionItem> {
         CursorContext::CallArg(call) => complete_call_arg(&call, scope, pad),
         CursorContext::FieldValue { field } => complete_field_value(&field, scope, pad),
         CursorContext::Expression { in_color_field } => {
-            let mut items = Vec::new();
+            let mut expr_items = Vec::new();
             if in_color_field {
-                items.extend(color_constructor_items(pad, "0"));
+                expr_items.extend(color_constructor_items(pad, "0"));
             }
-            items.extend(expression_items(scope, pad));
-            items
+            expr_items.extend(expression_items(scope, pad));
+            expr_items
         }
         CursorContext::BlockItem(block) => complete_block_item(block),
+    };
+    attach_at_prefix_text_edits(source, position, &mut items);
+    items
+}
+
+fn at_prefix_replace_range(source: &str, position: Position) -> Option<Range> {
+    let line = source.lines().nth(position.line as usize)?;
+    let mut byte_end = line.len();
+    let mut utf16_seen = 0u32;
+    for (byte_idx, ch) in line.char_indices() {
+        if utf16_seen >= position.character {
+            byte_end = byte_idx;
+            break;
+        }
+        utf16_seen += ch.len_utf16() as u32;
+    }
+    let prefix = &line[..byte_end];
+    let trimmed = prefix.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    let at_byte = trimmed.strip_suffix('@')?.len();
+    let at_utf16 = line[..at_byte].encode_utf16().count() as u32;
+    Some(Range::new(Position::new(position.line, at_utf16), position))
+}
+
+fn attach_at_prefix_text_edits(source: &str, position: Position, items: &mut [CompletionItem]) {
+    let Some(range) = at_prefix_replace_range(source, position) else {
+        return;
+    };
+    for item in items {
+        let new_text = item.insert_text.as_deref().unwrap_or(&item.label);
+        if new_text.starts_with('@') {
+            item.text_edit = Some(CompletionTextEdit::Edit(TextEdit {
+                range,
+                new_text: new_text.to_owned(),
+            }));
+        }
     }
 }
 

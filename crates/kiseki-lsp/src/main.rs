@@ -4,23 +4,79 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use kiseki_lsp::{
-    complete_dmk, complete_world, diagnose_dmk_with_path, diagnose_world, goto_definition_dmk,
-    hover_dmk_with_path, hover_world, signature_help_dmk,
+    LanguageKind, SemanticTokenKind, complete_dmk, complete_world, diagnose_dmk_with_path,
+    diagnose_world, goto_definition_dmk, hover_dmk_with_path, hover_world, semantic_tokens,
+    signature_help_dmk,
 };
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability, InitializeParams,
-    InitializeResult, InitializedParams, OneOf, ServerCapabilities, ServerInfo, SignatureHelp,
-    SignatureHelpOptions, SignatureHelpParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    Url,
+    InitializeResult, InitializedParams, OneOf, SemanticToken, SemanticTokenType, SemanticTokens,
+    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
+    SignatureHelp, SignatureHelpOptions, SignatureHelpParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, Url,
 };
 use tower_lsp::{Client, LanguageServer, LspService, Server};
 
 struct KisekiLspBackend {
     client: Client,
     documents: RwLock<HashMap<Url, String>>,
+}
+
+const SEMANTIC_TOKEN_TYPES: [SemanticTokenType; 7] = [
+    SemanticTokenType::COMMENT,
+    SemanticTokenType::KEYWORD,
+    SemanticTokenType::STRING,
+    SemanticTokenType::NUMBER,
+    SemanticTokenType::TYPE,
+    SemanticTokenType::PROPERTY,
+    SemanticTokenType::FUNCTION,
+];
+
+const fn semantic_token_type_index(kind: SemanticTokenKind) -> u32 {
+    match kind {
+        SemanticTokenKind::Comment => 0,
+        SemanticTokenKind::Keyword => 1,
+        SemanticTokenKind::String => 2,
+        SemanticTokenKind::Number => 3,
+        SemanticTokenKind::Title => 4,
+        SemanticTokenKind::Attr => 5,
+        SemanticTokenKind::Built => 6,
+    }
+}
+
+fn encode_semantic_tokens(source: &str, lang: LanguageKind) -> Vec<SemanticToken> {
+    let spans = semantic_tokens(source, lang);
+    let mut data = Vec::with_capacity(spans.len());
+    let mut prev_line = 0u32;
+    let mut prev_start = 0u32;
+
+    for span in spans {
+        let length = span.end_col.saturating_sub(span.start_col);
+        if length == 0 {
+            continue;
+        }
+        let delta_line = span.line.saturating_sub(prev_line);
+        let delta_start = if delta_line == 0 {
+            span.start_col.saturating_sub(prev_start)
+        } else {
+            span.start_col
+        };
+        prev_line = span.line;
+        prev_start = span.start_col;
+        data.push(SemanticToken {
+            delta_line,
+            delta_start,
+            length,
+            token_type: semantic_token_type_index(span.kind),
+            token_modifiers_bitset: 0,
+        });
+    }
+
+    data
 }
 
 impl KisekiLspBackend {
@@ -77,6 +133,19 @@ impl LanguageServer for KisekiLspBackend {
                 }),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 definition_provider: Some(OneOf::Left(true)),
+                semantic_tokens_provider: Some(
+                    SemanticTokensServerCapabilities::SemanticTokensOptions(
+                        SemanticTokensOptions {
+                            legend: SemanticTokensLegend {
+                                token_types: SEMANTIC_TOKEN_TYPES.to_vec(),
+                                token_modifiers: Vec::new(),
+                            },
+                            full: Some(SemanticTokensFullOptions::Bool(true)),
+                            range: None,
+                            ..SemanticTokensOptions::default()
+                        },
+                    ),
+                ),
                 ..ServerCapabilities::default()
             },
             server_info: Some(ServerInfo {
@@ -179,6 +248,26 @@ impl LanguageServer for KisekiLspBackend {
             return Ok(None);
         };
         Ok(goto_definition_dmk(&text, uri, pos).map(GotoDefinitionResponse::Scalar))
+    }
+
+    async fn semantic_tokens_full(
+        &self,
+        params: SemanticTokensParams,
+    ) -> Result<Option<SemanticTokensResult>> {
+        let uri = &params.text_document.uri;
+        let Some(text) = self.get_doc(uri) else {
+            return Ok(None);
+        };
+        let lang = if uri.path().ends_with(".world") {
+            LanguageKind::World
+        } else {
+            LanguageKind::Dmk
+        };
+        let data = encode_semantic_tokens(&text, lang);
+        Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
+            result_id: None,
+            data,
+        })))
     }
 }
 

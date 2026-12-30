@@ -4,6 +4,7 @@
   "scopeName": "source.dmk",
   "patterns": [
     { "include": "#comments" },
+    { "include": "#strings" },
     { "include": "#annotations" },
     { "include": "#declarations" },
     { "include": "#trigger-events" },
@@ -17,7 +18,38 @@
     "comments": {
       "patterns": [
         {
-          "match": "(//\\s*)(@(?:world|shader|texture|param|tag|anchor))(\\s+\\S+)?(.*)$",
+          "match": "(//\\s*)(@texture)(?:\\s+(\\S+))?(?:\\s+(\\S+))?(?:\\s+(billboard|quad|sphere)\\b)?(.*)$",
+          "captures": {
+            "1": { "name": "comment.line.double-slash.dmk" },
+            "2": { "name": "keyword.control.directive.dmk" },
+            "3": { "name": "entity.name.type.dmk" },
+            "4": { "name": "string.unquoted.dmk" },
+            "5": { "name": "support.function.dmk" },
+            "6": { "name": "comment.line.double-slash.dmk" }
+          }
+        },
+        {
+          "match": "(//\\s*)(@param)(?:\\s+(\\S+))?(?:\\s+(\\S+))?(.*)$",
+          "captures": {
+            "1": { "name": "comment.line.double-slash.dmk" },
+            "2": { "name": "keyword.control.directive.dmk" },
+            "3": { "name": "variable.other.property.dmk" },
+            "4": { "name": "constant.numeric.dmk" },
+            "5": { "name": "comment.line.double-slash.dmk" }
+          }
+        },
+        {
+          "match": "(//\\s*)(@(?:tag|anchor))(?:\\s+(\\S+))?(?:\\s+(\\S+))?(.*)$",
+          "captures": {
+            "1": { "name": "comment.line.double-slash.dmk" },
+            "2": { "name": "keyword.control.directive.dmk" },
+            "3": { "name": "entity.name.type.dmk" },
+            "4": { "name": "variable.other.property.dmk" },
+            "5": { "name": "comment.line.double-slash.dmk" }
+          }
+        },
+        {
+          "match": "(//\\s*)(@(?:world|shader))(?:\\s+(\\S+))?(.*)$",
           "captures": {
             "1": { "name": "comment.line.double-slash.dmk" },
             "2": { "name": "keyword.control.directive.dmk" },
@@ -28,6 +60,14 @@
         {
           "name": "comment.line.double-slash.dmk",
           "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.dmk",
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\""
         }
       ]
     },
@@ -65,7 +105,7 @@
     "trigger-events": {
       "patterns": [
         {
-          "match": "\\b(on)\\s+(wall_hit|spawn)\\b",
+          "match": "\\b(on)\\s+(wall_hit|spawn|expire)\\b",
           "captures": {
             "1": { "name": "keyword.control.dmk" },
             "2": { "name": "support.function.trigger.dmk" }
@@ -127,12 +167,8 @@
     "numbers": {
       "patterns": [
         {
-          "name": "string.quoted.double.dmk",
-          "match": "\"(?:[^\"\\\\]|\\\\.)*\""
-        },
-        {
           "name": "constant.numeric.dmk",
-          "match": "-?\\b\\d+(?:\\.\\d+)?\\b"
+          "match": "\\b\\d+(?:\\.\\d+)?\\b"
         }
       ]
     },
