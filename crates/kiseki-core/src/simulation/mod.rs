@@ -157,6 +157,9 @@ pub struct SimulationWorld {
     /// Dense 64-bit-per-triggered-unit fired-rule bitset indexed by dense trigger slot.
     fired_rules_mask: Vec<u64>,
     fired_rules_overflow: HashSet<(UnitId, usize)>,
+    /// Per-trigger-slot watermark `(tail_seg_id, last_probed_t)` so `eval_proximity` advances
+    /// incrementally (`O(T)`) across frames instead of re-scanning from `seg.t_start` (`O(T^2)`).
+    proximity_checked: Vec<(SegmentId, SimTime)>,
 }
 
 impl Default for SimulationWorld {
@@ -185,6 +188,7 @@ impl Default for SimulationWorld {
             unit_in_zone_mask: Vec::new(),
             fired_rules_mask: Vec::new(),
             fired_rules_overflow: HashSet::new(),
+            proximity_checked: Vec::new(),
         }
     }
 }
@@ -1008,6 +1012,12 @@ impl SimulationWorld {
                 time: t,
                 context: "SimulationWorld::record_entity_snapshot",
             });
+        }
+        // Rewind any proximity watermark beyond `t` so newly arrived entity poses at `t` are re-probed.
+        for &mut (_, ref mut checked_t) in &mut self.proximity_checked {
+            if *checked_t > t {
+                *checked_t = t;
+            }
         }
         if !snapshot.tag.is_empty() {
             let auto_bit = self.tag_bit(&snapshot.tag);

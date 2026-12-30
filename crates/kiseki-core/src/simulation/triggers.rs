@@ -72,6 +72,8 @@ const MAX_PROXIMITY_TRANSITIONS: u32 = 8;
 const EXIT_HYSTERESIS: f64 = 0.15;
 const PROXIMITY_SAMPLE_STEP: f64 = 0.04;
 
+type ProximityWatermark = (usize, SegmentId, SimTime);
+
 struct PendingTriggerEvent {
     t: SimTime,
     unit: UnitId,
@@ -144,7 +146,16 @@ impl SimulationWorld {
             BinaryHeap::with_capacity(self.trigger_units.len());
         for i in 0..self.trigger_units.len() {
             let unit = self.trigger_units[i];
-            if let Some(ev) = self.earliest_event_for_unit(unit, t_horizon, env, barrier, cfg)? {
+            let (ev_opt, prox_watermark) =
+                self.earliest_event_for_unit(unit, t_horizon, env, barrier, cfg)?;
+            if let Some((slot, seg_id, checked_t)) = prox_watermark {
+                if slot >= self.proximity_checked.len() {
+                    self.proximity_checked
+                        .resize(slot + 1, (SegmentId(u32::MAX), f64::NEG_INFINITY));
+                }
+                self.proximity_checked[slot] = (seg_id, checked_t);
+            }
+            if let Some(ev) = ev_opt {
                 heap.push(MinPendingEvent(ev));
             }
         }
@@ -160,9 +171,16 @@ impl SimulationWorld {
             self.apply_trigger_event(ev, env, replay)?;
             total_fired += 1;
 
-            if let Some(next_ev) =
-                self.earliest_event_for_unit(affected_unit, t_horizon, env, barrier, cfg)?
-            {
+            let (next_ev_opt, prox_watermark) =
+                self.earliest_event_for_unit(affected_unit, t_horizon, env, barrier, cfg)?;
+            if let Some((slot, seg_id, checked_t)) = prox_watermark {
+                if slot >= self.proximity_checked.len() {
+                    self.proximity_checked
+                        .resize(slot + 1, (SegmentId(u32::MAX), f64::NEG_INFINITY));
+                }
+                self.proximity_checked[slot] = (seg_id, checked_t);
+            }
+            if let Some(next_ev) = next_ev_opt {
                 heap.push(MinPendingEvent(next_ev));
             }
         }
@@ -177,18 +195,39 @@ impl SimulationWorld {
         env: &E,
         barrier: &mut WallBarrier,
         cfg: &AdvancementConfig,
-    ) -> Result<Option<PendingTriggerEvent>, CoreError> {
+    ) -> Result<(Option<PendingTriggerEvent>, Option<ProximityWatermark>), CoreError> {
         let Some(win) = self.unit_tail_window(unit, t_horizon)? else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let rules = self.unit_triggers(unit);
         if rules.is_empty() {
-            return Ok(None);
+            return Ok((None, None));
         }
         let mut best: Option<PendingTriggerEvent> = None;
+        let mut prox_watermark: Option<(usize, SegmentId, SimTime)> = None;
         for (rule_idx, rule) in rules.iter().enumerate() {
             let candidate =
                 self.evaluate_single_rule(&win, rule_idx, rule, env, barrier, cfg)?;
+            if candidate.is_none()
+                && matches!(rule, TriggerRule::Proximity { .. })
+                && let Some(slot) = self.trigger_slot(unit)
+            {
+                // Advance watermark only to the last grid step `< win.seg_end` actually probed
+                // (`t_start + k * PROXIMITY_SAMPLE_STEP`), so high-FPS calls (`dt < 0.04s`)
+                // probe the exact same sample timestamps as a single-shot horizon call.
+                let steps = ((win.seg_end - win.seg.t_start) / PROXIMITY_SAMPLE_STEP).floor();
+                if steps >= 1.0 {
+                    let last_probed = win.seg.t_start + steps * PROXIMITY_SAMPLE_STEP;
+                    let snapped = if last_probed >= win.seg_end {
+                        win.seg.t_start + (steps - 1.0) * PROXIMITY_SAMPLE_STEP
+                    } else {
+                        last_probed
+                    };
+                    if snapped > win.seg.t_start {
+                        prox_watermark = Some((slot, win.tail_seg_id, snapped));
+                    }
+                }
+            }
             if let Some(ev) = candidate
                 && best
                     .as_ref()
@@ -197,7 +236,10 @@ impl SimulationWorld {
                 best = Some(ev);
             }
         }
-        Ok(best)
+        if best.is_some() {
+            prox_watermark = None;
+        }
+        Ok((best, prox_watermark))
     }
 
     fn unit_tail_window(
@@ -520,7 +562,15 @@ impl SimulationWorld {
         };
         let thresh_sq = thresh * thresh;
 
-        let mut probe_t = win.seg.t_start + PROXIMITY_SAMPLE_STEP;
+        let start_from = self
+            .trigger_slot(win.unit)
+            .and_then(|slot| self.proximity_checked.get(slot).copied())
+            .filter(|&(seg_id, _)| seg_id == win.tail_seg_id)
+            .map_or(win.seg.t_start, |(_, checked_t)| checked_t.max(win.seg.t_start));
+        let mut probe_t = start_from + PROXIMITY_SAMPLE_STEP;
+        if probe_t >= win.seg_end {
+            return Ok(None);
+        }
         let mut found_t: Option<SimTime> = None;
         while probe_t < win.seg_end {
             let up = self.eval_segment_position(win.unit, win.tail_seg_id, probe_t)?;
