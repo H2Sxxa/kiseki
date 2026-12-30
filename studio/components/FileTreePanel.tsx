@@ -3,10 +3,12 @@ import {
   Clipboard,
   effect,
   keymap,
+  linkedSignal,
   platform,
   Scroll,
   signal,
   Text,
+  untracked,
   View,
 } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
@@ -102,6 +104,7 @@ import {
   buildWorkspaceDisambiguators,
   collectAllDirPaths,
   computeRelativePath,
+  type CreateDraft,
   flattenVisibleTree,
   type FlatRow,
 } from "./fileTreeModel";
@@ -118,11 +121,6 @@ type RenameTarget =
   | { kind: "dir"; path: string }
   | { kind: "asset"; path: string };
 
-type CreateDraft = {
-  kind: "file" | "dir";
-  parentDir: string;
-};
-
 type CutItem =
   | { kind: "file"; index: number; label: string }
   | { kind: "dir"; path: string; label: string }
@@ -132,6 +130,15 @@ function fileKindIcon(kind: ResourceKind): string {
   if (kind === "dmk") return CODE;
   if (kind === "world") return PUBLIC;
   return AUTO_AWESOME;
+}
+
+function draftKindIcon(kind: "file" | "dir", rawName: string): string {
+  if (kind === "dir") return FOLDER;
+  const trimmed = rawName.trim().toLowerCase();
+  if (trimmed.endsWith(".world")) return PUBLIC;
+  if (trimmed.endsWith(".wgsl")) return AUTO_AWESOME;
+  if (trimmed.endsWith(".dmk")) return CODE;
+  return NOTE_ADD;
 }
 
 function fileKindDotColor(kind: ResourceKind): string {
@@ -153,6 +160,7 @@ function leafNameOf(relPath: string): string {
 function rowKey(row: FlatRow): string {
   if (row.type === "dir") return `dir:${row.path}`;
   if (row.type === "asset") return `asset:${row.path}`;
+  if (row.type === "create") return `create:${row.kind}:${row.parentDir}`;
   return `file:${row.file.relPath}`;
 }
 
@@ -162,14 +170,6 @@ function rowKey(row: FlatRow): string {
  * Collapse All, Reveal in File Explorer (desktop), Reveal Active File, and delete confirmation.
  */
 export function FileTreePanel() {
-  const collapsedDirs = signal<Set<string>>(new Set());
-  const renameTarget = signal<RenameTarget | null>(null);
-  const renameDraft = signal("");
-  const createDraft = signal<CreateDraft | null>(null);
-  const createInput = signal("");
-  const cutItem = signal<CutItem | null>(null);
-  const selectedRowKey = signal<string | null>(null);
-
   // Global Ctrl+Z / Cmd+Z undo for deleted files/folders when not editing text in Editor/Input.
   keymap.bind(
     "mod+z",
@@ -195,37 +195,62 @@ export function FileTreePanel() {
       workspaceDirs(),
     );
 
-  const visibleRows = () => flattenVisibleTree(treeNodes(), collapsedDirs());
-
-  // Reset UI states when switching workspaces.
-  effect(() => {
+  // Reset UI states when switching workspaces, and expand collapsed ancestors when active file changes.
+  let currentCollapsed = new Set<string>();
+  const collapsedDirs = linkedSignal<Set<string>>(() => {
     const wsPath = workspacePath();
+    const curIdx = activeFileIndex();
+
     if (wsPath !== lastWorkspacePath) {
       lastWorkspacePath = wsPath;
-      collapsedDirs.set(new Set());
-      cutItem.set(null);
-      createDraft.set(null);
-      renameTarget.set(null);
+      lastActiveFile = curIdx;
+      currentCollapsed = new Set();
+      return currentCollapsed;
     }
+
+    if (curIdx !== lastActiveFile) {
+      lastActiveFile = curIdx;
+      const active = untracked(workspaceFiles)[curIdx];
+      if (active) {
+        const ancestors = ancestorDirPaths(
+          untracked(treeNodes),
+          active.relPath || active.name,
+        );
+        if (ancestors.some((a) => currentCollapsed.has(a))) {
+          const next = new Set(currentCollapsed);
+          for (const a of ancestors) next.delete(a);
+          currentCollapsed = next;
+          return currentCollapsed;
+        }
+      }
+    }
+
+    return currentCollapsed;
   });
 
-  // Reveal Active File: automatically expand collapsed ancestor directories when active file changes.
-  effect(() => {
-    const curIdx = activeFileIndex();
-    const files = workspaceFiles();
-    if (curIdx === lastActiveFile) return;
-    lastActiveFile = curIdx;
-    const active = files[curIdx];
-    if (!active) return;
-    const ancestors = ancestorDirPaths(treeNodes(), active.relPath || active.name);
-    if (ancestors.length === 0) return;
-    const cur = collapsedDirs();
-    if (ancestors.some((a) => cur.has(a))) {
-      const next = new Set(cur);
-      for (const a of ancestors) next.delete(a);
-      collapsedDirs.set(next);
-    }
+  const setCollapsedDirs = (next: Set<string>) => {
+    currentCollapsed = next;
+    collapsedDirs.set(next);
+  };
+
+  const renameTarget = linkedSignal<RenameTarget | null>(() => {
+    workspacePath();
+    return null;
   });
+  const renameDraft = signal("");
+  const createDraft = linkedSignal<CreateDraft | null>(() => {
+    workspacePath();
+    return null;
+  });
+  const createInput = signal("");
+  const cutItem = linkedSignal<CutItem | null>(() => {
+    workspacePath();
+    return null;
+  });
+  const selectedRowKey = signal<string | null>(null);
+
+  const visibleRows = () =>
+    flattenVisibleTree(treeNodes(), collapsedDirs(), createDraft());
 
   // Keep M3E sliding highlight pill aligned with the active file row.
   effect(() => {
@@ -258,12 +283,12 @@ export function FileTreePanel() {
     const next = new Set(collapsedDirs());
     if (next.has(dirPath)) next.delete(dirPath);
     else next.add(dirPath);
-    collapsedDirs.set(next);
+    setCollapsedDirs(next);
   };
 
   const collapseAllDirs = () => {
     const all = collectAllDirPaths(treeNodes());
-    collapsedDirs.set(new Set(all));
+    setCollapsedDirs(new Set(all));
   };
 
   const openFileInEditor = (idx: number) => {
@@ -306,12 +331,23 @@ export function FileTreePanel() {
     copyPathToClipboard(pathToCopy);
   };
 
+  const targetDirForHeaderCreate = (): string => {
+    const key = selectedRowKey();
+    if (!key) return "";
+    if (key.startsWith("dir:")) return key.slice(4);
+    if (key.startsWith("file:")) return parentDirOf(key.slice(5));
+    if (key.startsWith("asset:")) return parentDirOf(key.slice(6));
+    return "";
+  };
+
   const beginCreate = (kind: "file" | "dir", parentDir: string) => {
     renameTarget.set(null);
     if (parentDir) {
+      const ancestors = ancestorDirPaths(treeNodes(), parentDir);
       const next = new Set(collapsedDirs());
       next.delete(parentDir);
-      collapsedDirs.set(next);
+      for (const a of ancestors) next.delete(a);
+      setCollapsedDirs(next);
     }
     createDraft.set({ kind, parentDir });
     createInput.set("");
@@ -431,13 +467,13 @@ export function FileTreePanel() {
       } else if (e.key === "Enter") {
         if (row.type === "dir") toggleDir(row.path);
         else if (row.type === "file") openFileInEditor(row.fileIndex);
-        else copyRelativeToActiveDmk(row.path);
+        else if (row.type === "asset") copyRelativeToActiveDmk(row.path);
       } else if (e.key === "F2") {
         if (row.type === "file") {
           beginRename({ kind: "file", index: row.fileIndex }, row.file.name);
         } else if (row.type === "dir") {
           beginRename({ kind: "dir", path: row.path }, leafNameOf(row.path));
-        } else {
+        } else if (row.type === "asset") {
           beginRename({ kind: "asset", path: row.path }, row.name);
         }
       } else if (e.key === "Delete") {
@@ -558,14 +594,36 @@ export function FileTreePanel() {
         </Tooltip>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 1 }}>
-          <IconButton
-            accessibilityLabel={t("fileTree.collapseAll")}
-            variant="text"
-            size={26}
-            onPress={collapseAllDirs}
-          >
-            <Icon source={UNFOLD_LESS} size={15} />
-          </IconButton>
+          <Tooltip text={t("fileTree.menu.newFile")} placement="bottom">
+            <IconButton
+              accessibilityLabel={t("fileTree.menu.newFile")}
+              variant="text"
+              size={26}
+              onPress={() => beginCreate("file", targetDirForHeaderCreate())}
+            >
+              <Icon source={NOTE_ADD} size={15} />
+            </IconButton>
+          </Tooltip>
+          <Tooltip text={t("fileTree.menu.newFolder")} placement="bottom">
+            <IconButton
+              accessibilityLabel={t("fileTree.menu.newFolder")}
+              variant="text"
+              size={26}
+              onPress={() => beginCreate("dir", targetDirForHeaderCreate())}
+            >
+              <Icon source={CREATE_NEW_FOLDER} size={15} />
+            </IconButton>
+          </Tooltip>
+          <Tooltip text={t("fileTree.collapseAll")} placement="bottom">
+            <IconButton
+              accessibilityLabel={t("fileTree.collapseAll")}
+              variant="text"
+              size={26}
+              onPress={collapseAllDirs}
+            >
+              <Icon source={UNFOLD_LESS} size={15} />
+            </IconButton>
+          </Tooltip>
           {!isDesktop ? (
             <View style={{ flexDirection: "row", gap: 1 }}>
               <IconButton
@@ -586,74 +644,20 @@ export function FileTreePanel() {
               </IconButton>
             </View>
           ) : null}
-          <IconButton
-            accessibilityLabel={t("fileTree.refresh")}
-            variant="text"
-            size={26}
-            onPress={refreshWorkspaceFiles}
-          >
-            <Icon source={REFRESH} size={15} />
-          </IconButton>
+          <Tooltip text={t("fileTree.refresh")} placement="bottom">
+            <IconButton
+              accessibilityLabel={t("fileTree.refresh")}
+              variant="text"
+              size={26}
+              onPress={refreshWorkspaceFiles}
+            >
+              <Icon source={REFRESH} size={15} />
+            </IconButton>
+          </Tooltip>
         </View>
       </View>
 
       <Divider />
-
-      {/* Inline New File / New Folder Input Bar */}
-      {() => {
-        const draft = createDraft();
-        if (!draft) return null;
-        return (
-          <View
-            style={{
-              paddingLeft: 10,
-              paddingRight: 10,
-              paddingTop: 6,
-              paddingBottom: 4,
-              gap: 4,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Icon
-                source={draft.kind === "dir" ? CREATE_NEW_FOLDER : NOTE_ADD}
-                size={15}
-                color="primary"
-              />
-              <Text
-                class="truncate text-m3-on-surface-variant"
-                style={{ fontSize: 11, flex: 1 }}
-              >
-                {draft.parentDir ? `${draft.parentDir}/` : "/"}
-              </Text>
-            </View>
-            <Input
-              value={createInput()}
-              placeholder={
-                draft.kind === "dir"
-                  ? t("fileTree.newFolderPlaceholder")
-                  : t("fileTree.newFilePlaceholder")
-              }
-              autoFocus
-              submitBehavior="submit"
-              class="bg-m3-surface-container-highest text-m3-on-surface outline outline-1 outline-m3-primary"
-              onChange={({ value }) => createInput.set(value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") cancelCreate();
-                else if (e.key === "Enter") commitCreate();
-              }}
-              onSubmit={commitCreate}
-              onBlur={cancelCreate}
-              style={{
-                height: 26,
-                fontSize: 12,
-                borderRadius: 12,
-                paddingLeft: 10,
-                paddingRight: 10,
-              }}
-            />
-          </View>
-        );
-      }}
 
       {/* Real Directory Tree with Compact Folders */}
       <ContextMenu
@@ -723,6 +727,67 @@ export function FileTreePanel() {
                   const padLeft = INDENT_BASE + row.depth * INDENT_STEP;
                   const key = rowKey(row);
 
+                  if (row.type === "create") {
+                    const leftOffset =
+                      row.kind === "dir" ? padLeft : padLeft + 10;
+                    return (
+                      <View
+                        style={{
+                          height: ROW_H,
+                          paddingLeft: leftOffset,
+                          paddingRight: 4,
+                          flexDirection: "row",
+                          alignItems: "center",
+                        }}
+                      >
+                        <View
+                          class="bg-m3-surface-container-highest border border-m3-primary"
+                          style={{
+                            flex: 1,
+                            height: 26,
+                            borderRadius: 8,
+                            paddingLeft: 8,
+                            paddingRight: 8,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          {() => (
+                            <Icon
+                              source={draftKindIcon(row.kind, createInput())}
+                              size={15}
+                              color="primary"
+                            />
+                          )}
+                          <Input
+                            value={createInput()}
+                            placeholder={
+                              row.kind === "dir"
+                                ? t("fileTree.newFolderPlaceholder")
+                                : t("fileTree.newFilePlaceholder")
+                            }
+                            autoFocus
+                            submitBehavior="submit"
+                            class="text-m3-on-surface"
+                            onChange={({ value }) => createInput.set(value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") cancelCreate();
+                              else if (e.key === "Enter") commitCreate();
+                            }}
+                            onSubmit={commitCreate}
+                            onBlur={cancelCreate}
+                            style={{
+                              flex: 1,
+                              height: 22,
+                              fontSize: 12,
+                            }}
+                          />
+                        </View>
+                      </View>
+                    );
+                  }
+
                   if (row.type === "dir") {
                     const isRenaming =
                       renaming?.kind === "dir" && renaming.path === row.path;
@@ -735,35 +800,45 @@ export function FileTreePanel() {
                           style={{
                             height: ROW_H,
                             paddingLeft: padLeft,
-                            paddingRight: 8,
+                            paddingRight: 4,
                             flexDirection: "row",
                             alignItems: "center",
-                            gap: 6,
                           }}
                         >
-                          <Icon source={FOLDER} size={15} color="primary" />
-                          <Input
-                            value={renameDraft()}
-                            autoFocus
-                            selectTextOnFocus
-                            submitBehavior="submit"
-                            class="bg-m3-surface-container-highest text-m3-on-surface outline outline-1 outline-m3-primary"
-                            onChange={({ value }) => renameDraft.set(value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Escape") cancelRename();
-                              else if (e.key === "Enter") commitRename();
-                            }}
-                            onSubmit={commitRename}
-                            onBlur={commitRename}
+                          <View
+                            class="bg-m3-surface-container-highest border border-m3-primary"
                             style={{
                               flex: 1,
-                              height: 24,
-                              fontSize: 12,
-                              borderRadius: 12,
+                              height: 26,
+                              borderRadius: 8,
                               paddingLeft: 8,
                               paddingRight: 8,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 6,
                             }}
-                          />
+                          >
+                            <Icon source={FOLDER} size={15} color="primary" />
+                            <Input
+                              value={renameDraft()}
+                              autoFocus
+                              selectTextOnFocus
+                              submitBehavior="submit"
+                              class="text-m3-on-surface"
+                              onChange={({ value }) => renameDraft.set(value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") cancelRename();
+                                else if (e.key === "Enter") commitRename();
+                              }}
+                              onSubmit={commitRename}
+                              onBlur={commitRename}
+                              style={{
+                                flex: 1,
+                                height: 22,
+                                fontSize: 12,
+                              }}
+                            />
+                          </View>
                         </View>
                       );
                     }
@@ -895,35 +970,45 @@ export function FileTreePanel() {
                           style={{
                             height: ROW_H,
                             paddingLeft: padLeft + 10,
-                            paddingRight: 8,
+                            paddingRight: 4,
                             flexDirection: "row",
                             alignItems: "center",
-                            gap: 7,
                           }}
                         >
-                          <Icon source={IMAGE} size={15} color="primary" />
-                          <Input
-                            value={renameDraft()}
-                            autoFocus
-                            selectTextOnFocus
-                            submitBehavior="submit"
-                            class="bg-m3-surface-container-highest text-m3-on-surface outline outline-1 outline-m3-primary"
-                            onChange={({ value }) => renameDraft.set(value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Escape") cancelRename();
-                              else if (e.key === "Enter") commitRename();
-                            }}
-                            onSubmit={commitRename}
-                            onBlur={commitRename}
+                          <View
+                            class="bg-m3-surface-container-highest border border-m3-primary"
                             style={{
                               flex: 1,
-                              height: 24,
-                              fontSize: 12,
-                              borderRadius: 12,
+                              height: 26,
+                              borderRadius: 8,
                               paddingLeft: 8,
                               paddingRight: 8,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 6,
                             }}
-                          />
+                          >
+                            <Icon source={IMAGE} size={15} color="primary" />
+                            <Input
+                              value={renameDraft()}
+                              autoFocus
+                              selectTextOnFocus
+                              submitBehavior="submit"
+                              class="text-m3-on-surface"
+                              onChange={({ value }) => renameDraft.set(value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") cancelRename();
+                                else if (e.key === "Enter") commitRename();
+                              }}
+                              onSubmit={commitRename}
+                              onBlur={commitRename}
+                              style={{
+                                flex: 1,
+                                height: 22,
+                                fontSize: 12,
+                              }}
+                            />
+                          </View>
                         </View>
                       );
                     }
@@ -1039,35 +1124,45 @@ export function FileTreePanel() {
                         style={{
                           height: ROW_H,
                           paddingLeft: padLeft + 10,
-                          paddingRight: 8,
+                          paddingRight: 4,
                           flexDirection: "row",
                           alignItems: "center",
-                          gap: 7,
                         }}
                       >
-                        <Icon source={icon} size={15} color="primary" />
-                        <Input
-                          value={renameDraft()}
-                          autoFocus
-                          selectTextOnFocus
-                          submitBehavior="submit"
-                          class="bg-m3-surface-container-highest text-m3-on-surface outline outline-1 outline-m3-primary"
-                          onChange={({ value }) => renameDraft.set(value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") cancelRename();
-                            else if (e.key === "Enter") commitRename();
-                          }}
-                          onSubmit={commitRename}
-                          onBlur={commitRename}
+                        <View
+                          class="bg-m3-surface-container-highest border border-m3-primary"
                           style={{
                             flex: 1,
-                            height: 24,
-                            fontSize: 12,
-                            borderRadius: 12,
+                            height: 26,
+                            borderRadius: 8,
                             paddingLeft: 8,
                             paddingRight: 8,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
                           }}
-                        />
+                        >
+                          <Icon source={icon} size={15} color="primary" />
+                          <Input
+                            value={renameDraft()}
+                            autoFocus
+                            selectTextOnFocus
+                            submitBehavior="submit"
+                            class="text-m3-on-surface"
+                            onChange={({ value }) => renameDraft.set(value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") cancelRename();
+                              else if (e.key === "Enter") commitRename();
+                            }}
+                            onSubmit={commitRename}
+                            onBlur={commitRename}
+                            style={{
+                              flex: 1,
+                              height: 22,
+                              fontSize: 12,
+                            }}
+                          />
+                        </View>
                       </View>
                     );
                   }

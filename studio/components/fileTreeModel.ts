@@ -24,10 +24,16 @@ export interface AssetFileNode {
 
 export type TreeNode = DirNode | CodeFileNode | AssetFileNode;
 
+export interface CreateDraft {
+  kind: "file" | "dir";
+  parentDir: string;
+}
+
 export type FlatRow =
   | { type: "dir"; depth: number; label: string; path: string; collapsed: boolean }
   | { type: "file"; depth: number; file: FileSummary; fileIndex: number }
-  | { type: "asset"; depth: number; name: string; path: string };
+  | { type: "asset"; depth: number; name: string; path: string }
+  | { type: "create"; depth: number; kind: "file" | "dir"; parentDir: string };
 
 /** Computes a POSIX relative path (`./...` or `../...`) from `fromFileRel` to `targetRel`. */
 export function computeRelativePath(fromFileRel: string, targetRel: string): string {
@@ -155,42 +161,77 @@ export function buildCompactFileTree(
   return sortAndCompact(root.children);
 }
 
-/** Flattens visible tree nodes into fixed-height render rows. */
+/** Flattens visible tree nodes into fixed-height render rows, optionally inserting an inline create row. */
 export function flattenVisibleTree(
   nodes: TreeNode[],
   collapsed: Set<string>,
-  depth = 0,
-  out: FlatRow[] = [],
+  createDraft: CreateDraft | null = null,
 ): FlatRow[] {
-  for (const node of nodes) {
-    if (node.type === "dir") {
-      const isCollapsed = collapsed.has(node.path);
-      out.push({
-        type: "dir",
-        depth,
-        label: node.label,
-        path: node.path,
-        collapsed: isCollapsed,
-      });
-      if (!isCollapsed) {
-        flattenVisibleTree(node.children, collapsed, depth + 1, out);
-      }
-    } else if (node.type === "file") {
-      out.push({
-        type: "file",
-        depth,
-        file: node.file,
-        fileIndex: node.fileIndex,
-      });
-    } else {
-      out.push({
-        type: "asset",
-        depth,
-        name: node.name,
-        path: node.path,
-      });
-    }
+  const out: FlatRow[] = [];
+  let insertedCreate = false;
+
+  const pushCreateRow = (depth: number) => {
+    if (!createDraft || insertedCreate) return;
+    insertedCreate = true;
+    out.push({
+      type: "create",
+      depth,
+      kind: createDraft.kind,
+      parentDir: createDraft.parentDir,
+    });
+  };
+
+  if (createDraft && createDraft.parentDir === "") {
+    pushCreateRow(0);
   }
+
+  const walk = (list: TreeNode[], depth: number) => {
+    for (const node of list) {
+      if (node.type === "dir") {
+        const isCollapsed = collapsed.has(node.path);
+        out.push({
+          type: "dir",
+          depth,
+          label: node.label,
+          path: node.path,
+          collapsed: isCollapsed,
+        });
+        if (!isCollapsed) {
+          if (createDraft && createDraft.parentDir === node.path) {
+            pushCreateRow(depth + 1);
+          }
+          walk(node.children, depth + 1);
+        }
+      } else if (node.type === "file") {
+        out.push({
+          type: "file",
+          depth,
+          file: node.file,
+          fileIndex: node.fileIndex,
+        });
+      } else {
+        out.push({
+          type: "asset",
+          depth,
+          name: node.name,
+          path: node.path,
+        });
+      }
+    }
+  };
+
+  walk(nodes, 0);
+
+  // Fallback if the target directory wasn't matched (e.g. virtual root or transient path).
+  if (createDraft && !insertedCreate) {
+    out.unshift({
+      type: "create",
+      depth: 0,
+      kind: createDraft.kind,
+      parentDir: createDraft.parentDir,
+    });
+  }
+
   return out;
 }
 
@@ -205,12 +246,13 @@ export function collectAllDirPaths(nodes: TreeNode[], out: string[] = []): strin
   return out;
 }
 
-/** Returns all compacted ancestor directory paths containing `targetFilePath` (for Reveal Active File). */
-export function ancestorDirPaths(nodes: TreeNode[], targetFilePath: string): string[] {
+/** Returns all compacted ancestor directory paths containing `targetPath` (file or directory). */
+export function ancestorDirPaths(nodes: TreeNode[], targetPath: string): string[] {
   const result: string[] = [];
   const walk = (list: TreeNode[]): boolean => {
     for (const node of list) {
-      if (node.type === "file" && node.path === targetFilePath) {
+      if (node.path === targetPath) {
+        if (node.type === "dir") result.push(node.path);
         return true;
       }
       if (node.type === "dir") {
