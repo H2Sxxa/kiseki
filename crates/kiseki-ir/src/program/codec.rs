@@ -13,7 +13,7 @@ use crate::program::codec_triggers::{
 };
 use crate::program::{
     AttachMode, BindingManifest, CurveTemplate, EmitOp, HitPolicy, KIR_HEADER_BYTES, KirProgram,
-    LifecycleEnvelope, PoseMode, ScaleSpec, SpawnInstance,
+    LifecycleEnvelope, PoseMode, ScaleSpec, SpawnInstance, WallPolicy,
 };
 use crate::version::{ProgramHeader, SchemaVersion};
 
@@ -30,6 +30,7 @@ const TRAILER_TAG_POSE_MODE: u8 = 10;
 const TRAILER_TAG_TEMPLATE_SHOT_NAMES: u8 = 11;
 const TRAILER_TAG_TEMPLATE_SCALES: u8 = 12;
 const TRAILER_TAG_TEMPLATE_SPINS: u8 = 13;
+const TRAILER_TAG_TEMPLATE_WALL_POLICY: u8 = 14;
 
 impl KirProgram {
     /// Encodes this program into deterministic little-endian `.kir` binary bytes.
@@ -65,6 +66,7 @@ impl KirProgram {
         encode_shot_name_trailer(&mut out, &self.templates)?;
         encode_scale_trailer(&mut out, &self.templates)?;
         encode_spin_trailer(&mut out, &self.templates)?;
+        encode_wall_policy_trailer(&mut out, &self.templates)?;
 
         let payload_len =
             u32::try_from(out.len() - KIR_HEADER_BYTES).map_err(|_| IrError::InvalidBytecode {
@@ -381,6 +383,22 @@ fn encode_hit_policy_trailer(
     )
 }
 
+fn encode_wall_policy_trailer(
+    payload: &mut Vec<u8>,
+    templates: &[CurveTemplate],
+) -> Result<(), IrError> {
+    encode_indexed_trailer(
+        payload,
+        TRAILER_TAG_TEMPLATE_WALL_POLICY,
+        templates,
+        |tpl| (tpl.wall_policy != WallPolicy::Pass).then_some(tpl.wall_policy),
+        |out, policy| {
+            out.push(policy as u8);
+            Ok(())
+        },
+    )
+}
+
 fn encode_shot_name_trailer(
     payload: &mut Vec<u8>,
     templates: &[CurveTemplate],
@@ -513,6 +531,7 @@ fn decode_templates(cursor: &mut ByteCursor<'_>) -> Result<Vec<CurveTemplate>, I
             color_cycle: None,
             envelope: None,
             hit_policy: HitPolicy::Despawn,
+            wall_policy: WallPolicy::Pass,
             scale: ScaleSpec::IDENTITY,
             spin_rad: 0.0,
             shot_name: None,
@@ -566,7 +585,7 @@ fn decode_trailers(
     burst_ops: &mut Vec<EmitOp>,
     pose: &mut PoseMode,
 ) -> Result<(), IrError> {
-    let mut seen = [false; 14];
+    let mut seen = [false; 15];
     while cursor.remaining() > 0 {
         let tag = cursor.read_u8()?;
         let slot = usize::from(tag);
@@ -599,6 +618,7 @@ fn decode_trailers(
             TRAILER_TAG_TEMPLATE_SHOT_NAMES => decode_shot_name_trailer(cursor, templates)?,
             TRAILER_TAG_TEMPLATE_SCALES => decode_scale_trailer(cursor, templates)?,
             TRAILER_TAG_TEMPLATE_SPINS => decode_spin_trailer(cursor, templates)?,
+            TRAILER_TAG_TEMPLATE_WALL_POLICY => decode_wall_policy_trailer(cursor, templates)?,
             _ => unreachable!(),
         }
     }
@@ -749,6 +769,22 @@ fn decode_hit_policy_trailer(
             });
         }
         tpl.hit_policy = policy;
+        Ok(())
+    })
+}
+
+fn decode_wall_policy_trailer(
+    cursor: &mut ByteCursor<'_>,
+    templates: &mut [CurveTemplate],
+) -> Result<(), IrError> {
+    decode_indexed_trailer(cursor, templates, |cursor, tpl| {
+        let policy = WallPolicy::from_tag(cursor.read_u8()?)?;
+        if tpl.wall_policy != WallPolicy::Pass {
+            return Err(IrError::InvalidBytecode {
+                reason: "duplicate template wall_policy override",
+            });
+        }
+        tpl.wall_policy = policy;
         Ok(())
     })
 }

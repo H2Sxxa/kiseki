@@ -34,7 +34,7 @@ pub use error::CoreError;
 pub use kiseki_ir::{
     AppearancePatch, AttachMode, BindingKind, ColorCycle, ColorCycleMode, HitPolicy,
     LifecycleAction,
-    ProximityKind, TagFilter, TrajectoryPrimitive, TriggerPatch, TriggerRule, Vec3,
+    ProximityKind, TagFilter, TrajectoryPrimitive, TriggerPatch, TriggerRule, Vec3, WallPolicy,
 };
 pub use math::SimTime;
 pub use replay::{

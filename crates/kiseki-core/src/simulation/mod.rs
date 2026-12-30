@@ -379,6 +379,7 @@ impl SimulationWorld {
         self.units.collision_group.push(spec.collision_group);
         self.units.collision_mask.push(spec.collision_mask);
         self.units.hit_policy.push(kiseki_ir::HitPolicy::Despawn);
+        self.units.wall_policy.push(kiseki_ir::WallPolicy::Pass);
         self.cold.push(spec.cold_payload);
         self.mutation_gen = self.mutation_gen.wrapping_add(1);
 

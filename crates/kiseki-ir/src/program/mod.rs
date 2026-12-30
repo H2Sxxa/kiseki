@@ -303,6 +303,28 @@ impl HitPolicy {
     }
 }
 
+/// Per-shot terrain/wall interaction policy declared in `.dmk` (`wall: pass | despawn`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum WallPolicy {
+    /// Passes through solid terrain on both server and client (default for Touhou danmaku).
+    #[default]
+    Pass = 0,
+    /// Despawns upon contacting solid terrain (enables server `WallBarrier` and client wall clipping).
+    Despawn = 1,
+}
+
+impl WallPolicy {
+    pub(crate) fn from_tag(tag: u8) -> Result<Self, IrError> {
+        match tag {
+            0 => Ok(Self::Pass),
+            1 => Ok(Self::Despawn),
+            _ => Err(IrError::InvalidBytecode {
+                reason: "unknown template WallPolicy tag",
+            }),
+        }
+    }
+}
+
 /// Shared curve, SDF, and visual template referenced by one or more [`SpawnInstance`] entries.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveTemplate {
@@ -335,6 +357,8 @@ pub struct CurveTemplate {
     pub envelope: Option<LifecycleEnvelope>,
     /// Entity collision and despawn policy (`Despawn`, `Pierce`, or `None` for pure visual shots).
     pub hit_policy: HitPolicy,
+    /// Terrain/wall interaction policy (`Pass` by default, or `Despawn` on solid impact).
+    pub wall_policy: WallPolicy,
     /// Closed-form dynamic scale (`base` + linear `rate` per second).
     pub scale: ScaleSpec,
     /// Optional visual spin angular velocity around the local forward axis in radians/second (`0.0` = none).
@@ -366,6 +390,7 @@ impl CurveTemplate {
             color_cycle: None,
             envelope: None,
             hit_policy: HitPolicy::Despawn,
+            wall_policy: WallPolicy::Pass,
             scale: ScaleSpec::IDENTITY,
             spin_rad: 0.0,
             shot_name: None,

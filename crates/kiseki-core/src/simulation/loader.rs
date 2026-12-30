@@ -316,6 +316,7 @@ impl SimulationWorld {
             self.units.collision_group.push(spawn.collision_group);
             self.units.collision_mask.push(spawn.collision_mask);
             self.units.hit_policy.push(tpl.hit_policy);
+            self.units.wall_policy.push(tpl.wall_policy);
             self.cold.push(ColdPayload {
                 slots: [prep.shot_name_id, 0, 0, 0],
             });

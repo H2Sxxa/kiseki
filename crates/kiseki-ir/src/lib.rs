@@ -20,7 +20,8 @@ pub use program::{
     BurstTrigger, ColorCycle, ColorCycleMode, CurveTemplate, EmitBranch, EmitOp, HitPolicy,
     KIR_HEADER_BYTES, KirProgram, LifecycleAction, LifecycleEnvelope, MAX_BURST_DEPTH,
     PatternSample, PoseMode, ProximityKind, ScaleSpec, SpawnInstance,
-    SpawnPattern, TagFilter, TriggerPatch, TriggerRule, count_emit_op_instances, pitch_trajectory,
+    SpawnPattern, TagFilter, TriggerPatch, TriggerRule, WallPolicy, count_emit_op_instances,
+    pitch_trajectory,
     rotate_pitch_vec3, rotate_yaw_vec3, sample_pattern,
 };
 pub use sdf::{LipschitzBound, SdfNode, SdfPrimitive, ValidatedSdf};

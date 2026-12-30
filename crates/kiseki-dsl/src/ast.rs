@@ -3,7 +3,7 @@
 pub use kiseki_ir::SpawnPattern;
 use kiseki_ir::{
     AttachMode, BindingKind, ColorCycle, HitPolicy, LifecycleEnvelope, PoseMode, ScaleSpec,
-    TriggerPatch, TriggerRule, Vec3,
+    TriggerPatch, TriggerRule, Vec3, WallPolicy,
 };
 
 /// Static resource, anchor, material, or `main(...)` parameter binding declaration.
@@ -207,6 +207,8 @@ pub struct ShotDecl {
     pub envelope: Option<LifecycleEnvelope>,
     /// Entity collision and despawn policy (`Despawn`, `Pierce`, or `None`).
     pub hit_policy: HitPolicy,
+    /// Terrain/wall interaction policy (`Pass` or `Despawn`).
+    pub wall_policy: WallPolicy,
     /// Closed-form dynamic scale (`base` + linear `rate` per second).
     pub scale: ScaleSpec,
     /// Optional visual spin angular velocity in radians/second (`0.0` = none).

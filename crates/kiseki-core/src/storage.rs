@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use kiseki_ir::{HitPolicy, TrajectoryPrimitive, Vec3, validate_anchor_depth};
+use kiseki_ir::{HitPolicy, TrajectoryPrimitive, Vec3, WallPolicy, validate_anchor_depth};
 
 use crate::appearance::AppearanceProgram;
 use crate::error::CoreError;
@@ -645,6 +645,8 @@ pub struct UnitTable {
     pub collision_mask: Vec<u32>,
     /// Per-unit entity collision & despawn policy (`Despawn`, `Pierce`, or `None`).
     pub hit_policy: Vec<HitPolicy>,
+    /// Per-unit terrain/wall interaction policy (`Pass` or `Despawn`).
+    pub wall_policy: Vec<WallPolicy>,
 }
 
 impl UnitTable {
@@ -674,6 +676,7 @@ impl UnitTable {
         self.collision_group.reserve(additional);
         self.collision_mask.reserve(additional);
         self.hit_policy.reserve(additional);
+        self.wall_policy.reserve(additional);
     }
 
     /// Validates that `unit` exists and returns its dense array index.

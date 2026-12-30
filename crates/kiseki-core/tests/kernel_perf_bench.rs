@@ -47,6 +47,7 @@ fn bench_kernel_hot_paths() {
             color_cycle: None,
             envelope: None,
             hit_policy: kiseki_ir::HitPolicy::default(),
+            wall_policy: kiseki_ir::WallPolicy::default(),
             scale: kiseki_ir::ScaleSpec::IDENTITY,
             spin_rad: 0.0,
             shot_name: None,

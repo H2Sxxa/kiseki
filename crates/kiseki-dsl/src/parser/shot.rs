@@ -1,6 +1,8 @@
 //! Parser for `.dmk` v0.2 pure static `shot` declarations, `cycle(...)`, and `envelope(...)`.
 
-use kiseki_ir::{AttachMode, ColorCycle, ColorCycleMode, HitPolicy, LifecycleEnvelope, ScaleSpec};
+use kiseki_ir::{
+    AttachMode, ColorCycle, ColorCycleMode, HitPolicy, LifecycleEnvelope, ScaleSpec, WallPolicy,
+};
 
 use crate::ast::{SdfExpr, ShotDecl, TrajectoryExpr};
 use crate::error::DslError;
@@ -119,6 +121,7 @@ struct ShotFieldState {
     color_cycle: Option<ColorCycle>,
     envelope: Option<LifecycleEnvelope>,
     hit_policy: HitPolicy,
+    wall_policy: WallPolicy,
     scale: ScaleSpec,
     spin_rad: f32,
     allow_anchor_override: bool,
@@ -140,6 +143,7 @@ impl ShotFieldState {
             color_cycle: inherited.and_then(|b| b.color_cycle),
             envelope: inherited.and_then(|b| b.envelope),
             hit_policy: inherited.map_or(HitPolicy::Despawn, |b| b.hit_policy),
+            wall_policy: inherited.map_or(WallPolicy::Pass, |b| b.wall_policy),
             scale: inherited.map_or(ScaleSpec::IDENTITY, |b| b.scale),
             spin_rad: inherited.map_or(0.0, |b| b.spin_rad),
             allow_anchor_override: inherited.is_some(),
@@ -169,6 +173,7 @@ impl ShotFieldState {
                 self.color_cycle = cycle_opt;
             }
             "hit" => self.hit_policy = parse_hit_policy(value, line_no)?,
+            "wall" => self.wall_policy = parse_wall_policy(value, line_no)?,
             "scale" => {
                 let s = parse_f32(value, line_no, consts)?;
                 if !s.is_finite() || s <= 0.0 {
@@ -302,6 +307,7 @@ impl ShotFieldState {
             color_cycle: self.color_cycle,
             envelope: self.envelope,
             hit_policy: self.hit_policy,
+            wall_policy: self.wall_policy,
             scale: self.scale,
             spin_rad: self.spin_rad,
             bursts,
@@ -381,6 +387,7 @@ pub(crate) fn apply_inline_shot_override(
             && s.color_cycle == candidate.color_cycle
             && s.envelope == candidate.envelope
             && s.hit_policy == candidate.hit_policy
+            && s.wall_policy == candidate.wall_policy
             && s.scale == candidate.scale
             && s.spin_rad == candidate.spin_rad
             && s.bursts == candidate.bursts
@@ -570,6 +577,17 @@ fn parse_hit_policy(value: &str, line_no: usize) -> Result<HitPolicy, DslError> 
             message: format!(
                 "unknown hit policy '{value}' (expected 'despawn', 'pierce', or 'none')"
             ),
+        }),
+    }
+}
+
+fn parse_wall_policy(value: &str, line_no: usize) -> Result<WallPolicy, DslError> {
+    match value {
+        "pass" => Ok(WallPolicy::Pass),
+        "despawn" => Ok(WallPolicy::Despawn),
+        _ => Err(DslError::Parse {
+            line: line_no,
+            message: format!("unknown wall policy '{value}' (expected 'pass' or 'despawn')"),
         }),
     }
 }
