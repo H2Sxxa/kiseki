@@ -84,6 +84,25 @@ main {
 
 ---
 
+## Benchmarks
+
+`--release` throughput from `crates/kiseki-core/tests/kernel_perf_bench.rs` (desktop x86_64, `black_box`-guarded):
+
+| Workload | Throughput | Latency |
+| :--- | :--- | :--- |
+| Columnar `f64` evaluation (1M total, 100k alive, 1T, L3-resident) | `~450–580 M alive units/s` | `~0.17–0.22 ms` / frame |
+| Columnar `f64` evaluation (1M alive, `rayon` parallel, RAM-bound) | `~560 M alive units/s` | `~1.78 ms` / frame |
+| Sliding spatial hash local AABB query (10k units, ~25 hits) | `~6.4 M queries/s` | `~0.16 µs` / query (`~2.1–2.6 ms` cold 10k build) |
+| Full-spell triggers + SDF wall reflection (800 units, 1,600 events) | `~1.5 M events/s` | `~1.03 ms` / 1,600 events |
+
+Reproduce locally:
+
+```bash
+cargo test -p kiseki-core --test kernel_perf_bench --release -- --nocapture
+```
+
+---
+
 ## Quick Start
 
 Requires **Rust 1.85+** (Edition 2024).

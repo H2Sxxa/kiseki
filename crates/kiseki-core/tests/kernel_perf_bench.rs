@@ -83,8 +83,10 @@ fn bench_kernel_hot_paths() {
         let fired = world
             .evaluate_triggers_up_to(&mut env, &mut barrier, &cfg, 10.0, &mut replay)
             .expect("triggers");
-        let ms = t0.elapsed().as_secs_f64() * 1000.0;
-        println!("[BENCH 1] triggers (800 units, {fired} events): {ms:.3} ms");
+        let secs = t0.elapsed().as_secs_f64();
+        let ms = secs * 1000.0;
+        let eps = (fired as f64) / secs / 1e6;
+        println!("[BENCH 1] triggers (800 units, {fired} events): {ms:.3} ms ({eps:.2} M events/s)");
     }
 
     // 2. Multi-phase 1M-unit columnar evaluation at a single timestamp (10 phases, 10% alive).
@@ -130,19 +132,70 @@ fn bench_kernel_hot_paths() {
         };
         let t0 = Instant::now();
         let mut alive = 0usize;
-        for _ in 0..10 {
+        let mut checksum = 0.0f64;
+        for _ in 0..20 {
             alive = 0;
+            checksum = 0.0;
             for chunk in &chunks {
-                chunk.for_each_alive(ctx, &mut scratch, |_| {
+                chunk.for_each_alive(ctx, &mut scratch, |s| {
                     alive += 1;
+                    checksum += s.world_position.x + s.world_position.y + s.world_position.z;
                 });
             }
+            std::hint::black_box(checksum);
         }
-        let ms = t0.elapsed().as_secs_f64() * 1000.0 / 10.0;
-        println!("[BENCH 2] columnar 1M units (10% alive = {alive}): {ms:.3} ms/frame");
+        let secs_per_frame = t0.elapsed().as_secs_f64() / 20.0;
+        let ms = secs_per_frame * 1000.0;
+        let m_units_s = (alive as f64) / secs_per_frame / 1e6;
+        println!(
+            "[BENCH 2a] columnar 1M total ({alive} alive, 1T): {ms:.3} ms/frame ({m_units_s:.1} M alive units/s, checksum={checksum:.1})"
+        );
+
+        // Parallel `par_map_chunks` across all cores on 1M alive units (single-phase 1M world).
+        let mut world_1m = SimulationWorld::new();
+        for i in 0..1_000_000 {
+            let angle = (i as f64) * 0.001;
+            world_1m
+                .spawn_unit(SpawnUnitSpec {
+                    t_birth: 0.0,
+                    t_raw_death: 10.0,
+                    trajectory: TrajectoryPrimitive::linear(
+                        Vec3::ZERO,
+                        Vec3::new(angle.cos() * 5.0, 0.0, angle.sin() * 5.0),
+                    )
+                    .expect("linear"),
+                    header,
+                    anchor: None,
+                    collision_group: 1,
+                    collision_mask: 0,
+                    cold_payload: ColdPayload::default(),
+                })
+                .expect("spawn");
+        }
+        let t_par = Instant::now();
+        let mut par_sum = 0.0f64;
+        for _ in 0..10 {
+            let sums = world_1m
+                .par_map_chunks(2.5, |chunk, c, sc| {
+                    let mut local_sum = 0.0f64;
+                    chunk.for_each_alive(c, sc, |s| {
+                        local_sum += s.world_position.x + s.world_position.y + s.world_position.z;
+                    });
+                    local_sum
+                })
+                .expect("par");
+            par_sum = sums.into_iter().sum();
+            std::hint::black_box(par_sum);
+        }
+        let par_secs = t_par.elapsed().as_secs_f64() / 10.0;
+        let par_ms = par_secs * 1000.0;
+        let b_units_s = 1_000_000.0 / par_secs / 1e9;
+        println!(
+            "[BENCH 2b] columnar 1M alive (rayon parallel): {par_ms:.3} ms/frame ({b_units_s:.2} B alive units/s, checksum={par_sum:.1})"
+        );
     }
 
-    // 3. SlidingSpatialHash incremental rebuild_window + 1,000 local queries (10k units).
+    // 3. SlidingSpatialHash cold build + incremental slide + 1,000 local queries (10k units).
     {
         let mut world = SimulationWorld::new();
         let header = SegmentHeader {
@@ -172,7 +225,9 @@ fn bench_kernel_hot_paths() {
                 .expect("spawn");
         }
         let mut spatial = SlidingSpatialHash::new(&[4.0, 16.0, 64.0]).expect("spatial");
+        let t_init = Instant::now();
         spatial.rebuild_window(&world, 0.0, 1.0).expect("init");
+        let init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
 
         let t0 = Instant::now();
         for step in 1..=10 {
@@ -189,14 +244,17 @@ fn bench_kernel_hot_paths() {
         let mut out = Vec::with_capacity(64);
         let t1 = Instant::now();
         let mut hits = 0usize;
-        for _ in 0..1_000 {
+        for _ in 0..10_000 {
             spatial.query_aabb_into(local_box, &mut scratch, &mut out);
             hits += out.len();
+            std::hint::black_box(out.len());
         }
-        let query_us = t1.elapsed().as_secs_f64() * 1e6 / 1_000.0;
+        let query_secs = t1.elapsed().as_secs_f64() / 10_000.0;
+        let query_us = query_secs * 1e6;
+        let m_queries_s = 1.0 / query_secs / 1e6;
         println!(
-            "[BENCH 3] spatial 10k: slide rebuild = {rebuild_ms:.3} ms, query = {query_us:.2} us (avg hits = {})",
-            hits / 1_000
+            "[BENCH 3] spatial 10k: cold build = {init_ms:.3} ms, covered slide = {rebuild_ms:.3} ms, query = {query_us:.2} us ({m_queries_s:.2} M queries/s, avg hits = {})",
+            hits / 10_000
         );
     }
 }

@@ -325,8 +325,11 @@ impl GpuDrivenPipeline {
         let cam_pos = camera.position;
         let planes = camera_relative_frustum_planes(camera);
 
-        // Dynamic LOD: downgrade far 3D point bullets to billboards beyond `medium_max_dist`.
-        let billboard_lod_sq = (lod.medium_max_dist * lod.medium_max_dist) as f32;
+        // Angular-size LOD: downgrade 3D point bullets to billboards only when their projected
+        // angular radius (`bound_r / dist`) falls below 0.0025 rad (~5 px diameter at 1080p),
+        // keeping large orbs/stars 3D across the full Studio view distance.
+        const BILLBOARD_MIN_ANGULAR_RADIUS: f32 = 0.0025;
+        let billboard_min_ang_sq = BILLBOARD_MIN_ANGULAR_RADIUS * BILLBOARD_MIN_ANGULAR_RADIUS;
         let max_dist_sq = (lod.low_max_dist * lod.low_max_dist) as f32;
 
         let uniform = EvalUniform {
@@ -350,7 +353,7 @@ impl GpuDrivenPipeline {
             ],
             frustum: planes,
             lod_meta: [
-                billboard_lod_sq,
+                billboard_min_ang_sq,
                 max_dist_sq,
                 if input_is_segments { 1.0 } else { 0.0 },
                 self.max_instances as f32,

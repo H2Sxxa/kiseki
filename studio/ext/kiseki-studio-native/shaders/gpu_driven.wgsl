@@ -50,7 +50,7 @@ struct EvalUniform {
     cam_right_flags: vec4<f32>,   // [cam_right.xyz, use_mesh3d (0/1)]
     cam_up_count: vec4<f32>,      // [cam_up.xyz, input_count]
     frustum: array<vec4<f32>, 6>, // camera-relative inward planes (nx, ny, nz, d)
-    lod_meta: vec4<f32>,          // [billboard_lod_dist_sq, max_dist_sq, input_is_segments (0/1), max_instances]
+    lod_meta: vec4<f32>,          // [billboard_min_ang_sq, max_dist_sq, input_is_segments (0/1), max_instances]
     mesh_first: array<vec4<u32>, 4>,
     mesh_count: array<vec4<u32>, 4>,
 }
@@ -108,8 +108,9 @@ fn classify_bucket(inst: MeshInstance, dist_sq: f32, use_mesh3d: bool) -> u32 {
         }
         return select(16u, 15u, atlas == 7u);
     }
-    if (!use_mesh3d || dist_sq > u_eval.lod_meta.x) {
-        return 15u; // Billboard sprite (or distant LOD downgrade)
+    let r = max(inst.pos_radius.w, 0.0);
+    if (!use_mesh3d || (r * r) < dist_sq * u_eval.lod_meta.x) {
+        return 15u; // Billboard sprite (or sub-pixel distant LOD downgrade)
     }
     switch atlas {
         case 0u, 1u: { return 0u; }  // Sphere
