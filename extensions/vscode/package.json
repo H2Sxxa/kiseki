@@ -2,7 +2,7 @@
   "name": "kiseki-dmk",
   "displayName": "Kiseki DMK & World Language Support",
   "description": "Syntax highlighting, snippets, and kiseki-lsp integration for .dmk spell card and .world scenario files.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "kiseki",
   "engines": {
     "vscode": "^1.85.0"

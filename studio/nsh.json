@@ -1,7 +1,7 @@
 {
   "name": "Kiseki Studio",
   "id": "dev.kiseki.studio",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "build": 3,
   "appearance": "dark",
   "theme": "theme.json",
