@@ -12,15 +12,15 @@
       "version": "0.5.0",
       "source": "git+https://github.com/AkaraChen/nsh-fonts",
       "commit": "d0dafee1a5d1d95b1da68a8a8ad2eb320cc9c804",
-      "dir": "github.com/AkaraChen/nsh-fonts/0.5.0",
+      "dir": "github.com/AkaraChen/nsh-fonts/d0dafee1a5d1d95b1da68a8a8ad2eb320cc9c804",
       "module": "nsh-fonts"
     },
     {
       "name": "nsh-m3",
-      "version": "0.4.0",
+      "version": "0.4.3",
       "source": "git+https://github.com/H2Sxxa/nsh-m3?rev=main",
-      "commit": "01a81713f46b0a68cc44dbe432bb7255c92a7bd6",
-      "dir": "github.com/H2Sxxa/nsh-m3/01a81713f46b",
+      "commit": "7e594211bb82e2557b0bfd860d00a2000ff1f6e2",
+      "dir": "github.com/H2Sxxa/nsh-m3/7e594211bb82e2557b0bfd860d00a2000ff1f6e2",
       "module": "nsh-m3",
       "exports": {
         "nsh-m3/icons": "src/icon/tsx/index.ts",
